@@ -1,0 +1,558 @@
+import 'dart:math' as math;
+
+/// 搜索结果里的一条轨迹（来自两步路搜索页 DOM 的启发式解析）。
+class TrackSummary {
+  const TrackSummary({
+    required this.href,
+    required this.title,
+    required this.typeLabel,
+    required this.cleanTitle,
+    this.official = false,
+    this.author,
+    this.region,
+    this.thumb,
+    this.distanceKm,
+    this.ascentMeters,
+    this.maxEle,
+    this.likes,
+    this.downloads,
+    this.collects,
+    this.publishDate,
+  });
+
+  /// 两步路站内相对路径，例如 /track/t-xxxx.htm
+  final String href;
+
+  /// 原始标题，例如“【步行】 官方 鲲鹏径（第十段）-深圳远足径专区发布…”
+  final String title;
+
+  /// 轨迹类型：步行 / 驾车 / 骑行 / 水上 / 飞行 / 其他
+  final String typeLabel;
+
+  /// 去掉类型前缀与“官方”字样的展示标题
+  final String cleanTitle;
+
+  final bool official;
+  final String? author;
+  final String? region;
+  final String? thumb;
+  final double? distanceKm;
+  final double? ascentMeters;
+  final double? maxEle;
+  final int? likes;
+  final int? downloads;
+  final int? collects;
+
+  /// 轨迹发布日期（yyyy-MM-dd），从列表标题里的日期提取。
+  final String? publishDate;
+
+  /// 本地缓存用的序列化（弱网下首页秒开）。
+  Map<String, dynamic> toJson() => {
+        'href': href,
+        'title': title,
+        'typeLabel': typeLabel,
+        'cleanTitle': cleanTitle,
+        'official': official,
+        'author': author,
+        'region': region,
+        'thumb': thumb,
+        'distanceKm': distanceKm,
+        'ascentMeters': ascentMeters,
+        'maxEle': maxEle,
+        'likes': likes,
+        'downloads': downloads,
+        'collects': collects,
+        'publishDate': publishDate,
+      };
+
+  factory TrackSummary.fromJson(Map<String, dynamic> m) => TrackSummary(
+        href: (m['href'] ?? '').toString(),
+        title: (m['title'] ?? '').toString(),
+        typeLabel: (m['typeLabel'] ?? '轨迹').toString(),
+        cleanTitle: (m['cleanTitle'] ?? m['title'] ?? '').toString(),
+        official: m['official'] == true,
+        author: m['author']?.toString(),
+        region: m['region']?.toString(),
+        thumb: m['thumb']?.toString(),
+        distanceKm: (m['distanceKm'] as num?)?.toDouble(),
+        ascentMeters: (m['ascentMeters'] as num?)?.toDouble(),
+        maxEle: (m['maxEle'] as num?)?.toDouble(),
+        likes: (m['likes'] as num?)?.toInt(),
+        downloads: (m['downloads'] as num?)?.toInt(),
+        collects: (m['collects'] as num?)?.toInt(),
+        publishDate: m['publishDate']?.toString(),
+      );
+
+  // 解析列表卡片文案用的正则：预编译复用，避免每条结果重复构造
+  static final RegExp _reType = RegExp(r'^【(.+?)】');
+  static final RegExp _reKm = RegExp(r'([\d.]+)\s*km', caseSensitive: false);
+  static final RegExp _reAuthor = RegExp(r'by\s+(.+)');
+  static final RegExp _reMobileRegion = RegExp(r'^(.+?)\s+点赞\s+\d+\s+下载\s+\d+');
+  static final RegExp _reLikes = RegExp(r'赞\((\d+)\)');
+  static final RegExp _reDownloads = RegExp(r'下载\((\d+)\)');
+  static final RegExp _reCollects = RegExp(r'收藏\((\d+)\)');
+  static final RegExp _reMobileLikes = RegExp(r'点赞\s+(\d+)');
+  static final RegExp _reMobileDownloads = RegExp(r'下载\s+(\d+)');
+  static final RegExp _reDate = RegExp(r'(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})');
+  static final RegExp _reRawPub = RegExp(r'^20\d{2}-\d{2}-\d{2}$');
+
+  static TrackSummary fromRaw(Map<String, dynamic> raw) {
+    final href = (raw['href'] ?? '').toString();
+    final title = (raw['title'] ?? '').toString().trim();
+    final text = (raw['cardText'] ?? '').toString();
+
+    var typeLabel = '轨迹';
+    var official = false;
+    var clean = title;
+
+    final typeMatch = _reType.firstMatch(clean);
+    if (typeMatch != null) {
+      typeLabel = typeMatch.group(1)!;
+      clean = clean.substring(typeMatch.end).trim();
+    }
+    if (clean.startsWith('官方')) {
+      official = true;
+      clean = clean.substring(2).trim();
+    }
+    if (clean.isEmpty) clean = title.isEmpty ? '未命名轨迹' : title;
+
+    double? km;
+    final kmMatch = _reKm.firstMatch(text);
+    if (kmMatch != null) km = double.tryParse(kmMatch.group(1)!);
+
+    String? author;
+    final authorMatch = _reAuthor.firstMatch(text);
+    if (authorMatch != null) author = authorMatch.group(1)!.trim();
+
+    String? region;
+    for (final line in text.split('\n')) {
+      final l = line.trim();
+      if (l.contains(' - ') && !l.toLowerCase().contains('km')) {
+        region = l;
+        break;
+      }
+      // 移动端卡片：地区与点赞/下载在同一行，例如“深圳 罗湖 点赞 831 下载 1266”
+      final mobileRegion = _reMobileRegion.firstMatch(l);
+      if (mobileRegion != null) {
+        region = mobileRegion.group(1)!.trim();
+        break;
+      }
+    }
+
+    int? likes, downloads, collects;
+    int? countOf(RegExp re) {
+      final m = re.firstMatch(text);
+      return m == null ? null : int.tryParse(m.group(1)!);
+    }
+
+    likes = countOf(_reLikes) ?? countOf(_reMobileLikes);
+    downloads = countOf(_reDownloads) ?? countOf(_reMobileDownloads);
+    collects = countOf(_reCollects);
+
+    var thumb = (raw['thumb'] ?? '').toString().trim();
+    if (thumb.startsWith('//')) thumb = 'https:$thumb';
+    if (thumb.startsWith('/')) thumb = 'https://www.2bulu.com$thumb';
+
+    // 发布日期：优先从原始标题取“yyyy-MM-dd”，再从卡片文案兜底
+    String? publishDate;
+    final dateMatch = _reDate.firstMatch('$title $text');
+    if (dateMatch != null) {
+      final y = dateMatch.group(1)!;
+      final mo = int.tryParse(dateMatch.group(2)!) ?? 0;
+      final da = int.tryParse(dateMatch.group(3)!) ?? 0;
+      if (mo >= 1 && mo <= 12 && da >= 1 && da <= 31) {
+        final m = mo.toString().padLeft(2, '0');
+        final d = da.toString().padLeft(2, '0');
+        publishDate = '$y-$m-$d';
+      }
+    }
+    if (publishDate == null) {
+      final rawPub = (raw['publishDate'] ?? '').toString().trim();
+      if (_reRawPub.hasMatch(rawPub)) publishDate = rawPub;
+    }
+
+    return TrackSummary(
+      href: href,
+      title: title,
+      typeLabel: typeLabel,
+      cleanTitle: clean,
+      official: official,
+      author: author,
+      region: region,
+      thumb: thumb.isEmpty ? null : thumb,
+      distanceKm: km,
+      ascentMeters: (raw['ascentMeters'] as num?)?.toDouble(),
+      maxEle: (raw['maxEle'] as num?)?.toDouble(),
+      likes: likes,
+      downloads: downloads,
+      collects: collects,
+      publishDate: publishDate,
+    );
+  }
+}
+
+class TrackPoint {
+  const TrackPoint({
+    required this.lat,
+    required this.lng,
+    this.ele,
+    this.timeMs,
+    this.speed,
+  });
+
+  final double lat;
+  final double lng;
+  final double? ele;
+  final int? timeMs;
+  final double? speed;
+
+  /// 紧凑数组序列化：`[lat, lng, ele, timeMs, speed]`，用于本地缓存。
+  List<num?> toCompact() => [lat, lng, ele, timeMs, speed];
+
+  static TrackPoint fromCompact(List<dynamic> a) => TrackPoint(
+        lat: (a[0] as num).toDouble(),
+        lng: (a[1] as num).toDouble(),
+        ele: a.length > 2 ? (a[2] as num?)?.toDouble() : null,
+        timeMs: a.length > 3 ? (a[3] as num?)?.toInt() : null,
+        speed: a.length > 4 ? (a[4] as num?)?.toDouble() : null,
+      );
+}
+
+class TrackMarker {
+  const TrackMarker({
+    required this.lat,
+    required this.lng,
+    required this.name,
+    this.desc,
+    this.ele,
+  });
+
+  final double lat;
+  final double lng;
+  final String name;
+  final String? desc;
+  final double? ele;
+}
+
+/// 一条轨迹的完整数据：分段坐标 + 标注点 + 由坐标推导出的统计信息。
+class TrackDetail {
+  TrackDetail({
+    required this.trackId,
+    required this.title,
+    required this.segments,
+    required this.markers,
+    this.images = const [],
+    this.markersLoaded = true,
+    this.imagesLoaded = true,
+  }) {
+    _computeStats();
+  }
+
+  final String trackId;
+  final String title;
+
+  /// 轨迹可能由多段组成（暂停记录、分段记录等）
+  final List<List<TrackPoint>> segments;
+  final List<TrackMarker> markers;
+
+  /// 轨迹相册图片（详情页提取），用于图片展示区。
+  final List<String> images;
+
+  /// 标注点 / 相册是否已成功加载：失败或尚未加载时为 false，
+  /// 下次进入只补拉失败的模块，避免坏数据被缓存永久固化。
+  final bool markersLoaded;
+  final bool imagesLoaded;
+
+  bool get extrasComplete => markersLoaded && imagesLoaded;
+
+  /// 只更新标题（如线路链接解析出的线路名），轨迹点与统计保持不变。
+  TrackDetail copyWithTitle(String title) {
+    return TrackDetail(
+      trackId: trackId,
+      title: title,
+      segments: segments,
+      markers: markers,
+      images: images,
+      markersLoaded: markersLoaded,
+      imagesLoaded: imagesLoaded,
+    );
+  }
+
+  /// 只更新附属模块，轨迹点与统计保持不变。
+  TrackDetail copyWithExtras({
+    List<TrackMarker>? markers,
+    List<String>? images,
+    bool? markersLoaded,
+    bool? imagesLoaded,
+  }) {
+    return TrackDetail(
+      trackId: trackId,
+      title: title,
+      segments: segments,
+      markers: markers ?? this.markers,
+      images: images ?? this.images,
+      markersLoaded: markersLoaded ?? this.markersLoaded,
+      imagesLoaded: imagesLoaded ?? this.imagesLoaded,
+    );
+  }
+
+  double distanceMeters = 0;
+  double ascentMeters = 0;
+  double descentMeters = 0;
+  double? minEle;
+  double? maxEle;
+  int pointCount = 0;
+  int? startTimeMs;
+  int? endTimeMs;
+
+  Duration? get duration {
+    if (startTimeMs == null || endTimeMs == null) return null;
+    final ms = endTimeMs! - startTimeMs!;
+    if (ms <= 0) return null;
+    return Duration(milliseconds: ms);
+  }
+
+  double get distanceKm => distanceMeters / 1000;
+
+  void _computeStats() {
+    const earthRadius = 6371000.0;
+    double rad(double d) => d * math.pi / 180.0;
+
+    for (final seg in segments) {
+      pointCount += seg.length;
+      for (var i = 0; i < seg.length; i++) {
+        final p = seg[i];
+        final ele = p.ele;
+        if (ele != null) {
+          if (minEle == null || ele < minEle!) minEle = ele;
+          if (maxEle == null || ele > maxEle!) maxEle = ele;
+        }
+        if (p.timeMs != null) {
+          if (startTimeMs == null || p.timeMs! < startTimeMs!) startTimeMs = p.timeMs;
+          if (endTimeMs == null || p.timeMs! > endTimeMs!) endTimeMs = p.timeMs;
+        }
+        if (i == 0) continue;
+        final q = seg[i - 1];
+        final dLat = rad(p.lat - q.lat);
+        final dLng = rad(p.lng - q.lng);
+        final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+            math.cos(rad(q.lat)) * math.cos(rad(p.lat)) * math.sin(dLng / 2) * math.sin(dLng / 2);
+        distanceMeters += 2 * earthRadius * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+
+        if (ele != null && q.ele != null) {
+          final diff = ele - q.ele!;
+          // 过滤掉高程抖动
+          if (diff.abs() >= 0.5) {
+            if (diff > 0) {
+              ascentMeters += diff;
+            } else {
+              descentMeters += -diff;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// 按顺序展平所有轨迹点（用于绘制与剖面图）。
+  ///
+  /// 只计算一次：列表身份稳定，供 Expando 缓存（累计距离等）复用，避免每次
+  /// build / 拖动都重建并分配几千个对象。
+  late final List<TrackPoint> flatPoints =
+      List<TrackPoint>.unmodifiable([for (final s in segments) ...s]);
+
+  /// 依赖轨迹中的时间戳是否可用
+  bool get hasTime => duration != null;
+
+  /// 紧凑序列化，用于本地缓存（坐标只保留 6 位小数，足够 0.1m 精度）。
+  /// 用数值取整代替 toStringAsFixed + double.parse，避免逐点字符串分配。
+  Map<String, dynamic> toJson() => {
+        'trackId': trackId,
+        'title': title,
+        'segments': [
+          for (final seg in segments)
+            [
+              for (final p in seg)
+                [
+                  (p.lat * 1000000).roundToDouble() / 1000000,
+                  (p.lng * 1000000).roundToDouble() / 1000000,
+                  p.ele == null ? null : (p.ele! * 10).roundToDouble() / 10,
+                  p.timeMs,
+                  p.speed == null ? null : (p.speed! * 100).roundToDouble() / 100,
+                ],
+            ],
+        ],
+        'markers': [
+          for (final m in markers)
+            {
+              'lat': m.lat,
+              'lng': m.lng,
+              'name': m.name,
+              if (m.desc != null) 'desc': m.desc,
+              if (m.ele != null) 'ele': m.ele,
+            },
+        ],
+        'images': images,
+        'markersLoaded': markersLoaded,
+        'imagesLoaded': imagesLoaded,
+      };
+
+  static TrackDetail fromJson(Map<String, dynamic> m) {
+    final segments = <List<TrackPoint>>[];
+    for (final rawSeg in (m['segments'] as List?) ?? const []) {
+      if (rawSeg is! List) continue;
+      final seg = <TrackPoint>[];
+      for (final raw in rawSeg) {
+        if (raw is! List || raw.length < 2) continue;
+        final lat = (raw[0] as num?)?.toDouble();
+        final lng = (raw[1] as num?)?.toDouble();
+        if (lat == null || lng == null) continue;
+        seg.add(TrackPoint(
+          lat: lat,
+          lng: lng,
+          ele: raw.length > 2 ? (raw[2] as num?)?.toDouble() : null,
+          timeMs: raw.length > 3 ? (raw[3] as num?)?.toInt() : null,
+          speed: raw.length > 4 ? (raw[4] as num?)?.toDouble() : null,
+        ));
+      }
+      if (seg.isNotEmpty) segments.add(seg);
+    }
+    final markers = <TrackMarker>[];
+    for (final raw in (m['markers'] as List?) ?? const []) {
+      if (raw is! Map) continue;
+      final lat = (raw['lat'] as num?)?.toDouble();
+      final lng = (raw['lng'] as num?)?.toDouble();
+      if (lat == null || lng == null) continue;
+      markers.add(TrackMarker(
+        lat: lat,
+        lng: lng,
+        name: (raw['name'] ?? '标注点').toString(),
+        desc: raw['desc']?.toString(),
+        ele: (raw['ele'] as num?)?.toDouble(),
+      ));
+    }
+    final images = <String>[
+      for (final v in (m['images'] as List?) ?? const []) v.toString(),
+    ];
+    // 旧缓存没有标记字段：有内容视为已加载，空内容下次进入尝试补拉一次
+    final rawMarkersLoaded = m['markersLoaded'];
+    final rawImagesLoaded = m['imagesLoaded'];
+    return TrackDetail(
+      trackId: (m['trackId'] ?? '').toString(),
+      title: (m['title'] ?? '').toString(),
+      segments: segments,
+      markers: markers,
+      images: images,
+      markersLoaded: rawMarkersLoaded is bool ? rawMarkersLoaded : markers.isNotEmpty,
+      imagesLoaded: rawImagesLoaded is bool ? rawImagesLoaded : images.isNotEmpty,
+    );
+  }
+}
+
+/// “地图选点”返回的一条附近轨迹。
+class NearbyTrack {
+  const NearbyTrack({
+    required this.id,
+    required this.title,
+    this.distanceKm,
+    this.distanceFromPointKm,
+    this.ascentMeters,
+    this.maxEle,
+    this.paths = const [],
+    this.publishDate,
+    this.downloads,
+  });
+
+  final String id;
+  final String title;
+  final double? distanceKm;
+  final double? distanceFromPointKm;
+  final double? ascentMeters;
+  final double? maxEle;
+  final List<List<TrackPoint>> paths;
+  final String? publishDate;
+  final int? downloads;
+
+  /// 复用详情页：两步路的附近列表使用 track_detail.htm?trackId=... 形式的链接。
+  TrackSummary toSummary() => TrackSummary(
+        href: '/track/track_detail.htm?trackId=$id',
+        title: title,
+        typeLabel: '轨迹',
+        cleanTitle: title,
+        distanceKm: distanceKm,
+        publishDate: publishDate,
+        downloads: downloads,
+      );
+}
+
+class NearbyOutcome {
+  const NearbyOutcome.ok(this.items, {this.hasMore = false})
+      : error = null,
+        needLogin = false;
+  const NearbyOutcome.error(this.error, {this.needLogin = false})
+      : items = const [],
+        hasMore = false;
+
+  final List<NearbyTrack> items;
+  final String? error;
+  final bool hasMore;
+
+  /// 是否因为未登录被站点拦截。
+  final bool needLogin;
+}
+
+/// 数据引擎返回的结果：要么有 detail，要么有错误/需要登录标记。
+class TrackFetchResult {
+  const TrackFetchResult.ok(this.detail)
+      : error = null,
+        needLogin = false;
+
+  const TrackFetchResult.error(this.error)
+      : detail = null,
+        needLogin = false;
+
+  const TrackFetchResult.needLogin()
+      : detail = null,
+        error = null,
+        needLogin = true;
+
+  final TrackDetail? detail;
+  final String? error;
+  final bool needLogin;
+}
+
+/// 详情附属模块（标注点 / 相册）加载结果。
+///
+/// 每个模块独立记录是否成功：即使一个失败、另一个成功，
+/// 下次进入也只会单独补拉失败的那个模块。
+class TrackExtrasResult {
+  const TrackExtrasResult({
+    this.markers,
+    this.markersOk = false,
+    this.images,
+    this.imagesOk = false,
+    this.requestedMarkers = false,
+    this.requestedImages = false,
+    this.needLogin = false,
+    this.error,
+    this.detail,
+  });
+
+  /// 成功时返回的数据；空列表同样代表“成功且确实没有内容”。
+  final List<TrackMarker>? markers;
+  final bool markersOk;
+  final List<String>? images;
+  final bool imagesOk;
+
+  /// 本次实际请求了哪些模块。
+  final bool requestedMarkers;
+  final bool requestedImages;
+
+  final bool needLogin;
+  final String? error;
+
+  /// 缓存层合并后的最新详情，界面直接用它替换当前详情。
+  final TrackDetail? detail;
+
+  bool get anyRequested => requestedMarkers || requestedImages;
+}

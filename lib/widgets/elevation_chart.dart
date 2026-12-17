@@ -1,0 +1,830 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../models/track_models.dart';
+import '../theme.dart';
+import 'ui_kit.dart';
+
+/// 海拔剖面图：横轴为累计距离，纵轴为海拔。
+/// 支持点击 / 拖动选择任意距离点，回调给上层联动地图。
+class ElevationChart extends StatefulWidget {
+  const ElevationChart({
+    super.key,
+    required this.points,
+    this.userDist,
+    this.selectedDist,
+    this.onSelect,
+    this.onZoomChanged,
+  });
+
+  final List<TrackPoint> points;
+
+  /// 用户当前在轨迹上的累计距离（米），在剖面上标出“我的位置”。
+  final double? userDist;
+
+  /// 当前选中的距离（米），由上层控制（地图游标 / 剖面图点击共用）。
+  /// 使用可监听值：拖动游标时只触发画布重绘，不重建页面与地图。
+  final ValueListenable<double?>? selectedDist;
+
+  /// 选中距离变化回调（米）。
+  final ValueChanged<double>? onSelect;
+
+  /// 剖面进入/退出放大状态时回调，上层据此压缩地图模块，让地图与剖面同屏联动。
+  final ValueChanged<bool>? onZoomChanged;
+
+  @override
+  State<ElevationChart> createState() => _ElevationChartState();
+}
+
+class _ElevationChartState extends State<ElevationChart> {
+  final _key = GlobalKey();
+
+  /// 抽样后的剖面点与统计量：只在轨迹点变化时重算一次，
+  /// 拖动游标时不再重复采样/测距（原实现每次指针移动都全量重算）。
+  List<_Sample> _samples = const [];
+  double _totalDistMeters = 0;
+  double _minEle = 0;
+  double _maxEle = 0;
+  List<TrackPoint>? _preparedFor;
+
+  // 缩放与横向视野：放大后可查看一小段路的细节
+  static const double _maxZoom = 8.0;
+  double _zoom = 1.0;
+  double _viewStart = 0.0; // 可见窗口起点占总距离的比例
+  double _startZoom = 1.0;
+  double _startViewStart = 0.0;
+  double _startFocalFrac = 0.0;
+  double _baseScale = 1.0;
+  bool _scrubbing = false;
+  Offset _doubleTapPos = Offset.zero;
+  bool _reportedZoomed = false;
+
+  /// 放大状态变化时通知上层（放到帧后回调，避免在 build/didUpdateWidget 中触发父级 setState）。
+  void _notifyZoomChanged() {
+    final zoomed = _zoom > 1.01;
+    if (zoomed == _reportedZoomed) return;
+    _reportedZoomed = zoomed;
+    final cb = widget.onZoomChanged;
+    if (cb == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) cb(zoomed);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(covariant ElevationChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.points, widget.points)) {
+      _prepare();
+      _zoom = 1.0;
+      _viewStart = 0.0;
+      _notifyZoomChanged();
+    }
+  }
+
+  void _prepare() {
+    final pts = widget.points;
+    _preparedFor = pts;
+    final samples = buildSamples(pts);
+    _samples = samples;
+    if (samples.isEmpty) {
+      _totalDistMeters = 0;
+      return;
+    }
+    var minEle = double.infinity;
+    var maxEle = -double.infinity;
+    for (final s in samples) {
+      if (s.ele < minEle) minEle = s.ele;
+      if (s.ele > maxEle) maxEle = s.ele;
+    }
+    _minEle = minEle;
+    _maxEle = maxEle;
+    _totalDistMeters = samples.last.dist;
+  }
+
+  double get _width {
+    final box = _key.currentContext?.findRenderObject() as RenderBox?;
+    return box?.size.width ?? 0;
+  }
+
+  /// 屏幕横坐标 → 图表内横向比例（0~1）。
+  double _fracAtX(double x, double width) {
+    final w = width - _ElevationPainter.leftPad;
+    if (w <= 0) return 0;
+    return ((x - _ElevationPainter.leftPad) / w).clamp(0.0, 1.0);
+  }
+
+  /// 屏幕横坐标 → 轨迹累计距离（米），已考虑当前缩放与视野起点。
+  double _distAtX(double x, double width) {
+    final frac = _fracAtX(x, width);
+    return ((_viewStart + frac / _zoom) * _totalDistMeters)
+        .clamp(0.0, _totalDistMeters);
+  }
+
+  void _selectAtX(double x) {
+    if (widget.onSelect == null) return;
+    final w = _width;
+    if (w <= 0 || _totalDistMeters <= 0) return;
+    widget.onSelect!(_distAtX(x, w));
+  }
+
+  void _onTapUp(TapUpDetails d) {
+    AppHaptics.selection();
+    _selectAtX(d.localPosition.dx);
+  }
+
+  void _onDoubleTapDown(TapDownDetails d) {
+    _doubleTapPos = d.localPosition;
+  }
+
+  void _onDoubleTap() {
+    final w = _width;
+    if (w <= 0) return;
+    AppHaptics.selection();
+    setState(() {
+      if (_zoom > 1.01) {
+        _zoom = 1.0;
+        _viewStart = 0.0;
+      } else {
+        const target = 3.0;
+        final frac = _fracAtX(_doubleTapPos.dx, w);
+        final anchor = _viewStart + frac / _zoom;
+        _zoom = target;
+        _viewStart = (anchor - frac / target).clamp(0.0, 1.0 - 1.0 / target);
+      }
+    });
+    _notifyZoomChanged();
+  }
+
+  void _resetZoom() {
+    AppHaptics.selection();
+    setState(() {
+      _zoom = 1.0;
+      _viewStart = 0.0;
+    });
+    _notifyZoomChanged();
+  }
+
+  Widget _zoomChip({
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return AppPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      semanticLabel: label,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: AppColors.forest.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.forest,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _onScaleStart(ScaleStartDetails d) {
+    final w = _width;
+    _startZoom = _zoom;
+    _startViewStart = _viewStart;
+    _baseScale = 1.0;
+    _startFocalFrac = w > 0 ? _fracAtX(d.localFocalPoint.dx, w) : 0;
+    // 未放大且单指：沿用按住拖动选点；放大后或双指：进入平移/缩放
+    _scrubbing = _startZoom <= 1.01 && d.pointerCount <= 1;
+    if (_scrubbing) {
+      AppHaptics.selection();
+      _selectAtX(d.localFocalPoint.dx);
+    }
+  }
+
+  void _onScaleUpdate(ScaleUpdateDetails d) {
+    final w = _width;
+    if (w <= 0) return;
+    // 单指拖动选点过程中加入第二根手指：切换为双指缩放
+    if (_scrubbing && d.pointerCount > 1) {
+      _scrubbing = false;
+      _startZoom = _zoom;
+      _startViewStart = _viewStart;
+      _startFocalFrac = _fracAtX(d.localFocalPoint.dx, w);
+      _baseScale = d.scale;
+    }
+    if (_scrubbing) {
+      if (widget.onSelect != null) {
+        final frac = _fracAtX(d.localFocalPoint.dx, w);
+        final dist = ((_viewStart + frac / _zoom) * _totalDistMeters)
+            .clamp(0.0, _totalDistMeters);
+        widget.onSelect!(dist);
+      }
+      return;
+    }
+    final ratio = _baseScale > 0 ? d.scale / _baseScale : 1.0;
+    final newZoom = (_startZoom * ratio).clamp(1.0, _maxZoom);
+    final focalFrac = _fracAtX(d.localFocalPoint.dx, w);
+    // 保持按下时焦点下的距离不漂移，同时支持放大后单指横向拖动
+    final anchor = _startViewStart + _startFocalFrac / _startZoom;
+    var newStart = anchor - focalFrac / newZoom;
+    final maxStart = math.max(0.0, 1.0 - 1.0 / newZoom);
+    newStart = newStart.clamp(0.0, maxStart);
+    if ((newZoom - _zoom).abs() < 0.0001 &&
+        (newStart - _viewStart).abs() < 0.0001) {
+      return;
+    }
+    setState(() {
+      _zoom = newZoom;
+      _viewStart = newStart;
+    });
+    _notifyZoomChanged();
+  }
+
+  static List<_Sample> buildSamples(List<TrackPoint> pts) {
+    const earthRadius = 6371000.0;
+    double rad(double d) => d * math.pi / 180.0;
+
+    final withEle = pts.where((p) => p.ele != null).toList();
+    if (withEle.length < 2) return const [];
+
+    // 先在全部轨迹点上累计距离与爬升，保证总里程准确；再按上限抽样用于绘制
+    final n = withEle.length;
+    final dists = List<double>.filled(n, 0);
+    final asc = List<double>.filled(n, 0);
+    var dist = 0.0;
+    var cumAsc = 0.0;
+    for (var i = 1; i < n; i++) {
+      final a = withEle[i - 1];
+      final b = withEle[i];
+      final dLat = rad(b.lat - a.lat);
+      final dLng = rad(b.lng - a.lng);
+      final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
+          math.cos(rad(a.lat)) * math.cos(rad(b.lat)) * math.sin(dLng / 2) * math.sin(dLng / 2);
+      dist += 2 * earthRadius * math.atan2(math.sqrt(h), math.sqrt(1 - h));
+      final diff = b.ele! - a.ele!;
+      if (diff >= 0.5) cumAsc += diff;
+      dists[i] = dist;
+      asc[i] = cumAsc;
+    }
+
+    // 放大查看细节时保留更多采样点（最多 1600 个）
+    const maxSamples = 1600;
+    final stride = n > maxSamples ? (n / maxSamples).ceil() : 1;
+    final samples = <_Sample>[];
+    for (var i = 0; i < n; i += stride) {
+      samples.add(_Sample(dists[i], withEle[i].ele!, asc[i], 0));
+    }
+    if (samples.last.dist < dists.last) {
+      samples.add(_Sample(dists.last, withEle.last.ele!, asc.last, 0));
+    }
+    final totalAsc = cumAsc;
+    return [
+      for (final s in samples)
+        _Sample(s.dist, s.ele, s.cumAsc, math.max(0.0, totalAsc - s.cumAsc)),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 轨迹点变化但 State 尚未 didUpdateWidget 时兜底一次
+    if (!identical(_preparedFor, widget.points)) _prepare();
+    final samples = _samples;
+    if (samples.length < 2) return const SizedBox.shrink();
+
+    final minEle = _minEle;
+    final maxEle = _maxEle;
+    final totalKm = _totalDistMeters / 1000;
+
+    // 放大后纵轴自动贴合当前可见路段的真实海拔范围，细节变化才看得出来
+    var chartMin = minEle;
+    var chartMax = maxEle;
+    if (_zoom > 1.01 && _totalDistMeters > 0) {
+      final startD = _viewStart * _totalDistMeters;
+      final endD = math.min(
+        _totalDistMeters,
+        (_viewStart + 1.0 / _zoom) * _totalDistMeters,
+      );
+      var lo = double.infinity;
+      var hi = -double.infinity;
+      for (final s in samples) {
+        if (s.dist < startD || s.dist > endD) continue;
+        if (s.ele < lo) lo = s.ele;
+        if (s.ele > hi) hi = s.ele;
+      }
+      if (lo.isFinite && hi.isFinite) {
+        final span = math.max(hi - lo, 4.0);
+        final pad = span * 0.15;
+        chartMin = lo - pad;
+        chartMax = hi + pad;
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            const Text(
+              '海拔剖面',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textMain,
+                letterSpacing: -0.2,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '最低 ${minEle.round()} m · 最高 ${maxEle.round()} m',
+              style: const TextStyle(fontSize: 13, color: AppColors.textSub),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        RepaintBoundary(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: widget.onSelect != null ? _onTapUp : null,
+            onDoubleTapDown: _onDoubleTapDown,
+            onDoubleTap: _onDoubleTap,
+            onScaleStart: _onScaleStart,
+            onScaleUpdate: _onScaleUpdate,
+            child: SizedBox(
+              key: _key,
+              height: 200,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _ElevationPainter(
+                  samples: samples,
+                  minEle: chartMin,
+                  maxEle: chartMax,
+                  totalKm: totalKm,
+                  userDist: widget.userDist,
+                  selectedDist: widget.selectedDist,
+                  zoom: _zoom,
+                  viewStart: _viewStart,
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (widget.onSelect != null) ...[
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              if (_zoom > 1.01) ...[
+                _zoomChip(label: '重置', onTap: _resetZoom),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  _zoom > 1.01
+                      ? '拖动看细节 · 点击读数 · 双指继续缩放'
+                      : '双指放大看细节 · 按住拖动联动地图',
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: AppColors.textTertiary),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _Sample {
+  const _Sample(this.dist, this.ele, this.cumAsc, this.remainAsc);
+  final double dist;
+  final double ele;
+
+  /// 到该点为止的累计爬升（米）。
+  final double cumAsc;
+
+  /// 从该点到终点的剩余爬升（米）。
+  final double remainAsc;
+}
+
+class _ElevationPainter extends CustomPainter {
+  _ElevationPainter({
+    required this.samples,
+    required this.minEle,
+    required this.maxEle,
+    required this.totalKm,
+    this.userDist,
+    this.selectedDist,
+    this.zoom = 1.0,
+    this.viewStart = 0.0,
+  }) : super(repaint: selectedDist);
+
+  final List<_Sample> samples;
+  final double minEle;
+  final double maxEle;
+  final double totalKm;
+  final double? userDist;
+  final ValueListenable<double?>? selectedDist;
+
+  /// 横向缩放倍数（1 为全览）与可见窗口起点占比。
+  final double zoom;
+  final double viewStart;
+
+  static const topPad = 12.0;
+  static const bottomPad = 26.0;
+  static const leftPad = 34.0;
+
+  // 静态内容缓存：拖动游标时只重画游标气泡，不再重复构建路径与排版文字
+  Size? _cacheSize;
+  List<_Sample>? _cacheSamples;
+  double _cacheZoom = 1;
+  double _cacheViewStart = 0;
+  Path? _linePath;
+  Path? _areaPath;
+  final List<TextPainter> _staticLabels = [];
+  final List<Offset> _staticLabelPositions = [];
+  double _cacheChartH = 0;
+  double _cacheChartW = 0;
+  double _cacheRange = 1;
+  double _cacheTotalDist = 0;
+  double _cacheVisibleEnd = 0;
+  final List<double> _tickXs = [];
+
+  double _xOf(double d) {
+    final visible = 1.0 / _cacheZoom;
+    final frac = (d / _cacheTotalDist - _cacheViewStart) / visible;
+    return leftPad + frac * _cacheChartW;
+  }
+
+  double _yOf(double ele) =>
+      topPad + _cacheChartH - (ele - minEle) / _cacheRange * _cacheChartH * 0.9 - 2;
+
+  /// 找到累计距离所在的采样段下标（samples 距离单调不减，二分 O(log n)）。
+  int _segmentIndex(double d) {
+    var lo = 1;
+    var hi = samples.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (samples[mid].dist >= d) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return lo;
+  }
+
+  double _eleAt(double d) {
+    final clamped = d.clamp(0.0, _cacheTotalDist);
+    final i = _segmentIndex(clamped);
+    final seg = samples[i].dist - samples[i - 1].dist;
+    final t = seg > 0 ? (clamped - samples[i - 1].dist) / seg : 0.0;
+    return samples[i - 1].ele + (samples[i].ele - samples[i - 1].ele) * t;
+  }
+
+  // 在 d 处按线性插值取剩余爬升，与剖面曲线保持一致
+  double _remainAscAt(double d) {
+    final clamped = d.clamp(0.0, _cacheTotalDist);
+    final i = _segmentIndex(clamped);
+    final seg = samples[i].dist - samples[i - 1].dist;
+    final t = seg > 0 ? (clamped - samples[i - 1].dist) / seg : 0.0;
+    return samples[i - 1].remainAsc +
+        (samples[i].remainAsc - samples[i - 1].remainAsc) * t;
+  }
+
+  // 以 ±40 米窗口估算当前坡度，避免单点高程噪声导致读数乱跳
+  double _slopeAt(double d) {
+    final a = math.max(0.0, d - 40);
+    final b = math.min(_cacheTotalDist, d + 40);
+    if (b - a < 4) return 0;
+    return (_eleAt(b) - _eleAt(a)) / (b - a) * 100;
+  }
+
+  void _buildStaticCache(Size size) {
+    final chartH = size.height - topPad - bottomPad;
+    final chartW = size.width - leftPad;
+    final totalDist = samples.last.dist;
+    final range = math.max(maxEle - minEle, 1.0);
+    _cacheSize = size;
+    _cacheSamples = samples;
+    _cacheZoom = zoom;
+    _cacheViewStart = viewStart;
+    _cacheChartH = chartH;
+    _cacheChartW = chartW;
+    _cacheRange = range;
+    _cacheTotalDist = totalDist;
+    final visibleSpan = 1.0 / zoom;
+    _cacheVisibleEnd = math.min(
+      totalDist,
+      (viewStart + visibleSpan) * totalDist,
+    );
+    _staticLabels.clear();
+    _staticLabelPositions.clear();
+    _tickXs.clear();
+
+    const labelStyle = TextStyle(fontSize: 10, color: AppColors.textSub);
+    TextPainter label(String text) {
+      return TextPainter(
+        text: TextSpan(text: text, style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+    }
+
+    // Y 轴海拔刻度（等分 3 段）
+    for (var i = 0; i <= 3; i++) {
+      final y = topPad + chartH / 3 * i;
+      final ele = maxEle - (range * i / 3);
+      _staticLabels.add(label('${ele.round()}m'));
+      _staticLabelPositions.add(Offset(0, y - 6));
+    }
+
+    // X 轴距离刻度：按当前可见范围计算，放大后自动切换为更细的间隔
+    final visStart = viewStart * totalDist;
+    final visEnd = _cacheVisibleEnd;
+    final visKm = math.max((visEnd - visStart) / 1000, 0.001);
+    final tickKm = _niceTick(visKm);
+    final firstKm = (visStart / 1000 / tickKm).ceil() * tickKm;
+    final lastKm = visEnd / 1000;
+    var km = firstKm;
+    var guard = 0;
+    while (km <= lastKm + 1e-9 && guard++ < 20) {
+      final x = _xOf(km * 1000);
+      if (x >= leftPad - 0.5 && x < size.width - 36) {
+        _tickXs.add(x);
+        final tp = label(_tickLabel(km, tickKm));
+        _staticLabels.add(tp);
+        _staticLabelPositions.add(Offset(x - tp.width / 2, size.height - 15));
+      }
+      km += tickKm;
+    }
+    final endKm = visEnd / 1000;
+    final endLabel = zoom > 1.01
+        ? '${endKm.toStringAsFixed(endKm >= 10 ? 1 : 2)}km'
+        : '${totalKm.toStringAsFixed(totalKm >= 10 ? 1 : 2)}km';
+    final endTp = label(endLabel);
+    _staticLabels.add(endTp);
+    _staticLabelPositions.add(Offset(size.width - endTp.width, size.height - 15));
+
+    // 剖面路径只构建一次（含可见窗口外的点，绘制时裁剪）
+    final line = Path();
+    final area = Path();
+    for (var i = 0; i < samples.length; i++) {
+      final x = _xOf(samples[i].dist);
+      final y = _yOf(samples[i].ele);
+      if (i == 0) {
+        line.moveTo(x, y);
+        area.moveTo(x, topPad + chartH);
+        area.lineTo(x, y);
+      } else {
+        line.lineTo(x, y);
+        area.lineTo(x, y);
+      }
+    }
+    area.lineTo(_xOf(samples.last.dist), topPad + chartH);
+    area.close();
+    _linePath = line;
+    _areaPath = area;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final chartH = size.height - topPad - bottomPad;
+    final totalDist = samples.last.dist;
+    if (totalDist <= 0 || chartH <= 0) return;
+    if (_cacheSize != size ||
+        !identical(_cacheSamples, samples) ||
+        _cacheZoom != zoom ||
+        _cacheViewStart != viewStart ||
+        _linePath == null) {
+      _buildStaticCache(size);
+    }
+    final line = _linePath!;
+    final area = _areaPath!;
+
+    // 水平参考线 + X 轴刻度短线
+    final gridPaint = Paint()
+      ..color = AppColors.line.withValues(alpha: 0.85)
+      ..strokeWidth = 0.8;
+    for (var i = 0; i <= 3; i++) {
+      final y = topPad + _cacheChartH / 3 * i;
+      canvas.drawLine(Offset(leftPad, y), Offset(size.width, y), gridPaint);
+    }
+    for (final x in _tickXs) {
+      canvas.drawLine(
+        Offset(x, topPad + _cacheChartH),
+        Offset(x, topPad + _cacheChartH + 4),
+        gridPaint,
+      );
+    }
+    for (var i = 0; i < _staticLabels.length; i++) {
+      _staticLabels[i].paint(canvas, _staticLabelPositions[i]);
+    }
+
+    // 山体渐变：山脊线往下像被晨光照亮的林线
+    final fillPaint = Paint()
+      ..shader = ui.Gradient.linear(
+        Offset(0, topPad),
+        Offset(0, topPad + _cacheChartH),
+        [
+          AppColors.forestLight.withValues(alpha: 0.34),
+          AppColors.forest.withValues(alpha: 0.16),
+          AppColors.forest.withValues(alpha: 0.02),
+        ],
+        [0.0, 0.55, 1.0],
+      );
+    final linePaint = Paint()
+      ..color = AppColors.forest
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+
+    // 放大时把曲线裁剪在绘图区内，避免窗口外的线段画到坐标轴上
+    canvas.save();
+    canvas.clipRect(
+      Rect.fromLTWH(leftPad, 0, _cacheChartW, topPad + _cacheChartH + 6),
+    );
+    canvas.drawPath(area, fillPaint);
+    canvas.drawPath(line, linePaint);
+    canvas.restore();
+
+    // 我的位置：蓝色竖线 + 圆点（与地图上的定位蓝点一致）
+    if (userDist != null && userDist! >= 0 && userDist! <= totalDist) {
+      final ux = _xOf(userDist!);
+      if (ux >= leftPad - 8 && ux <= size.width + 8) {
+        final uy = _yOf(_eleAt(userDist!));
+        canvas.drawLine(
+          Offset(ux, topPad),
+          Offset(ux, topPad + _cacheChartH),
+          Paint()
+            ..color = AppColors.blue.withValues(alpha: 0.55)
+            ..strokeWidth = 1.4,
+        );
+        canvas.drawCircle(
+          Offset(ux, uy),
+          8,
+          Paint()..color = AppColors.blue.withValues(alpha: 0.16),
+        );
+        canvas.drawCircle(Offset(ux, uy), 4.5, Paint()..color = AppColors.blue);
+        canvas.drawCircle(
+          Offset(ux, uy),
+          4.5,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6,
+        );
+      }
+    }
+
+    // 选中游标：带信息气泡（距离 + 海拔）
+    final selDist = selectedDist?.value;
+    if (selDist != null) {
+      final sx = _xOf(selDist.clamp(0.0, totalDist));
+      if (sx >= leftPad - 10 && sx <= size.width + 10) {
+        final sEle = _eleAt(selDist);
+        final sy = _yOf(sEle);
+
+        // 竖直游标线（虚线感：细线 + 半透明）
+        canvas.drawLine(
+          Offset(sx, topPad - 4),
+          Offset(sx, topPad + _cacheChartH),
+          Paint()
+            ..color = AppColors.forestDeep.withValues(alpha: 0.55)
+            ..strokeWidth = 1.2,
+        );
+        // 日出橙光晕 + 圆点，和头图里的太阳呼应
+        canvas.drawCircle(
+          Offset(sx, sy),
+          10,
+          Paint()..color = AppColors.sunrise.withValues(alpha: 0.22),
+        );
+        canvas.drawCircle(Offset(sx, sy), 5.5, Paint()..color = AppColors.sunrise);
+        canvas.drawCircle(
+          Offset(sx, sy),
+          5.5,
+          Paint()
+            ..color = AppColors.snow
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.2,
+        );
+
+        // 信息气泡：第一行距离 + 海拔，第二行坡度 + 剩余爬升，拖动即读，无需切换
+        final slope = _slopeAt(selDist);
+        final slopeText =
+            '${slope >= 0 ? '+' : ''}${slope.toStringAsFixed(slope.abs() >= 10 ? 0 : 1)}%';
+        _drawInfoBubble(
+          canvas,
+          sx,
+          sy,
+          '${(selDist / 1000).toStringAsFixed(2)} km · ${sEle.round()} m',
+          '坡度 $slopeText · 剩余爬升 ${_remainAscAt(selDist).round()} m',
+          size.width,
+        );
+      }
+    }
+  }
+
+  void _drawInfoBubble(
+    Canvas canvas,
+    double x,
+    double y,
+    String line1,
+    String line2,
+    double maxWidth,
+  ) {
+    final tp1 = TextPainter(
+      text: TextSpan(
+        text: line1,
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final tp2 = TextPainter(
+      text: TextSpan(
+        text: line2,
+        style: const TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w500,
+          color: AppColors.mossSoft,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final bubbleW = math.max(tp1.width, tp2.width) + 16;
+    const bubbleH = 35.0;
+    var left = x - bubbleW / 2;
+    if (left < leftPad) left = leftPad;
+    if (left + bubbleW > maxWidth) left = maxWidth - bubbleW;
+    final top = y - bubbleH - 12 < 0 ? y + 12 : y - bubbleH - 12;
+
+    final rrect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(left, top, bubbleW, bubbleH),
+      const Radius.circular(9),
+    );
+    canvas.drawRRect(
+      rrect,
+      Paint()..color = AppColors.forestDeep.withValues(alpha: 0.94),
+    );
+    // 底部小三角
+    final tri = Path()
+      ..moveTo(x - 4, top + bubbleH)
+      ..lineTo(x, top + bubbleH + 5)
+      ..lineTo(x + 4, top + bubbleH)
+      ..close();
+    canvas.drawPath(tri, Paint()..color = AppColors.forestDeep.withValues(alpha: 0.94));
+    tp1.paint(canvas, Offset(left + 8, top + 4));
+    tp2.paint(canvas, Offset(left + 8, top + 4 + tp1.height + 1));
+  }
+
+  /// 选一个“好看”的刻度间隔（1/2/5 × 10^n），使刻度数落在 4~6。
+  static double _niceTick(double km) {
+    if (km <= 0) return 1;
+    final raw = km / 5;
+    final exp = (math.log(raw) / math.ln10).floor();
+    final base = math.pow(10, exp).toDouble();
+    for (final m in [1.0, 2.0, 5.0, 10.0]) {
+      final t = base * m;
+      if (km / t <= 6) return t;
+    }
+    return base * 10;
+  }
+
+  static String _tickLabel(double km, double tickKm) {
+    if (tickKm >= 1 && (km - km.roundToDouble()).abs() < 1e-6) {
+      return km.toStringAsFixed(0);
+    }
+    return km.toStringAsFixed(1);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ElevationPainter oldDelegate) {
+    return !identical(oldDelegate.samples, samples) ||
+        oldDelegate.minEle != minEle ||
+        oldDelegate.maxEle != maxEle ||
+        oldDelegate.totalKm != totalKm ||
+        oldDelegate.userDist != userDist ||
+        oldDelegate.selectedDist != selectedDist ||
+        oldDelegate.zoom != zoom ||
+        oldDelegate.viewStart != viewStart;
+  }
+}

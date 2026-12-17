@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与 Flutter 首屏背景色一致的启动底色（参考 iOS 启动屏：纯底色，无品牌闪屏） -->
+    <color name="launch_bg">#F2F2F7</color>
+</resources>
