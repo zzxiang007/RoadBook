@@ -220,3 +220,22 @@ NearbyApiParse parseNearbyApiPayload(String raw) {
   }
   return NearbyApiParse(ok: true, items: items, hasMore: data['hasMore'] == true);
 }
+
+/// 解析后补轨迹线任务返回的单条轨迹折线（`[[lat,lng],...]` 分段）；无效返回 null。
+List<List<TrackPoint>>? parseNearbyPathsPayload(dynamic raw) {
+  if (raw is! List) return null;
+  final paths = <List<TrackPoint>>[];
+  for (final rawPath in raw) {
+    if (rawPath is! List) continue;
+    final path = <TrackPoint>[];
+    for (final p in rawPath) {
+      if (p is! List || p.length < 2) continue;
+      if (p[0] is! num || p[1] is! num) continue;
+      final la = (p[0] as num).toDouble();
+      final ln = (p[1] as num).toDouble();
+      path.add(TrackPoint(lat: la, lng: ln));
+    }
+    if (path.length > 1) paths.add(path);
+  }
+  return paths.isEmpty ? null : paths;
+}

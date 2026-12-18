@@ -82,6 +82,26 @@ class _FakeEngine implements BuluDataSource {
   }
 
   @override
+  bool get supportsStagedNearby => false;
+
+  @override
+  Future<NearbyOutcome> fetchNearbyList(
+    double lat,
+    double lng, {
+    int page = 1,
+    bool Function()? isStale,
+  }) =>
+      fetchNearby(lat, lng, page: page);
+
+  @override
+  Future<bool> fetchNearbyPaths(
+    List<String> ids, {
+    required void Function(Map<String, List<List<TrackPoint>>?> paths) onPaths,
+    bool Function()? isStale,
+  }) async =>
+      false;
+
+  @override
   Future<AuthStatus> checkLogin() async => const AuthStatus(loggedIn: false);
 
   @override

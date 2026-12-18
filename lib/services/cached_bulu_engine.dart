@@ -26,6 +26,7 @@ class CachedBuluEngine implements BuluDataSource {
   // 附近：内存缓存 10 分钟（含轨迹线，体积较大，不做持久化）。
   final Map<String, _NearbyEntry> _nearbyMem = {};
   final Map<String, Future<NearbyOutcome>> _nearbyInflight = {};
+  final Map<String, Future<NearbyOutcome>> _nearbyListInflight = {};
 
   // 登录态：全量检查缓存 20 秒，轮询（fast）不缓存。
   AuthStatus? _authCache;
@@ -293,6 +294,46 @@ class CachedBuluEngine implements BuluDataSource {
       if (_nearbyMem.length > 16) _nearbyMem.remove(_nearbyMem.keys.first);
     }
     return outcome;
+  }
+
+  @override
+  bool get supportsStagedNearby => _inner.supportsStagedNearby;
+
+  @override
+  Future<NearbyOutcome> fetchNearbyList(
+    double lat,
+    double lng, {
+    int page = 1,
+    bool Function()? isStale,
+  }) {
+    if (isStale?.call() == true) {
+      return Future.value(const NearbyOutcome.error('已取消'));
+    }
+    final key = _nearbyKey(lat, lng, page);
+    final entry = _nearbyMem[key];
+    if (entry != null && DateTime.now().difference(entry.at) < _nearbyTtl) {
+      // 已有完整结果（含轨迹线）：直接当列表用，页面会发现折线齐全而跳过第二段
+      return Future.value(NearbyOutcome.ok(entry.outcome.items, hasMore: entry.outcome.hasMore));
+    }
+    final running = _nearbyListInflight[key];
+    if (running != null) return running;
+    final fut = () async {
+      final outcome = await _inner.fetchNearbyList(lat, lng, page: page, isStale: isStale);
+      if (outcome.error != null) return outcome;
+      return NearbyOutcome.ok(TrackFilter.filterNearby(outcome.items), hasMore: outcome.hasMore);
+    }();
+    _nearbyListInflight[key] = fut;
+    return fut.whenComplete(() => _nearbyListInflight.remove(key));
+  }
+
+  @override
+  Future<bool> fetchNearbyPaths(
+    List<String> ids, {
+    required void Function(Map<String, List<List<TrackPoint>>?> paths) onPaths,
+    bool Function()? isStale,
+  }) {
+    if (!_inner.supportsStagedNearby) return Future.value(false);
+    return _inner.fetchNearbyPaths(ids, onPaths: onPaths, isStale: isStale);
   }
 
   // ---------------------------------------------------------------- 登录态

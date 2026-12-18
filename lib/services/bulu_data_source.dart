@@ -122,6 +122,29 @@ abstract class BuluDataSource {
   /// 地图选点：取指定坐标附近的轨迹列表与轨迹线。
   Future<NearbyOutcome> fetchNearby(double lat, double lng, {int page = 1});
 
+  /// 是否支持「先列表、后补轨迹线」的两段式附近加载；默认不支持，走一次性 [fetchNearby]。
+  bool get supportsStagedNearby => false;
+
+  /// 附近加载第一段：只取列表（不含轨迹线），一次请求即可返回，便于列表先上图。
+  /// [isStale] 返回 true 表示调用方已改选其他点，应尽快放弃。
+  Future<NearbyOutcome> fetchNearbyList(
+    double lat,
+    double lng, {
+    int page = 1,
+    bool Function()? isStale,
+  }) =>
+      fetchNearby(lat, lng, page: page);
+
+  /// 附近加载第二段：按列表 id 补拉轨迹线；每完成一批即触发 [onPaths]，
+  /// 值为 null 表示该条拉取失败（界面需给出可见提示）。
+  /// 支持时返回 true；默认实现返回 false。
+  Future<bool> fetchNearbyPaths(
+    List<String> ids, {
+    required void Function(Map<String, List<List<TrackPoint>>?> paths) onPaths,
+    bool Function()? isStale,
+  }) async =>
+      false;
+
   /// 读取当前两步路登录态。
   Future<AuthStatus> checkLogin();
 

@@ -25,7 +25,9 @@ import 'engine_parsers.dart';
 /// 原生界面负责解析与展示，响应速度接近原生 App。
 class WebViewBuluEngine implements BuluDataSource {
   WebViewController? _controller;
-  Future<void> _tail = Future<void>.value();
+  bool _queueBusy = false;
+  final List<Completer<void>> _queueNormal = <Completer<void>>[];
+  final List<Completer<void>> _queueUrgent = <Completer<void>>[];
   String _currentUrl = '';
   bool _mainFrameFailed = false;
   bool _warmedUp = false;
@@ -81,12 +83,31 @@ class WebViewBuluEngine implements BuluDataSource {
       );
   }
 
+  /// 当前是否有高优先级任务在排队：长轮询任务据此主动让路。
+  bool get _urgentPending => _queueUrgent.isNotEmpty;
+
   /// 所有网页操作串行执行，避免导航互相覆盖。
-  Future<T> _serialized<T>(Future<T> Function() task) {
-    final completer = Completer<void>();
-    final previous = _tail;
-    _tail = completer.future;
-    return previous.then((_) => task()).whenComplete(completer.complete);
+  /// [urgent] 为 true 时插到普通任务前面（当前正在执行的任务不受影响）。
+  Future<T> _serialized<T>(Future<T> Function() task, {bool urgent = false}) async {
+    if (_queueBusy) {
+      final gate = Completer<void>();
+      (urgent ? _queueUrgent : _queueNormal).add(gate);
+      await gate.future;
+    } else {
+      _queueBusy = true;
+    }
+    try {
+      return await task();
+    } finally {
+      final next = _queueUrgent.isNotEmpty
+          ? _queueUrgent.removeAt(0)
+          : (_queueNormal.isNotEmpty ? _queueNormal.removeAt(0) : null);
+      if (next != null) {
+        next.complete();
+      } else {
+        _queueBusy = false;
+      }
+    }
   }
 
   // ---------------------------------------------------------------- 基础设施
@@ -613,6 +634,10 @@ class WebViewBuluEngine implements BuluDataSource {
       final sw = Stopwatch()..start();
       var delay = 70;
       while (sw.elapsedMilliseconds < 7000) {
+        // 前台有更急的请求（附近/详情）时不占着队列，本次静默检测作废
+        if (_urgentPending) {
+          return const AuthStatus(loggedIn: false, error: '稍后重试');
+        }
         await Future<void>.delayed(Duration(milliseconds: delay));
         delay = _nextDelay(delay);
         final d = await _authOnOrigin(c);
@@ -630,8 +655,8 @@ class WebViewBuluEngine implements BuluDataSource {
     if (username != null && username.isEmpty) username = null;
     if (!logged) return AuthStatus(loggedIn: false, username: username);
 
-    // 登录后顺带同步两步路昵称与头像，供「我的」页展示
-    final profile = await _fetchProfile(c);
+    // 登录后顺带同步两步路昵称与头像，供「我的」页展示；有更急的请求时跳过，不拖队列
+    final profile = _urgentPending ? null : await _fetchProfile(c);
     String? nickname;
     String? avatarUrl;
     if (profile != null) {
@@ -656,6 +681,7 @@ class WebViewBuluEngine implements BuluDataSource {
       final uid = (id['userId'] ?? '').toString().trim();
       if (uid.isEmpty) return null;
       final raw = 'authType=1&customerId=$uid&ver=1';
+      if (_urgentPending) return null;
       final sign = md5.convert(utf8.encode('${raw}helper_sec_key')).toString();
       final js = kProfileInfoJs
           .replaceAll('__RB_UID__', jsonEncode(uid))
@@ -1151,6 +1177,8 @@ class WebViewBuluEngine implements BuluDataSource {
       final sw = Stopwatch()..start();
       var delay = 80;
       while (sw.elapsedMilliseconds < 6500) {
+        // 用户正在等待附近/详情等前台请求时立即让路，城市定位稍后可再补
+        if (_urgentPending) return const CityResult('武汉', fromDefault: true);
         await Future<void>.delayed(Duration(milliseconds: delay));
         delay = _nextDelay(delay);
         final data = await _evalJson(c, _readCityJs);
@@ -1181,7 +1209,7 @@ class WebViewBuluEngine implements BuluDataSource {
 
   @override
   Future<NearbyOutcome> fetchNearby(double lat, double lng, {int page = 1}) {
-    return _serialized(() => _doFetchNearby(lat, lng, page: page));
+    return _serialized(() => _doFetchNearby(lat, lng, page: page), urgent: true);
   }
 
   Future<NearbyOutcome> _doFetchNearby(double lat, double lng, {int page = 1}) async {
@@ -1220,6 +1248,105 @@ class WebViewBuluEngine implements BuluDataSource {
     if (raw == null) return null;
     if (raw.length < 4096) return parseNearbyApiPayload(raw);
     return Isolate.run(() => parseNearbyApiPayload(raw));
+  }
+
+  @override
+  bool get supportsStagedNearby => true;
+
+  @override
+  Future<NearbyOutcome> fetchNearbyList(
+    double lat,
+    double lng, {
+    int page = 1,
+    bool Function()? isStale,
+  }) {
+    return _serialized(() {
+      if (isStale?.call() == true) return Future.value(const NearbyOutcome.error('已取消'));
+      return _doFetchNearbyList(lat, lng, page: page);
+    }, urgent: true);
+  }
+
+  Future<NearbyOutcome> _doFetchNearbyList(double lat, double lng, {int page = 1}) async {
+    final c = controller;
+    if (!await _ensureApi(c)) {
+      return const NearbyOutcome.error('两步路页面未就绪，请检查网络后重试');
+    }
+    final js = kFetchNearbyListJs
+        .replaceAll('__RB_LAT__', lat.toString())
+        .replaceAll('__RB_LNG__', lng.toString())
+        .replaceAll('__RB_PAGE__', '$page');
+    NearbyApiParse? parsed;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      parsed = await _runNearbyJs(c, js);
+      if (parsed != null && parsed.ok) break;
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+    }
+    if (parsed != null && parsed.blocked && await _passWaf(c)) {
+      parsed = await _runNearbyJs(c, js);
+    }
+    if (parsed == null) return const NearbyOutcome.error('读取附近轨迹超时，请重试。');
+    if (parsed.blocked || parsed.needLogin) {
+      return const NearbyOutcome.error('未登录两步路，请先登录', needLogin: true);
+    }
+    if (!parsed.ok) {
+      return NearbyOutcome.error(parsed.error ?? '附近轨迹加载失败，请稍后重试');
+    }
+    return NearbyOutcome.ok(parsed.items, hasMore: parsed.hasMore);
+  }
+
+  @override
+  Future<bool> fetchNearbyPaths(
+    List<String> ids, {
+    required void Function(Map<String, List<List<TrackPoint>>?> paths) onPaths,
+    bool Function()? isStale,
+  }) async {
+    if (ids.isEmpty || isStale?.call() == true) return true;
+    final token = 'np${DateTime.now().microsecondsSinceEpoch}';
+    final tokenJs = jsonEncode(token);
+    final startJs = kFetchNearbyPathsStartJs
+        .replaceAll('__RB_IDS_JSON__', jsonEncode(ids))
+        .replaceAll('__RB_TOKEN_JSON__', tokenJs);
+    // 启动任务独占队列，后台拉取与后续轮询不占队列，避免拖住详情等其他请求
+    final started = await _serialized(() async {
+      if (isStale?.call() == true) return true;
+      final c = controller;
+      if (!await _ensureApi(c)) return false;
+      final res = await _evalJson(c, startJs);
+      return res != null && res['ok'] == true;
+    }, urgent: true);
+    if (!started) return false;
+    final readJs = kFetchNearbyPathsReadJs.replaceAll('__RB_TOKEN_JSON__', tokenJs);
+    final sw = Stopwatch()..start();
+    var nullReads = 0;
+    while (sw.elapsedMilliseconds < 15000) {
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      if (isStale?.call() == true) {
+        // 已改选其他点：放弃等待，页面里的后台任务自行结束即可
+        unawaited(_serialized<void>(() async {
+          await _safeEval(controller, 'try{delete (window.__rbNearbyPathJobs||{})[$tokenJs]}catch(e){}');
+        }, urgent: true).catchError((Object _) {}));
+        return true;
+      }
+      final data = await _serialized(() => _evalJson(controller, readJs), urgent: true);
+      if (isStale?.call() == true) return true;
+      if (data == null) {
+        if (++nullReads >= 6) return false;
+        continue;
+      }
+      nullReads = 0;
+      final raw = data['results'];
+      final batch = <String, List<List<TrackPoint>>?>{};
+      if (raw is Map) {
+        raw.forEach((k, v) {
+          batch[k.toString()] = parseNearbyPathsPayload(v);
+        });
+      }
+      if (batch.isNotEmpty) onPaths(batch);
+      if (data['finished'] == true) return true;
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------- 工具

@@ -11,10 +11,40 @@ class NearbyCache {
 
   static const String _prefix = 'rb.nearby.v1.';
   static const String _keysKey = 'rb.nearby.v1.keys';
+  static const String _lastKey = 'rb.nearby.v1.last';
   static const int _maxEntries = 8;
 
   static String _key(double lat, double lng) =>
       '${lat.toStringAsFixed(2)}_${lng.toStringAsFixed(2)}';
+
+  /// 最近一次成功加载的附近轨迹（含查询点）：进入路网页先秒开，再等定位/网络刷新。
+  static Future<({double lat, double lng, List<NearbyTrack> items, bool hasMore})?>
+      readLast() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_lastKey);
+      if (raw == null) return null;
+      final meta = jsonDecode(raw);
+      if (meta is! Map) return null;
+      final lat = (meta['lat'] as num?)?.toDouble();
+      final lng = (meta['lng'] as num?)?.toDouble();
+      final key = meta['key']?.toString();
+      if (lat == null || lng == null || key == null) return null;
+      final payload = prefs.getString('$_prefix$key');
+      if (payload == null) return null;
+      final map = jsonDecode(payload);
+      if (map is! Map) return null;
+      final items = <NearbyTrack>[];
+      for (final t in (map['items'] as List?) ?? const []) {
+        final parsed = _trackFromJson(t);
+        if (parsed != null) items.add(parsed);
+      }
+      if (items.isEmpty) return null;
+      return (lat: lat, lng: lng, items: items, hasMore: map['hasMore'] == true);
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<({List<NearbyTrack> items, bool hasMore})?> read(
     double lat,
@@ -62,6 +92,10 @@ class NearbyCache {
         await prefs.remove('$_prefix$drop');
       }
       await prefs.setStringList(_keysKey, keys);
+      await prefs.setString(
+        _lastKey,
+        jsonEncode({'lat': lat, 'lng': lng, 'key': key}),
+      );
     } catch (_) {}
   }
 
@@ -69,6 +103,8 @@ class NearbyCache {
         'id': t.id,
         'title': t.title,
         if (t.distanceKm != null) 'distanceKm': t.distanceKm,
+        if (t.distanceFromPointKm != null)
+          'distanceFromPointKm': t.distanceFromPointKm,
         if (t.ascentMeters != null) 'ascentMeters': t.ascentMeters,
         if (t.maxEle != null) 'maxEle': t.maxEle,
         if (t.publishDate != null) 'publishDate': t.publishDate,
@@ -109,6 +145,7 @@ class NearbyCache {
         id: (raw['id'] ?? '').toString(),
         title: (raw['title'] ?? '').toString(),
         distanceKm: (raw['distanceKm'] as num?)?.toDouble(),
+        distanceFromPointKm: (raw['distanceFromPointKm'] as num?)?.toDouble(),
         ascentMeters: (raw['ascentMeters'] as num?)?.toDouble(),
         maxEle: (raw['maxEle'] as num?)?.toDouble(),
         paths: paths,

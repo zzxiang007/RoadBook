@@ -365,6 +365,178 @@ const String kFetchNearbyApiJs = r'''
 })()
 ''';
 
+/// 路网页「先列表」：只请求附近轨迹列表（标题/距离/下载量/发布日期），不等轨迹线，
+/// 一次请求即可返回；轨迹线由 [kFetchNearbyPathsStartJs] 随后按条补齐。
+/// 使用前替换 __RB_LAT__ / __RB_LNG__ 为坐标数字、__RB_PAGE__ 为页码数字。
+const String kFetchNearbyListJs = r'''
+(async function () {
+  function num(v) {
+    var n = Number(v);
+    return isFinite(n) ? n : null;
+  }
+  function normalize(data) {
+    if (data instanceof ArrayBuffer) {
+      return new TextDecoder('utf-8').decode(new Uint8Array(data));
+    }
+    if (ArrayBuffer.isView(data)) {
+      return new TextDecoder('utf-8').decode(data);
+    }
+    return data;
+  }
+  function cleanError(msg) {
+    var s = String(msg || '').replace(/<[^>]*>/g, ' ').replace(/[\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s || s.length > 80) return '';
+    if (/[^\u4e00-\u9fa5A-Za-z0-9\s，。！？、：；,.!?:;()（）\-_]/.test(s)) return '';
+    if (/error|exception|undefined|null|typeerror|script/i.test(s)) return '';
+    return s;
+  }
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return JSON.stringify({ ok: false, network: true, error: '网络连接失败，请检查网络后重试' });
+    }
+    var req = window.request || (typeof request !== 'undefined' ? request : null);
+    if (!req || typeof req.get !== 'function') {
+      return JSON.stringify({ ok: false, error: '页面请求组件未就绪' });
+    }
+    var lat = num(__RB_LAT__);
+    var lng = num(__RB_LNG__);
+    var page = num(__RB_PAGE__) || 1;
+    var html = normalize(await req.get(location.origin + '/track/find_around_track_list.htm', {
+      params: { lat: lat, lng: lng, pageNumber: page, pageSize: 8 }
+    }));
+    if (typeof html !== 'string') html = String(html);
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var ids = doc.querySelectorAll('input[name="orange_track_id"]');
+    var items = [];
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i].getAttribute('value') || '';
+      if (!id) continue;
+      var li = ids[i].closest('li');
+      if (!li) continue;
+      var titleEl = li.querySelector('p[title]');
+      var title = (titleEl ? titleEl.getAttribute('title') : '') || (titleEl ? titleEl.textContent : '') || '未命名轨迹';
+      var kmEl = li.querySelector('.km');
+      var km = kmEl ? num((kmEl.textContent || '').replace(/[^\d.]/g, '')) : null;
+      var numEl = li.querySelector('.list_left .num');
+      var downloads = numEl ? num((numEl.textContent || '').replace(/[^\d]/g, '')) : null;
+      var rightP = li.querySelector('.list_right p');
+      var nearKm = rightP ? num((rightP.textContent || '').replace(/[^\d.]/g, '')) : null;
+      var dm = /(20\d{2})[-\/年](\d{1,2})[-\/月](\d{1,2})/.exec(title);
+      var pub = dm ? dm[1] + '-' + ('0' + dm[2]).slice(-2) + '-' + ('0' + dm[3]).slice(-2) : '';
+      items.push({ id: id, title: title.trim(), distanceKm: km, distanceFromPointKm: nearKm, paths: [], publishDate: pub, downloads: downloads === null ? null : Math.round(downloads) });
+    }
+    return JSON.stringify({ ok: true, items: items, hasMore: items.length >= 8 });
+  } catch (e) {
+    var msg = String((e && e.message) || e || '');
+    var status = (e && e.response && e.response.status) || 0;
+    var isNetwork = /failed to fetch|networkerror|network error|timeout|timed out|err_|load failed|offline/i.test(msg);
+    return JSON.stringify({
+      ok: false,
+      blocked: !isNetwork && (status === 468 || status === 403 || /468|403/.test(msg)),
+      needLogin: !isNetwork && /noLogin|未登录/.test(msg),
+      error: cleanError(msg) || (isNetwork ? '网络连接失败，请检查网络后重试' : '附近轨迹读取失败'),
+      hasMore: false
+    });
+  }
+})()
+''';
+
+/// 路网页「后补轨迹线」：后台并发拉取各轨迹折线，结果写入 window.__rbNearbyPathJobs[token]，
+/// 由 [kFetchNearbyPathsReadJs] 增量读取。2 并发 + 150 ms 错峰（与一次性接口同为 2 并发，
+/// 避免连续请求消耗站点频率配额），每次拿到即续下一条，不再固定空等。
+/// 使用前替换 __RB_IDS_JSON__ 为轨迹编号 JSON 数组、__RB_TOKEN_JSON__ 为任务令牌 JSON 字符串。
+const String kFetchNearbyPathsStartJs = r'''
+(function () {
+  var ids = __RB_IDS_JSON__;
+  var token = __RB_TOKEN_JSON__;
+  var jobs = window.__rbNearbyPathJobs || (window.__rbNearbyPathJobs = {});
+  var job = jobs[token] = { done: 0, total: ids.length, finished: false, results: {} };
+  var req = window.request || (typeof request !== 'undefined' ? request : null);
+  (async function () {
+    function num(v) {
+      var n = Number(v);
+      return isFinite(n) ? n : null;
+    }
+    function normalize(data) {
+      if (data instanceof ArrayBuffer) {
+        return new TextDecoder('utf-8').decode(new Uint8Array(data));
+      }
+      if (ArrayBuffer.isView(data)) {
+        return new TextDecoder('utf-8').decode(data);
+      }
+      return data;
+    }
+    async function fetchOne(id) {
+      var payload = normalize(await req.get(location.origin + '/track/get_around_track_positions_list.htm', {
+        params: { trackId: id }, decrypt: true, responseType: 'arraybuffer'
+      }));
+      if (payload && typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch (e) { payload = null; }
+      }
+      var segs = payload && payload.trackPositions;
+      if (!Array.isArray(segs)) return null;
+      var paths = [];
+      for (var s = 0; s < segs.length; s++) {
+        var seg = segs[s];
+        if (!Array.isArray(seg)) continue;
+        var step = seg.length > 600 ? Math.ceil(seg.length / 600) : 1;
+        var path = [];
+        for (var p = 0; p < seg.length; p++) {
+          if (p % step !== 0) continue;
+          var pt = seg[p] || {};
+          var la = num(pt.lat !== undefined ? pt.lat : pt.latitude);
+          var ln = num(pt.lng !== undefined ? pt.lng : (pt.lon !== undefined ? pt.lon : pt.longitude));
+          if (la !== null && ln !== null) path.push([la, ln]);
+        }
+        if (path.length > 1) paths.push(path);
+      }
+      return paths.length ? paths : null;
+    }
+    try {
+      if (!req || typeof req.get !== 'function') return;
+      var next = 0;
+      var concurrency = Math.min(2, ids.length);
+      var workers = [];
+      for (var w = 0; w < concurrency; w++) {
+        workers.push((async function (slot) {
+          if (slot > 0) await new Promise(function (r) { setTimeout(r, 150 * slot); });
+          while (next < ids.length) {
+            var k = next++;
+            var id = ids[k];
+            var out = null;
+            for (var attempt = 0; attempt < 2 && out === null; attempt++) {
+              try { out = await fetchOne(id); } catch (e) { out = null; }
+              if (out === null && attempt === 0) await new Promise(function (r) { setTimeout(r, 150); });
+            }
+            job.results[String(id)] = out;
+            job.done++;
+          }
+        })(w));
+      }
+      await Promise.all(workers);
+    } finally {
+      job.finished = true;
+    }
+  })();
+  return JSON.stringify({ ok: true, total: ids.length });
+})()
+''';
+
+/// 增量读取并清空指定轨迹线任务已完成的折线（未完成的留在页面里等下次轮询）。
+const String kFetchNearbyPathsReadJs = r'''
+(function () {
+  var jobs = window.__rbNearbyPathJobs || {};
+  var key = __RB_TOKEN_JSON__;
+  var j = jobs[key];
+  if (!j) return JSON.stringify({ ok: false, done: 0, total: 0, finished: true, results: {} });
+  var out = j.results || {};
+  j.results = {};
+  var fin = !!j.finished;
+  if (fin) { try { delete jobs[key]; } catch (e) {} }
+  return JSON.stringify({ ok: true, done: j.done, total: j.total, finished: fin, results: out });
+})()
+''';
+
 /// 直接调用轨迹详情相关接口，不再加载轨迹详情页：
 /// - /track/get_track_positions_list.htm（轨迹点，解密）
 /// - /track/get_track_marker_list_new.htm（地图标注点，解密）

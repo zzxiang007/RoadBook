@@ -170,4 +170,25 @@ class DemoBuluEngine implements BuluDataSource {
     }
     return NearbyOutcome.ok(items);
   }
+
+  // 演示数据源不支持分阶段加载：页面改用一次性 fetchNearby
+  @override
+  bool get supportsStagedNearby => false;
+
+  @override
+  Future<NearbyOutcome> fetchNearbyList(
+    double lat,
+    double lng, {
+    int page = 1,
+    bool Function()? isStale,
+  }) =>
+      fetchNearby(lat, lng, page: page);
+
+  @override
+  Future<bool> fetchNearbyPaths(
+    List<String> ids, {
+    required void Function(Map<String, List<List<TrackPoint>>?> paths) onPaths,
+    bool Function()? isStale,
+  }) async =>
+      false;
 }
