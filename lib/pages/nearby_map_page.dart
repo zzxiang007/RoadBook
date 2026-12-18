@@ -3,10 +3,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../models/track_models.dart';
+import '../services/bulu_data_source.dart';
 import '../services/contour_service.dart';
 import '../services/detail_cache.dart';
 import '../services/engine_scope.dart';
@@ -21,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/error_sanitizer.dart';
 import '../utils/formatters.dart';
 import '../utils/geo.dart';
+import '../utils/track_filter.dart';
 import '../widgets/alpine_motion.dart';
 import '../widgets/outdoor_icons.dart';
 import '../widgets/outdoor_states.dart';
@@ -52,15 +55,20 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   double? _pointEle;
   bool _offlineNotice = false;
 
-  // 实时定位：蓝色“我的位置”点；点击定位按钮或蓝点即加载我附近的轨迹。
+  // 实时定位：蓝色“我的位置”点；进入页面自动定位并加载我附近的轨迹。
   // 用 ValueNotifier 只更新地图上的蓝点，定位刷新不再重建地图图层与底部列表。
   final ValueNotifier<LatLng?> _myGcjNotifier = ValueNotifier<LatLng?>(null);
   LatLng? get _myGcj => _myGcjNotifier.value;
   StreamSubscription<MyLocation>? _posSub;
-  Future<LatLng?>? _locateTask;
   bool _locating = false;
+  bool _locDenied = false;
   bool _centeredOnMe = false;
   bool _userMoved = false;
+  // 用户手动选过点后，定位刷新不再自动改选点
+  bool _userPicked = false;
+  // 上次按自动定位加载的中心点：GPS 小幅漂移（< 400 m）不重复请求
+  LatLng? _autoPickedAt;
+  Timer? _locateTimeout;
 
   bool _loading = false;
   ApiErrorInfo? _error;
@@ -68,6 +76,8 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   List<NearbyTrack> _items = const [];
   int _selected = -1;
   int _seq = 0;
+  String? get _selectedId =>
+      _selected >= 0 && _selected < _items.length ? _items[_selected].id : null;
 
   // 浏览数据（选点附近）
   List<NearbyTrack> _nearbyItems = const [];
@@ -75,6 +85,12 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   bool _hasMore = false;
   bool _loadingMore = false;
   ApiErrorInfo? _loadMoreError;
+
+  // 两段式附近加载：列表先到，轨迹线随后分批补齐
+  bool _pathsLoading = false;
+  int _pathsDone = 0;
+  int _pathsTotal = 0;
+  final Set<String> _pathsFailed = {};
 
   // 可叠加/取消的本地图层：我的收藏
   List<NearbyTrack> _favItems = const [];
@@ -124,8 +140,9 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   @override
   void initState() {
     super.initState();
-    // 进入页面实时定位，不读取/保存历史位置
-    unawaited(_loadMyLocation());
+    // 先用上次的附近结果秒开，同时自动定位并加载我附近的轨迹
+    unawaited(_restoreLastSnapshot());
+    unawaited(_startAutoLocation());
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGuide());
   }
 
@@ -136,12 +153,13 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       if (sp.getBool('nearby_guide_seen') == true || !mounted) return;
       await sp.setBool('nearby_guide_seen', true);
       if (!mounted) return;
-      showIosToast(context, '点地图选位置，或点右下角加载我的收藏');
+      showIosToast(context, '已自动加载附近轨迹，点地图任意位置可换一处查看');
     } catch (_) {}
   }
 
   @override
   void dispose() {
+    _locateTimeout?.cancel();
     _posSub?.cancel();
     unawaited(LocationService.clearSaved());
     _myGcjNotifier.dispose();
@@ -149,79 +167,127 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     super.dispose();
   }
 
-  /// 获取实时定位（带清晰反馈），成功后开始持续跟踪。
-  Future<LatLng?> _loadMyLocation({bool showFeedback = false}) {
-    // 用户主动点定位时若首次定位还在进行中，等实时结果而不是用旧缓存
-    if (showFeedback && _locateTask != null) return _locateTask!;
-    final existing = _myGcj;
-    if (existing != null) return Future.value(existing);
-    final task = _locateNow(showFeedback: showFeedback);
-    _locateTask = task;
-    return task.whenComplete(() {
-      if (identical(_locateTask, task)) _locateTask = null;
+  /// 进入页面先用上次的附近结果铺地图与列表（秒开），随后定位/网络结果覆盖。
+  Future<void> _restoreLastSnapshot() async {
+    final last = await NearbyCache.readLast();
+    if (!mounted || last == null || last.items.isEmpty) return;
+    if (_picked != null || _userPicked || _nearbyItems.isNotEmpty) return;
+    final origin = LatLng(last.lat, last.lng);
+    final sorted = _sortByDistance(last.items, origin: origin);
+    setState(() {
+      _picked = origin;
+      _nearbyItems = sorted;
+      _hasMore = last.hasMore && sorted.isNotEmpty;
+      _syncCombined();
     });
+    _moveMap(origin, 13);
   }
 
-  Future<LatLng?> _locateNow({required bool showFeedback}) async {
-    if (!mounted) return null;
-    if (showFeedback) {
-      AppHaptics.light();
-      setState(() => _locating = true);
+  /// 进入页面自动定位并加载我附近的轨迹：
+  /// 系统缓存位置先秒开 → 权限 → 持续定位订阅 → 单点兜底（不再先等一次可能超时的单点定位）。
+  Future<void> _startAutoLocation() async {
+    if (!mounted) return;
+    final cached = await _location.lastKnown();
+    if (!mounted) return;
+    if (cached != null) {
+      _applyMyLocation(wgs84ToGcj02(cached.lat, cached.lng), fromAuto: true);
     }
-    final r = await _location.current();
-    if (!mounted) return null;
-    if (r.location == null) {
-      if (showFeedback) {
-        setState(() => _locating = false);
-        final msg = r.failure?.message ?? '';
-        final friendly = msg.contains('未开启')
-            ? '请先在系统设置中开启定位'
-            : (msg.contains('权限') ? '未获得定位权限，请在系统设置中允许' : '无法获取当前位置，请检查系统定位设置');
-        showIosToast(context, friendly);
-      }
-      return null;
+
+    final perm = await _location.ensurePermission();
+    if (!mounted) return;
+    if (!perm.ok) {
+      if (!_locDenied) setState(() => _locDenied = true);
+      return;
     }
-    final gcj = wgs84ToGcj02(r.location!.lat, r.location!.lng);
-    _applyMyLocation(gcj, autoCenter: true);
+    if (_locDenied) setState(() => _locDenied = false);
     _startLocationWatch();
-    return gcj;
+    unawaited(_oneShotFix());
   }
 
   void _startLocationWatch() {
     if (_posSub != null) return;
-    _posSub = _location.watch().listen(
+    _posSub = _location.watch(distanceFilter: 5).listen(
       (loc) {
-        if (mounted) _applyMyLocation(wgs84ToGcj02(loc.lat, loc.lng));
+        if (mounted) {
+          _applyMyLocation(wgs84ToGcj02(loc.lat, loc.lng), fromAuto: true);
+        }
       },
       onError: (_) {},
       cancelOnError: false,
     );
   }
 
-  void _applyMyLocation(LatLng gcj, {bool autoCenter = false}) {
+  /// 弱信号兜底：持续定位迟迟不出点时补一次单点（不弹权限框）。
+  Future<void> _oneShotFix() async {
+    final r = await _location.current(
+      askPermission: false,
+      timeLimit: const Duration(seconds: 6),
+    );
+    if (!mounted) return;
+    final got = r.location;
+    if (got != null) {
+      _applyMyLocation(wgs84ToGcj02(got.lat, got.lng), fromAuto: true);
+      return;
+    }
+    if (_locating) {
+      _locateTimeout?.cancel();
+      setState(() => _locating = false);
+      showIosToast(context, _friendlyLocationError(r.failure?.message));
+    }
+  }
+
+  static String _friendlyLocationError(String? msg) {
+    final m = msg ?? '';
+    if (m.contains('未开启')) return '请先在系统设置中开启定位';
+    if (m.contains('权限')) return '未获得定位权限，请在系统设置中允许';
+    return '无法获取当前位置，请检查系统定位设置';
+  }
+
+  void _applyMyLocation(LatLng gcj, {bool fromAuto = false}) {
     if (!mounted) return;
     final prev = _myGcj;
     final moved = prev == null || _metersBetween(prev, gcj) >= 1.5;
-    if (moved) {
-      _myGcjNotifier.value = gcj;
-      if (_locating) setState(() => _locating = false);
-      // 位置变化后，收藏按离我距离重新排序
-      if (_favActive && _favLoaded) {
-        setState(() {
-          _favItems = _sortByDistance(_favItems);
-          _syncCombined();
-        });
-      }
+    if (!moved && !_locating) {
+      if (fromAuto) unawaited(_maybeAutoPick(gcj));
+      return;
     }
-    if (autoCenter) _maybeAutoCenter(gcj);
+    _myGcjNotifier.value = gcj;
+    // 点了定位按钮：首个定位到达即回中并加载我附近
+    if (_locating) {
+      _locateTimeout?.cancel();
+      setState(() => _locating = false);
+      _centeredOnMe = true;
+      _autoPickedAt = gcj;
+      _moveMap(gcj, math.max(_currentZoom(13), 14));
+      unawaited(_pick(gcj, auto: true));
+      return;
+    }
+    // 位置变化后，收藏按离我距离重新排序
+    if (_favActive && _favLoaded) {
+      setState(() {
+        _favItems = _sortByDistance(_favItems);
+        _syncCombined(keepSelectedId: _selectedId);
+      });
+    }
+    if (prev == null) _maybeAutoCenter(gcj);
+    if (fromAuto) unawaited(_maybeAutoPick(gcj));
   }
 
-  /// 首次拿到实时定位后，如果用户还没操作地图，自动把地图移到我的位置附近
-  /// （只展示位置，不自动加载附近轨迹，避免误消耗接口配额）。
+  /// 首次拿到实时定位后，如果用户还没操作地图，自动把地图移到我的位置附近。
   void _maybeAutoCenter(LatLng gcj) {
-    if (_centeredOnMe || _userMoved || _picked != null) return;
+    if (_centeredOnMe || _userMoved) return;
     _centeredOnMe = true;
     _moveMap(gcj, 14);
+  }
+
+  /// 自动定位后加载我附近的轨迹：用户手动选过点就不再自动改；
+  /// 已按某个点加载过时，位移不足 400 m（GPS 抖动）不重复请求。
+  Future<void> _maybeAutoPick(LatLng me) async {
+    if (!mounted || _userPicked) return;
+    final prev = _autoPickedAt;
+    if (prev != null && _metersBetween(prev, me) < 400) return;
+    _autoPickedAt = me;
+    await _pick(me, auto: true);
   }
 
   void _moveMap(LatLng point, double zoom) {
@@ -253,11 +319,35 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   /// 点击定位按钮（或地图上的蓝点）：回到我的位置并加载我附近的轨迹。
   Future<void> _goToMyLocation() async {
     _userMoved = true;
-    final me = await _loadMyLocation(showFeedback: true);
-    if (!mounted || me == null) return;
-    _centeredOnMe = true;
-    _moveMap(me, math.max(_currentZoom(13), 14));
-    await _pick(me);
+    AppHaptics.light();
+    final existing = _myGcj;
+    if (existing != null) {
+      _centeredOnMe = true;
+      _userPicked = false;
+      _autoPickedAt = existing;
+      _moveMap(existing, math.max(_currentZoom(13), 14));
+      await _pick(existing, auto: true);
+      return;
+    }
+    if (_locating) return;
+    setState(() => _locating = true);
+    _locateTimeout?.cancel();
+    _locateTimeout = Timer(const Duration(seconds: 15), () {
+      if (!mounted || !_locating) return;
+      setState(() => _locating = false);
+      showIosToast(context, '定位较慢，请到开阔处再试');
+    });
+    final perm = await _location.ensurePermission();
+    if (!mounted) return;
+    if (!perm.ok) {
+      _locateTimeout?.cancel();
+      setState(() => _locating = false);
+      showIosToast(context, _friendlyLocationError(perm.failure?.message));
+      return;
+    }
+    _locDenied = false;
+    _startLocationWatch();
+    unawaited(_oneShotFix());
   }
 
   /// 按图层合并数据：附近（浏览） + 我的收藏，可叠加。
@@ -275,7 +365,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     }
   }
 
-  void _syncCombined() {
+  void _syncCombined({String? keepSelectedId}) {
     final items = <NearbyTrack>[
       ..._nearbyItems,
       if (_favActive) ..._favItems,
@@ -292,6 +382,13 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     _trackBounds = _computeBounds(paths);
     _selected = -1;
     _ensureActiveTab();
+    if (keepSelectedId != null) {
+      final idx = _items.indexWhere((e) => e.id == keepSelectedId);
+      if (idx >= 0) {
+        _selected = idx;
+        _highlightLayer = _buildHighlightLayer(idx);
+      }
+    }
   }
 
   /// 列表项点击：把当前切换图层的索引映射回合并图层后选中。
@@ -337,18 +434,27 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     } catch (_) {}
   }
 
-  Future<void> _pick(LatLng point) async {
-    _userMoved = true;
+  Future<void> _pick(LatLng point, {bool auto = false}) async {
+    if (!auto) {
+      _userMoved = true;
+      _userPicked = true;
+      AppHaptics.selection();
+    }
     final seq = ++_seq;
-    AppHaptics.selection();
+    // 自动加载时保留上一次的轨迹在图上，直到新结果到达，避免闪空
+    final keepVisible = auto && _nearbyItems.isNotEmpty;
     setState(() {
       _picked = point;
       _activeTab = _LayerTab.nearby;
-      _nearbyItems = const [];
+      if (!keepVisible) _nearbyItems = const [];
       _error = null;
       _loadMoreError = null;
       _loading = true;
       _loadingMore = false;
+      _pathsLoading = false;
+      _pathsDone = 0;
+      _pathsTotal = 0;
+      _pathsFailed.clear();
       _page = 1;
       _hasMore = false;
       _offlineNotice = false;
@@ -358,7 +464,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     });
     unawaited(_loadPointElevation(point, seq));
 
-    // 1) 缓存优先：无网/弱网时先显示上次查到的附近轨迹
+    // 1) 本地缓存：按 0.01° 网格秒开
     final cached = await NearbyCache.read(point.latitude, point.longitude);
     if (!mounted || seq != _seq) return;
     if (cached != null) {
@@ -372,27 +478,23 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       if (_items.isNotEmpty) _collapseSheet();
     }
 
-    // 2) 联网刷新：短超时快速失败，失败保留缓存内容
+    // 连续点选防抖：只让最后一次选点发网络请求，避免过时请求排在队列里堵住新请求
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    if (!mounted || seq != _seq) return;
+
+    // 2) 联网刷新
     final online = await NativeBridge.isNetworkAvailable();
     if (!mounted || seq != _seq) return;
     if (!online) {
-      if (cached != null && _nearbyItems.isNotEmpty) {
-        setState(() {
-          _loading = false;
-          _offlineNotice = true;
-        });
-        showIosToast(context, '山里没信号，先看上次缓存的轨迹');
-      } else {
-        setState(() {
-          _loading = false;
-          _error = const ApiErrorInfo(ApiErrorKind.network, '山里没信号，附近轨迹需要联网加载');
-          _nearbyItems = const [];
-          _syncCombined();
-        });
-      }
+      await _showOfflineFallback(point, seq);
       return;
     }
     final engine = EngineScope.of(context);
+    if (engine.supportsStagedNearby) {
+      await _loadNearbyStaged(engine, point, seq);
+      return;
+    }
+    // 不支持分阶段的数据源（Web 预览/演示）：一次性取完整结果
     NearbyOutcome outcome;
     try {
       outcome = await engine
@@ -403,7 +505,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     }
     if (!mounted || seq != _seq) return;
     if (outcome.error != null) {
-      if (cached != null && _nearbyItems.isNotEmpty) {
+      if (_nearbyItems.isNotEmpty) {
         setState(() {
           _loading = false;
           _offlineNotice = true;
@@ -435,6 +537,175 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     });
     unawaited(NearbyCache.save(point.latitude, point.longitude, sorted, outcome.hasMore));
     if (_items.isNotEmpty) _collapseSheet();
+  }
+
+  /// 无网：有缓存在手就直接看缓存；当前网格没缓存时回退到最近一次附近结果，
+  /// 并明确提示当前展示的是离线缓存。
+  Future<void> _showOfflineFallback(LatLng point, int seq) async {
+    if (_nearbyItems.isNotEmpty) {
+      setState(() {
+        _loading = false;
+        _offlineNotice = true;
+      });
+      showIosToast(context, '山里没信号，先看上次缓存的轨迹');
+      return;
+    }
+    final last = await NearbyCache.readLast();
+    if (!mounted || seq != _seq) return;
+    if (last != null && last.items.isNotEmpty) {
+      final sorted = _sortByDistance(last.items, origin: point);
+      setState(() {
+        _loading = false;
+        _offlineNotice = true;
+        _error = null;
+        _nearbyItems = sorted;
+        _hasMore = false;
+        _syncCombined();
+      });
+      if (_items.isNotEmpty) _collapseSheet();
+      showIosToast(context, '山里没信号，先看上次缓存的轨迹');
+      return;
+    }
+    setState(() {
+      _loading = false;
+      _offlineNotice = false;
+      _error = const ApiErrorInfo(ApiErrorKind.network, '山里没信号，附近轨迹需要联网加载');
+      _nearbyItems = const [];
+      _syncCombined();
+    });
+  }
+
+  /// 两段式加载：第一段只取列表（一次请求），列表一到先上图；第二段按条补轨迹线，
+  /// 每完成一批立即合并重绘，不等整批全部返回。
+  Future<void> _loadNearbyStaged(
+    BuluDataSource engine,
+    LatLng point,
+    int seq,
+  ) async {
+    NearbyOutcome outcome;
+    try {
+      outcome = await engine
+          .fetchNearbyList(
+            point.latitude,
+            point.longitude,
+            page: 1,
+            isStale: () => !mounted || seq != _seq,
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      outcome = const NearbyOutcome.error('网络连接失败，请检查网络后重试');
+    }
+    if (!mounted || seq != _seq) return;
+    if (outcome.error != null) {
+      if (_nearbyItems.isNotEmpty) {
+        setState(() {
+          _loading = false;
+          _offlineNotice = true;
+        });
+        if (!outcome.needLogin) showIosToast(context, '山里没信号，先看上次缓存的轨迹');
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _offlineNotice = false;
+        _error = classifyApiError(
+          outcome.error,
+          needLogin: outcome.needLogin,
+          fallback: '附近轨迹加载失败，请重试',
+        );
+        _nearbyItems = const [];
+        _syncCombined();
+      });
+      return;
+    }
+
+    final sorted = _sortByDistance(outcome.items, origin: point);
+    final needPaths = [
+      for (final t in sorted)
+        if (t.paths.isEmpty) t.id,
+    ];
+    setState(() {
+      _loading = false;
+      _offlineNotice = false;
+      _error = null;
+      _nearbyItems = sorted;
+      _hasMore = outcome.hasMore && sorted.isNotEmpty;
+      _pathsLoading = needPaths.isNotEmpty;
+      _pathsDone = 0;
+      _pathsTotal = needPaths.length;
+      _pathsFailed.clear();
+      _syncCombined();
+    });
+    if (_items.isNotEmpty) _collapseSheet();
+    if (needPaths.isEmpty) {
+      unawaited(NearbyCache.save(point.latitude, point.longitude, sorted, outcome.hasMore));
+      return;
+    }
+
+    // 第二段：补轨迹线；用户改选其他点时 isStale 会尽快退出并让出请求队列
+    try {
+      await engine.fetchNearbyPaths(
+        needPaths,
+        isStale: () => !mounted || seq != _seq,
+        onPaths: (batch) {
+          if (!mounted || seq != _seq) return;
+          _applyNearbyPaths(batch, point);
+        },
+      );
+    } catch (_) {}
+    if (!mounted || seq != _seq) return;
+    setState(() {
+      _pathsLoading = false;
+      // 结束时仍没有折线的条目记下来，列表行给出“无轨迹线”提示
+      _pathsFailed
+        ..clear()
+        ..addAll([
+          for (final t in _nearbyItems)
+            if (t.paths.isEmpty) t.id,
+        ]);
+    });
+    if (_nearbyItems.isNotEmpty) {
+      unawaited(NearbyCache.save(point.latitude, point.longitude, _nearbyItems, _hasMore));
+    }
+  }
+
+  /// 把一批到达的轨迹线并入列表：立即重绘折线并更新距此点距离，保持当前选中项。
+  void _applyNearbyPaths(
+    Map<String, List<List<TrackPoint>>?> batch,
+    LatLng point,
+  ) {
+    final selectedId = _selectedId;
+    final merged = <NearbyTrack>[];
+    var changed = false;
+    for (final t in _nearbyItems) {
+      final paths = batch[t.id];
+      if (paths != null && paths.isNotEmpty) {
+        changed = true;
+        final d = _nearestMetersFromPaths(paths, point);
+        merged.add(NearbyTrack(
+          id: t.id,
+          title: t.title,
+          distanceKm: t.distanceKm,
+          distanceFromPointKm: d.isFinite ? d / 1000 : t.distanceFromPointKm,
+          ascentMeters: t.ascentMeters,
+          maxEle: t.maxEle,
+          paths: paths,
+          publishDate: t.publishDate,
+          downloads: t.downloads,
+          summary: t.summary,
+        ));
+      } else {
+        merged.add(t);
+      }
+    }
+    setState(() {
+      _pathsDone = math.min(_pathsTotal, _pathsDone + batch.length);
+      if (changed) {
+        // 有折线后按几何再过滤一次异常轨迹（漂移/里程对不上）
+        _nearbyItems = TrackFilter.filterNearby(merged);
+        _syncCombined(keepSelectedId: selectedId);
+      }
+    });
   }
 
   /// 点位海拔：优先等高线缓存，无缓存时联网取一次。
@@ -479,9 +750,9 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     );
   }
 
-  double _nearestTrackMeters(NearbyTrack t, LatLng origin) {
+  double _nearestMetersFromPaths(List<List<TrackPoint>> paths, LatLng origin) {
     var best = double.infinity;
-    for (final seg in t.paths) {
+    for (final seg in paths) {
       final step = seg.length > 120 ? seg.length ~/ 120 : 1;
       for (var i = 0; i < seg.length; i += step) {
         final d = _metersBetween(origin, LatLng(seg[i].lat, seg[i].lng));
@@ -491,20 +762,27 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     return best;
   }
 
+  double _nearestTrackMeters(NearbyTrack t, LatLng origin) =>
+      _nearestMetersFromPaths(t.paths, origin);
+
   /// 按轨迹离指定点（默认“我”或选点）的最近距离从近到远排序，并写回 distanceFromPointKm 供列表展示。
+  /// 还没有折线的条目（分阶段加载中）按接口给的距离估值排序并保留原值。
   List<NearbyTrack> _sortByDistance(List<NearbyTrack> list, {LatLng? origin}) {
     final ref = origin ?? _myGcj ?? _picked;
     if (ref == null || list.isEmpty) return list;
+    double keyOf(NearbyTrack t, double d) =>
+        d.isFinite ? d : (t.distanceFromPointKm ?? double.infinity) * 1000;
     final rows = [
       for (final t in list) (t: t, d: _nearestTrackMeters(t, ref)),
-    ]..sort((a, b) => a.d.compareTo(b.d));
+    ]..sort((a, b) => keyOf(a.t, a.d).compareTo(keyOf(b.t, b.d)));
     return [
       for (final e in rows)
         NearbyTrack(
           id: e.t.id,
           title: e.t.title,
           distanceKm: e.t.distanceKm,
-          distanceFromPointKm: e.d.isFinite ? e.d / 1000 : null,
+          distanceFromPointKm:
+              e.d.isFinite ? e.d / 1000 : e.t.distanceFromPointKm,
           ascentMeters: e.t.ascentMeters,
           maxEle: e.t.maxEle,
           paths: e.t.paths,
@@ -592,6 +870,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       _nearbyItems = const [];
       _loading = false;
       _loadingMore = false;
+      _pathsLoading = false;
+      _pathsDone = 0;
+      _pathsTotal = 0;
+      _pathsFailed.clear();
       _error = null;
       _loadMoreError = null;
       _page = 1;
@@ -656,6 +938,12 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         _nearbyItems = _sortByDistance([..._nearbyItems, ...fresh], origin: picked);
         _page = next;
         _hasMore = outcome.hasMore;
+        _pathsFailed
+          ..clear()
+          ..addAll([
+            for (final t in _nearbyItems)
+              if (t.paths.isEmpty) t.id,
+          ]);
         // 只更新浏览数据，收藏图层保持叠加不受影响
         _syncCombined();
       } else {
@@ -731,15 +1019,19 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       _highlightLayer = _buildHighlightLayer(index);
     });
     if (focusMap) _focusTrack(index);
-    // 列表滚动到选中项
+    // 列表滚动到选中项（按当前切换图层的下标定位，收藏图层下不会滚错）
     final sc = _sheetScroll;
     if (sc != null && sc.hasClients) {
       const itemExtent = 92.0;
-      sc.animateTo(
-        (index * itemExtent).clamp(0.0, sc.position.maxScrollExtent),
-        duration: AppMotion.normal,
-        curve: AppMotion.easeOut,
-      );
+      final tabItems = _tabItems();
+      final tabIndex = tabItems.indexWhere((e) => e.id == _items[index].id);
+      if (tabIndex >= 0) {
+        sc.animateTo(
+          (tabIndex * itemExtent).clamp(0.0, sc.position.maxScrollExtent),
+          duration: AppMotion.normal,
+          curve: AppMotion.easeOut,
+        );
+      }
     }
   }
 
@@ -873,6 +1165,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         _hasMore = false;
         _loading = false;
         _loadingMore = false;
+        _pathsLoading = false;
+        _pathsDone = 0;
+        _pathsTotal = 0;
+        _pathsFailed.clear();
         _syncCombined();
       } else {
         _seq++;
@@ -892,6 +1188,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         _hasMore = false;
         _loading = false;
         _loadingMore = false;
+        _pathsLoading = false;
+        _pathsDone = 0;
+        _pathsTotal = 0;
+        _pathsFailed.clear();
         _offlineNotice = false;
         _pointEle = null;
       }
@@ -926,7 +1226,16 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    // 浅色路网底图：显式声明深色状态栏图标，避免从深色头图页返回后白字叠在浅底上看不清
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarColor: AppColors.paper,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
       backgroundColor: AppColors.background,
       body: Stack(
         children: [
@@ -1012,10 +1321,16 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                         child: Text(
                           _picked != null
                               ? '${_picked!.latitude.toStringAsFixed(4)}, ${_picked!.longitude.toStringAsFixed(4)}'
-                              : _items.isNotEmpty
-                                  ? '已加载 ${_items.length} 条轨迹'
-                                  : '点地图查看附近轨迹',
-                          key: ValueKey(_picked?.toString() ?? 'hint'),
+                              : _locating
+                                  ? '正在定位…'
+                                  : _locDenied
+                                      ? '未获得定位 · 点地图选位置'
+                                      : _items.isNotEmpty
+                                          ? '已加载 ${_items.length} 条轨迹'
+                                          : '点地图查看附近轨迹',
+                          key: ValueKey(
+                            '${_picked?.toString() ?? 'hint'}|$_locating|$_locDenied',
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
@@ -1064,54 +1379,6 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
               left: 12,
               right: 12,
               child: _PointInfoCard(elevation: _pointEle!),
-            ),
-          if (_offlineNotice)
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: _items.isNotEmpty
-                  ? MediaQuery.sizeOf(context).height * 0.32 + 14
-                  : 24 + MediaQuery.paddingOf(context).bottom,
-              child: Center(
-                child: GlassSurface(
-                  borderRadius: BorderRadius.circular(22),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(AppIcons.wifiOff, size: 14, color: AppColors.forest),
-                      SizedBox(width: 6),
-                      Text(
-                        '无网络 · 显示上次缓存的轨迹',
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: AppColors.forest),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          if (_loading)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 28 + MediaQuery.paddingOf(context).bottom,
-              child: Center(
-                child: GlassSurface(
-                  borderRadius: BorderRadius.circular(22),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AlpineLoader(size: 20),
-                      SizedBox(width: 9),
-                      Text(
-                        '正在寻找附近轨迹…',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
             ),
           if (_error != null)
             Positioned(
@@ -1189,12 +1456,14 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                   onSwitchTab: _switchTab,
                   onCloseNearby: _clearNearby,
                   items: _tabItems(),
-                  selectedId: _selected >= 0 && _selected < _items.length
-                      ? _items[_selected].id
-                      : null,
+                  selectedId: _selectedId,
                   hasMore: _activeTab == _LayerTab.nearby && _hasMore,
                   loadingMore: _loadingMore,
                   loadMoreError: _loadMoreError,
+                  pathsLoading: _activeTab == _LayerTab.nearby && _pathsLoading,
+                  pathsDone: _pathsDone,
+                  pathsTotal: _pathsTotal,
+                  pathsFailed: _pathsFailed,
                   onSelect: _selectFromTab,
                   onOpen: (item) => _openDetail(item),
                   onToggle: _toggleSheet,
@@ -1202,22 +1471,90 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                 );
               },
             ),
-          // 右下角叠加按钮：无网也能加载我的收藏到路网页
-          Positioned(
-            right: 12,
-            bottom: _items.isNotEmpty
-                ? MediaQuery.sizeOf(context).height * 0.32 + 14
-                : 24 + MediaQuery.paddingOf(context).bottom,
-            child: _LocalMapButton(
-              icon: AppIcons.favorite,
-              label: '我的收藏',
-              active: _favActive,
-              loading: _favLoading,
-              onTap: _toggleFavorites,
+          // 底部悬浮层（加载胶囊 / 离线提示 / 我的收藏）随列表高度实时上移，展开列表不再被遮挡
+          Positioned.fill(
+            child: ListenableBuilder(
+              listenable: _sheetController,
+              builder: (context, _) {
+                final padBottom = MediaQuery.paddingOf(context).bottom;
+                final sheetVisible =
+                    !_loading && _error == null && _items.isNotEmpty;
+                final sheetTop = sheetVisible
+                    ? MediaQuery.sizeOf(context).height *
+                        (_sheetController.isAttached ? _sheetController.size : 0.32)
+                    : 0.0;
+                final bottom = sheetTop > 0 ? sheetTop + 14 : 24 + padBottom;
+                return Stack(
+                  children: [
+                    if (_loading)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: sheetTop > 0 ? bottom : 28 + padBottom,
+                        child: Center(
+                          child: GlassSurface(
+                            borderRadius: BorderRadius.circular(22),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                AlpineLoader(size: 20),
+                                SizedBox(width: 9),
+                                Text(
+                                  '正在寻找附近轨迹…',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_offlineNotice)
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: bottom,
+                        child: Center(
+                          child: GlassSurface(
+                            borderRadius: BorderRadius.circular(22),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(AppIcons.wifiOff, size: 15, color: AppColors.forest),
+                                SizedBox(width: 6),
+                                Text(
+                                  '无网络 · 显示上次缓存的轨迹',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.forest,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      right: 12,
+                      bottom: bottom,
+                      child: _LocalMapButton(
+                        icon: AppIcons.favorite,
+                        label: '我的收藏',
+                        active: _favActive,
+                        loading: _favLoading,
+                        onTap: _toggleFavorites,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ],
       ),
+    ),
     );
   }
 }
@@ -1269,7 +1606,7 @@ class _LocalMapButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? AppColors.tint : AppColors.textMain;
+    final color = active ? AppColors.forest : AppColors.textMain;
     return AppPressable(
       onTap: loading ? null : onTap,
       borderRadius: BorderRadius.circular(18),
@@ -1277,13 +1614,15 @@ class _LocalMapButton extends StatelessWidget {
       child: GlassSurface(
         borderRadius: BorderRadius.circular(22),
         padding: const EdgeInsets.all(11),
+        tint: active ? AppColors.forest : AppColors.glassTint,
+        borderColor: active ? AppColors.forestDeep : AppColors.glassBorder,
         child: SizedBox(
           width: 22,
           height: 22,
           child: Center(
             child: loading
-                ? const AlpineLoader(size: 18)
-                : Icon(icon, size: 22, color: color),
+                ? AlpineLoader(size: 18, onDark: active)
+                : Icon(icon, size: 22, color: active ? AppColors.snow : color),
           ),
         ),
       ),
@@ -1349,6 +1688,10 @@ class _ListSheet extends StatelessWidget {
     required this.hasMore,
     required this.loadingMore,
     this.loadMoreError,
+    required this.pathsLoading,
+    required this.pathsDone,
+    required this.pathsTotal,
+    required this.pathsFailed,
     required this.onSelect,
     required this.onOpen,
     required this.onToggle,
@@ -1367,6 +1710,10 @@ class _ListSheet extends StatelessWidget {
   final bool hasMore;
   final bool loadingMore;
   final ApiErrorInfo? loadMoreError;
+  final bool pathsLoading;
+  final int pathsDone;
+  final int pathsTotal;
+  final Set<String> pathsFailed;
   final ValueChanged<int> onSelect;
   final ValueChanged<NearbyTrack> onOpen;
   final VoidCallback onToggle;
@@ -1422,8 +1769,14 @@ class _ListSheet extends StatelessWidget {
                   switchInCurve: AppMotion.easeOut,
                   switchOutCurve: Curves.easeIn,
                   child: Text(
-                    '共${items.length}条轨迹',
-                    key: ValueKey(items.length),
+                    pathsLoading
+                        ? '共${items.length}条 · 轨迹线 $pathsDone/$pathsTotal'
+                        : '共${items.length}条轨迹',
+                    key: ValueKey(
+                      pathsLoading
+                          ? 'p${items.length}-$pathsDone-$pathsTotal'
+                          : 'c${items.length}',
+                    ),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w400,
@@ -1520,6 +1873,7 @@ class _ListSheet extends StatelessWidget {
                   );
                 }
                 final item = items[i];
+                final missingPaths = item.paths.isEmpty;
                 return FadeSlideIn(
                   key: ValueKey('n-${item.id}'),
                   delay: i < 6 ? Duration(milliseconds: 45 * i) : Duration.zero,
@@ -1527,6 +1881,10 @@ class _ListSheet extends StatelessWidget {
                   child: _NearbyRow(
                     item: item,
                     selected: item.id == selectedId,
+                    pathsPending: missingPaths && pathsLoading,
+                    pathsMissing: missingPaths &&
+                        !pathsLoading &&
+                        pathsFailed.contains(item.id),
                     onTap: () => onSelect(i),
                     onOpen: () => onOpen(item),
                   ),
@@ -1560,7 +1918,9 @@ class _LayerChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = active ? Colors.white : color;
+    // 日出橙直接配白字对比不足，统一压深一档，激活与未激活都能看清
+    final base = color == AppColors.sunrise ? const Color(0xFFB4531F) : color;
+    final fg = active ? Colors.white : base;
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
@@ -1569,25 +1929,25 @@ class _LayerChip extends StatelessWidget {
       child: AnimatedContainer(
         duration: AppMotion.fast,
         curve: AppMotion.easeOut,
-        padding: EdgeInsets.fromLTRB(8, 4, onClose == null ? 8 : 4, 4),
+        padding: EdgeInsets.fromLTRB(9, 5, onClose == null ? 9 : 5, 5),
         decoration: BoxDecoration(
-          color: active ? color : color.withValues(alpha: 0.10),
+          color: active ? base : base.withValues(alpha: 0.10),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: active ? color : color.withValues(alpha: 0.28),
+            color: active ? base : base.withValues(alpha: 0.32),
             width: 1,
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 12, color: fg),
+            Icon(icon, size: 13, color: fg),
             const SizedBox(width: 4),
             Text(
               label,
               style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                fontSize: 12,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                 color: fg,
                 height: 1.1,
               ),
@@ -1615,12 +1975,16 @@ class _NearbyRow extends StatelessWidget {
   const _NearbyRow({
     required this.item,
     required this.selected,
+    required this.pathsPending,
+    required this.pathsMissing,
     required this.onTap,
     required this.onOpen,
   });
 
   final NearbyTrack item;
   final bool selected;
+  final bool pathsPending;
+  final bool pathsMissing;
   final VoidCallback onTap;
   final VoidCallback onOpen;
 
@@ -1638,7 +2002,7 @@ class _NearbyRow extends StatelessWidget {
         curve: AppMotion.easeOut,
         padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
         decoration: BoxDecoration(
-          color: selected ? AppColors.tint.withValues(alpha: 0.08) : Colors.transparent,
+          color: selected ? AppColors.tint.withValues(alpha: 0.10) : Colors.transparent,
           borderRadius: BorderRadius.circular(AppRadius.control),
         ),
         child: Row(
@@ -1685,6 +2049,27 @@ class _NearbyRow extends StatelessWidget {
                             icon: AppIcons.downloads,
                             value: formatCount(item.downloads),
                           ),
+                        if (pathsPending) ...[
+                          const SizedBox(width: 12),
+                          const AlpineLoader(size: 13),
+                          const SizedBox(width: 4),
+                          const Text(
+                            '轨迹线加载中',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.textSub,
+                              height: 1.2,
+                            ),
+                          ),
+                        ] else if (pathsMissing) ...[
+                          const SizedBox(width: 12),
+                          const _NearbyStat(
+                            icon: AppIcons.warning,
+                            value: '无轨迹线',
+                            warning: true,
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1729,26 +2114,37 @@ class _NearbyStat extends StatelessWidget {
     required this.icon,
     required this.value,
     this.emphasized = false,
+    this.warning = false,
   });
 
   final IconData icon;
   final String value;
   final bool emphasized;
+  final bool warning;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 13, color: emphasized ? AppColors.tint : AppColors.moss),
+        Icon(
+          icon,
+          size: 14,
+          color: warning
+              ? AppColors.danger
+              : (emphasized ? AppColors.tint : AppColors.moss),
+        ),
         const SizedBox(width: 3),
         Text(
           value,
           style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: emphasized ? FontWeight.w600 : FontWeight.w400,
-            color: emphasized ? AppColors.tint : AppColors.textSub,
+            fontSize: 13,
+            fontWeight: emphasized ? FontWeight.w700 : FontWeight.w500,
+            color: warning
+                ? AppColors.danger
+                : (emphasized ? AppColors.tint : AppColors.textSub),
             height: 1.2,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
       ],
