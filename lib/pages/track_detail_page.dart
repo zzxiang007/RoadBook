@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -10,6 +11,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track_models.dart';
+import '../services/compass_service.dart';
 import '../services/contour_service.dart';
 import '../services/engine_scope.dart';
 import '../services/favorites_store.dart';
@@ -18,12 +20,14 @@ import '../services/map_tile_cache.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_manager.dart';
 import '../services/photo_cache.dart';
+import '../services/radar_service.dart';
 import '../services/weather_service.dart';
 import '../theme.dart';
 import '../utils/error_sanitizer.dart';
 import '../utils/formatters.dart';
 import '../utils/geo.dart';
 import '../utils/gpx.dart';
+import '../utils/map_nav.dart';
 import '../widgets/alpine_decor.dart';
 import '../widgets/alpine_motion.dart';
 import '../widgets/api_error_view.dart';
@@ -104,19 +108,34 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
     AppHaptics.selection();
     final added = await FavoritesStore.toggle(widget.summary);
     if (!mounted) return;
+    var online = true;
     if (added) {
       AppHaptics.success();
-      // 收藏即后台预缓存离线包：详情、照片、底图依次缓存，之后无网也能秒开
-      final engine = EngineScope.of(context);
-      unawaited(OfflineManager.enqueue(widget.summary, engine));
+      // 收藏即后台预缓存离线包：详情、照片、底图、等高线依次缓存，之后无网也能秒开
+      online = await NativeBridge.isNetworkAvailable();
+      if (online && mounted) {
+        final engine = EngineScope.of(context);
+        unawaited(OfflineManager.enqueue(widget.summary, engine));
+      }
     }
-    showIosToast(context, added ? '已收藏 · 正在后台备离线包' : '已取消收藏');
+    if (!mounted) return;
+    showIosToast(
+      context,
+      added
+          ? (online ? '已收藏 · 正在自动缓存离线包' : '已收藏 · 联网后自动缓存离线包')
+          : '已取消收藏',
+    );
   }
 
   /// 刷新：跳过本地缓存重新拉取；失败时保留当前内容并给出提示。
   Future<void> _refresh() async {
     if (_refreshing) return;
     AppHaptics.light();
+    if (!await NativeBridge.isNetworkAvailable()) {
+      if (mounted) showIosToast(context, '山里没信号，先看离线内容');
+      return;
+    }
+    if (!mounted) return;
     setState(() => _refreshing = true);
     final engine = EngineScope.of(context);
     final r = await engine.fetchTrack(widget.summary, forceRefresh: true);
@@ -217,7 +236,7 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
 
   Widget _buildBody() {
     if (_loading) {
-      return const IosStateView(loading: true, title: '正在铺开等高线…');
+      return const IosStateView(loading: true, title: '正在加载轨迹…');
     }
 
     final result = _result;
@@ -273,10 +292,14 @@ class _DetailView extends StatefulWidget {
   State<_DetailView> createState() => _DetailViewState();
 }
 
-class _DetailViewState extends State<_DetailView> {
+class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   final MapController _map = MapController();
   final LocationService _location = LocationService();
   final bool _mapReady = true;
+
+  // 无网时轨迹详情页收敛到核心内容（地图/轨迹/关键数据/剖面/定位/已缓存天气与照片）
+  bool _isOffline = false;
+  final Set<String> _cachedPhotos = {};
 
   // 实时定位：只在当前页面生命周期内使用，不保存历史位置。
   // 用 ValueNotifier 驱动地图标记，定位刷新不再重建整页。
@@ -287,10 +310,6 @@ class _DetailViewState extends State<_DetailView> {
   // 剖面图 / 地图联动选中的轨迹距离（米）：
   // 拖动游标只触发剖面重绘与游标标记更新，不重建页面与底图。
   final ValueNotifier<double?> _selectedDist = ValueNotifier<double?>(null);
-
-  // 离线地图预下载进度：只重建工具按钮一行
-  final ValueNotifier<({bool saving, int done, int total})> _offline =
-      ValueNotifier<({bool saving, int done, int total})>((saving: false, done: 0, total: 0));
 
   // 海拔剖面是否处于放大查看状态：放大时压缩地图高度，让地图与剖面同屏联动
   bool _chartZoomed = false;
@@ -315,22 +334,70 @@ class _DetailViewState extends State<_DetailView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initGeometry();
     _startLocation();
     _loadWeather();
+    unawaited(_checkNetwork());
+    unawaited(_maybeShowChartHint());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkNetwork());
+    }
+  }
+
+  Future<void> _checkNetwork() async {
+    final online = await NativeBridge.isNetworkAvailable();
+    if (!mounted) return;
+    if (_isOffline == !online) return;
+    setState(() => _isOffline = !online);
+    if (online) {
+      unawaited(_loadWeather());
+    } else {
+      await _loadCachedPhotos();
+    }
+  }
+
+  Future<void> _loadCachedPhotos() async {
+    final images = widget.detail.images;
+    if (images.isEmpty) return;
+    final cached = <String>{};
+    for (final url in images) {
+      if (await PhotoCache.isCached(url)) cached.add(url);
+    }
+    if (!mounted) return;
+    setState(() {
+      _cachedPhotos
+        ..clear()
+        ..addAll(cached);
+    });
+  }
+
+  /// 首次进入轨迹详情页提示一次：海拔剖面支持双指缩放看细节。
+  Future<void> _maybeShowChartHint() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      if (sp.getBool('chart_zoom_hint_seen') == true) return;
+      await sp.setBool('chart_zoom_hint_seen', true);
+      if (!mounted) return;
+      showIosToast(context, '双指捏合海拔剖面可放大看细节，再捏合还原');
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _posSub?.cancel();
     unawaited(LocationService.clearSaved());
     _myGcj.dispose();
     _selectedDist.dispose();
-    _offline.dispose();
     super.dispose();
   }
 
-  /// 获取定位权限并持续监听实时位置；只在详情页显示蓝点，不做其他功能。
+  /// 获取定位权限并持续监听实时位置；只在轨迹详情页显示蓝点，不做其他功能。
   Future<void> _startLocation({bool showFeedback = false}) async {
     if (!mounted) return;
     if (showFeedback) {
@@ -429,7 +496,7 @@ class _DetailViewState extends State<_DetailView> {
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
             ),
-            // 轻点地图直接进入全屏地图：不用刻意去找右上角的小按钮
+            // 轻点地图直接进入徒步详情页：不用刻意去找右上角的小按钮
             onTap: (_, __) => _openFullMap(),
           )
         : MapOptions(
@@ -468,17 +535,21 @@ class _DetailViewState extends State<_DetailView> {
           width: 26,
           height: 26,
           child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: () => _showMarker(m),
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppColors.accent,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2.5),
-                boxShadow: const [
-                  BoxShadow(color: Color(0x44000000), blurRadius: 4, offset: Offset(0, 1)),
-                ],
+            child: Center(
+              child: Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: AppColors.accent,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2.2),
+                  boxShadow: const [
+                    BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1)),
+                  ],
+                ),
               ),
-              child: const Icon(AppIcons.location, size: 12, color: Colors.white),
             ),
           ),
         ),
@@ -505,9 +576,16 @@ class _DetailViewState extends State<_DetailView> {
     final pts = widget.detail.flatPoints;
     if (pts.isEmpty) return;
     final start = pts.first;
-    final list = await WeatherService.instance.forecast(start.lat, start.lng);
+    final cached = await WeatherService.instance.peek(start.lat, start.lng);
     if (!mounted) return;
-    setState(() => _weather = list);
+    if (cached != null && cached.days.isNotEmpty) {
+      setState(() => _weather = cached.days);
+    }
+    final online = await NativeBridge.isNetworkAvailable();
+    if (!online) return;
+    final snap = await WeatherService.instance.refresh(start.lat, start.lng);
+    if (!mounted || snap == null || snap.days.isEmpty) return;
+    setState(() => _weather = snap.days);
   }
 
   void _refit() {
@@ -527,7 +605,7 @@ class _DetailViewState extends State<_DetailView> {
   }
 
   /// 剖面图选中某段距离：只更新地图游标与剖面画布，保持地图视野稳定，
-  /// 不重建整个详情页（拖动时 60fps 流畅）。
+  /// 不重建整个轨迹详情页（拖动时 60fps 流畅）。
   void _onSelectDistance(double dist) {
     if (!mounted) return;
     if (_selectedDist.value == dist) return;
@@ -586,7 +664,7 @@ class _DetailViewState extends State<_DetailView> {
     await _showExportDone(fileName: fileName, path: path, content: gpx);
   }
 
-  /// 导出成功后的结果弹层：告知保存位置，并支持分享文件 / 复制路径。
+  /// 导出成功后的精简弹层：只保留分享文件 / 复制路径。
   Future<void> _showExportDone({
     required String fileName,
     required String path,
@@ -599,7 +677,7 @@ class _DetailViewState extends State<_DetailView> {
       builder: (ctx) {
         final bottom = MediaQuery.paddingOf(ctx).bottom;
         return Container(
-          padding: EdgeInsets.fromLTRB(20, 10, 20, 16 + bottom),
+          padding: EdgeInsets.fromLTRB(20, 10, 20, 18 + bottom),
           decoration: const BoxDecoration(
             color: AppColors.surface,
             borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet)),
@@ -615,68 +693,43 @@ class _DetailViewState extends State<_DetailView> {
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              const SizedBox(height: 18),
-              Container(
-                width: 54,
-                height: 54,
-                decoration: BoxDecoration(
-                  color: AppColors.forest.withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(AppIcons.check, size: 30, color: AppColors.forest),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'GPX 已导出',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textMain,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                fileName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: AppColors.textSub),
-              ),
               const SizedBox(height: 16),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(14, 11, 14, 12),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceAlt,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.lineSoft),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      '保存位置',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textTertiary,
-                      ),
+              Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppColors.forest.withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
                     ),
-                    const SizedBox(height: 4),
-                    SelectableText(
-                      path,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textMain,
-                      ),
+                    child: const Icon(AppIcons.check, size: 20, color: AppColors.forest),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'GPX 已导出',
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textMain,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          fileName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, color: AppColors.textSub),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      '可在「文件管理 → 下载 → 找轨迹」里找到',
-                      style: TextStyle(fontSize: 12, color: AppColors.textSub),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
               const SizedBox(height: 16),
               Row(
@@ -715,23 +768,6 @@ class _DetailViewState extends State<_DetailView> {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              AppPressable(
-                onTap: () => Navigator.of(ctx).pop(),
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  height: 40,
-                  alignment: Alignment.center,
-                  child: const Text(
-                    '完成',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textSub,
-                    ),
-                  ),
-                ),
-              ),
             ],
           ),
         );
@@ -739,83 +775,13 @@ class _DetailViewState extends State<_DetailView> {
     );
   }
 
-  /// 一键离线：缓存整条轨迹的详情、相册照片与高精度底图瓦片，出发前有网时备好。
-  Future<void> _saveOffline() async {
-    final href = widget.summary.href;
-    if (_offline.value.saving || OfflineManager.isBusy(href)) return;
-    if (_flat.isEmpty) {
-      showIosToast(context, '轨迹暂无坐标，无法离线缓存');
-      return;
-    }
-    if (OfflineManager.isComplete(href)) {
-      AppHaptics.light();
-      showIosToast(context, '整条轨迹已离线，进山没信号也能看');
-      return;
-    }
-    AppHaptics.light();
-    _offline.value = (saving: true, done: 0, total: 0);
-    final engine = EngineScope.of(context);
-    final r = await OfflineManager.enqueue(
-      widget.summary,
-      engine,
-      includeTiles: true,
-      onProgress: (p) {
-        if (!mounted) return;
-        final f = p.fraction;
-        _offline.value = (
-          saving: true,
-          done: f == null ? 0 : (f * 100).round(),
-          total: f == null ? 0 : 100,
-        );
-      },
-    );
-    if (!mounted) return;
-    _offline.value = (saving: false, done: 100, total: 100);
-    final pack = r.pack ?? OfflineManager.packFor(href);
-    if (!r.ok || pack == null) {
-      showIosToast(context, r.error ?? '离线没备好，检查网络后再试');
-      return;
-    }
-    if (pack.complete) {
-      AppHaptics.success();
-      showIosToast(context, '已离线：详情、照片和底图都备好了');
-    } else if (!pack.photosReady) {
-      showIosToast(
-        context,
-        '详情已缓存，照片 ${pack.photosCached}/${pack.photosTotal} 张，可稍后重试',
-      );
-    } else if (pack.hasTiles && !pack.tilesReady) {
-      showIosToast(
-        context,
-        '照片已离线，底图已缓存 ${pack.tilesOk}/${pack.tilesTotal} 张，其余待联网重试',
-      );
-    } else {
-      showIosToast(context, '离线缓存已完成');
-    }
-  }
-
-  /// 全屏查看地图（保留当前视角与轨迹线，可缩放/回到我的位置/适应轨迹）。
+  /// 进入徒步详情页（默认展示整条轨迹全景，检测到人在轨迹中再自动放大到当前位置）。
   void _openFullMap() {
     AppHaptics.light();
-    LatLng? center;
-    double? zoom;
-    try {
-      center = _map.camera.center;
-      zoom = _map.camera.zoom;
-    } catch (_) {}
-    LatLng? selected;
-    final selectedDist = _selectedDist.value;
-    if (selectedDist != null && _flat.isNotEmpty) {
-      final p = pointAtDistance(points: _flat, distance: selectedDist);
-      selected = LatLng(p.lat, p.lng);
-    }
     final markers = widget.detail.markers
         .where((m) => m.name.trim().isNotEmpty || (m.desc ?? '').trim().isNotEmpty)
         .toList();
-    final fallbackCenter = _latLngs.isNotEmpty
-        ? _latLngs.first
-        : const LatLng(30.5928, 114.3055);
-    Navigator.of(context).push(
+    final route = Navigator.of(context).push(
       PageRouteBuilder<void>(
         opaque: true,
         transitionDuration: const Duration(milliseconds: 260),
@@ -826,14 +792,15 @@ class _DetailViewState extends State<_DetailView> {
           markers: markers,
           points: _flat,
           bounds: _bounds,
-          initialCenter: center ?? fallbackCenter,
-          initialZoom: zoom ?? 14.0,
-          selectedPoint: selected,
         ),
         transitionsBuilder: (_, animation, __, child) =>
             FadeTransition(opacity: animation, child: child),
       ),
     );
+    // 从徒步详情页返回时网络可能已变化：重新判断离线状态并收敛内容
+    unawaited(route.then((_) {
+      if (mounted) unawaited(_checkNetwork());
+    }));
   }
 
   @override
@@ -847,10 +814,9 @@ class _DetailViewState extends State<_DetailView> {
         ? (screenH * 0.54).clamp(340.0, 480.0)
         : (screenH * 0.44).clamp(290.0, 410.0);
 
-    return Column(
+    return Stack(
       children: [
-        Expanded(
-          child: CustomScrollView(
+        CustomScrollView(
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       slivers: [
         CupertinoSliverRefreshControl(
@@ -896,9 +862,9 @@ class _DetailViewState extends State<_DetailView> {
                               Marker(
                                 point: LatLng(p.lat, p.lng),
                                 width: 30,
-                                height: 40,
-                                // 箭头尖端对准轨迹点，不做信息气泡（信息已在剖面图展示，避免重复）。
-                                alignment: Alignment.bottomCenter,
+                                height: 36,
+                                // flutter_map 的 alignment 指组件相对点的方位：topCenter = 组件整体在点上方、底端落在点上
+                                alignment: Alignment.topCenter,
                                 child: const _TrackPointer(),
                               ),
                             ]);
@@ -927,7 +893,7 @@ class _DetailViewState extends State<_DetailView> {
                       icon: AppIcons.fullscreen,
                       iconSize: 19,
                       iconColor: AppColors.textMain,
-                      tooltip: '全屏地图',
+                      tooltip: '徒步详情页',
                       size: 42,
                       onTap: _openFullMap,
                     ),
@@ -935,16 +901,13 @@ class _DetailViewState extends State<_DetailView> {
                   Positioned(
                     right: 10,
                     bottom: 58,
-                    child: ValueListenableBuilder<LatLng?>(
-                      valueListenable: _myGcj,
-                      builder: (_, me, __) => GlassIconButton(
-                        icon: AppIcons.myLocation,
-                        iconSize: 18,
-                        iconColor: me != null ? AppColors.blue : AppColors.textMain,
-                        tooltip: '我的位置',
-                        size: 42,
-                        onTap: _locating ? null : _centerOnMe,
-                      ),
+                    child: GlassIconButton(
+                      icon: AppIcons.myLocation,
+                      iconSize: 18,
+                      iconColor: AppColors.textMain,
+                      tooltip: '我的位置',
+                      size: 42,
+                      onTap: _locating ? null : _centerOnMe,
                     ),
                   ),
                   Positioned(
@@ -1016,13 +979,18 @@ class _DetailViewState extends State<_DetailView> {
             ),
           ),
         ),
-        if (d.images.isNotEmpty) ...[
+        if ((_isOffline ? d.images.where(_cachedPhotos.contains).toList() : d.images)
+            .isNotEmpty) ...[
           const SizedBox(height: 12),
           FadeSlideIn(
             delay: const Duration(milliseconds: 190),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: _PhotoStrip(images: d.images),
+              child: _PhotoStrip(
+                images: _isOffline
+                    ? d.images.where(_cachedPhotos.contains).toList()
+                    : d.images,
+              ),
             ),
           ),
         ],
@@ -1036,127 +1004,49 @@ class _DetailViewState extends State<_DetailView> {
             ),
           ),
         ],
-            const SizedBox(height: 24),
+            const SizedBox(height: 104),
           ],
         ),
       ],
+        ),
+        Positioned(
+          right: 14,
+          bottom: 16 + MediaQuery.paddingOf(context).bottom,
+          child: _DetailActions(
+            onNavigate: _navigateToStart,
+            onExport: _exportGpx,
           ),
         ),
-        _buildBottomActions(),
       ],
-    );
-  }
-
-  /// 底部固定操作栏：导航到起点 / 导出 GPX / 一键离线，随时可点。
-  Widget _buildBottomActions() {
-    final href = widget.summary.href;
-    return Container(
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        border: Border(top: BorderSide(color: AppColors.lineSoft, width: 1)),
-        boxShadow: [
-          BoxShadow(color: Color(0x140A3F31), blurRadius: 16, offset: Offset(0, -4)),
-        ],
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-          child: AnimatedBuilder(
-            animation: Listenable.merge([
-              _offline,
-              OfflineManager.packs,
-              OfflineManager.progress,
-            ]),
-            builder: (_, __) {
-              final st = _offline.value;
-              final busy = st.saving || OfflineManager.isBusy(href);
-              final ready = OfflineManager.isComplete(href);
-              var done = st.done;
-              var total = st.total;
-              if (!st.saving) {
-                final p = OfflineManager.progressFor(href);
-                if (p != null) {
-                  final f = p.fraction;
-                  done = f == null ? 0 : (f * 100).round();
-                  total = f == null ? 0 : 100;
-                }
-              }
-              return _DetailActions(
-                savingOffline: busy,
-                offlineReady: ready,
-                offlineDone: done,
-                offlineTotal: total,
-                onNavigate: _navigateToStart,
-                onExport: _exportGpx,
-                onOffline: _saveOffline,
-              );
-            },
-          ),
-        ),
-      ),
     );
   }
 }
 
-/// 详情页工具按钮：导航到起点 / 导出 GPX / 离线地图缓存，三个并排带底色。
+/// 轨迹详情页右侧悬浮工具：导航到起点 / 导出 GPX。
 class _DetailActions extends StatelessWidget {
   const _DetailActions({
-    required this.savingOffline,
-    required this.offlineReady,
-    required this.offlineDone,
-    required this.offlineTotal,
     required this.onNavigate,
     required this.onExport,
-    required this.onOffline,
   });
 
-  final bool savingOffline;
-  final bool offlineReady;
-  final int offlineDone;
-  final int offlineTotal;
   final VoidCallback onNavigate;
   final VoidCallback onExport;
-  final VoidCallback onOffline;
-
-  String get _offlineLabel {
-    if (savingOffline) {
-      if (offlineTotal <= 0) return '离线中…';
-      final pct = ((offlineDone / offlineTotal) * 100).clamp(0, 99).round();
-      return '离线 $pct%';
-    }
-    return offlineReady ? '已离线' : '一键离线';
-  }
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
-          child: _ActionButton(
-            icon: AppIcons.navigation,
-            label: '导航到起点',
-            onTap: onNavigate,
-          ),
+        _ActionButton(
+          icon: AppIcons.navigation,
+          label: '导航到起点',
+          onTap: onNavigate,
         ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _ActionButton(
-            icon: AppIcons.exportGpx,
-            label: '导出 GPX',
-            onTap: onExport,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _ActionButton(
-            icon: offlineReady
-                ? AppIcons.offlineDone
-                : AppIcons.offline,
-            label: _offlineLabel,
-            busy: savingOffline,
-            onTap: savingOffline ? null : onOffline,
-          ),
+        const SizedBox(height: 8),
+        _ActionButton(
+          icon: AppIcons.exportGpx,
+          label: '导出 GPX',
+          onTap: onExport,
         ),
       ],
     );
@@ -1168,57 +1058,45 @@ class _ActionButton extends StatelessWidget {
     required this.icon,
     required this.label,
     this.onTap,
-    this.busy = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
-  final bool busy;
 
   @override
   Widget build(BuildContext context) {
-    final disabled = onTap == null && !busy;
+    final disabled = onTap == null;
     final color = disabled ? AppColors.textTertiary : AppColors.forest;
     return AppPressable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      pressedScale: 0.97,
+      borderRadius: BorderRadius.circular(16),
+      pressedScale: 0.96,
       child: Container(
-        height: 46,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+        width: 78,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
         decoration: BoxDecoration(
-          color: disabled ? AppColors.surfaceAlt : AppColors.forest.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(14),
+          color: disabled ? AppColors.surfaceAlt : AppColors.surface.withValues(alpha: 0.94),
+          borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: disabled
-                ? AppColors.lineSoft
-                : AppColors.forest.withValues(alpha: 0.16),
+            color: disabled ? AppColors.lineSoft : AppColors.forest.withValues(alpha: 0.16),
             width: 1,
           ),
+          boxShadow: disabled ? null : AppShadows.floating,
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            if (busy)
-              const SizedBox(
-                width: 13,
-                height: 13,
-                child: AlpineLoader(size: 14),
-              )
-            else
-              Icon(icon, size: 15, color: color),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: color,
-                ),
+            Icon(icon, size: 18, color: color),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: color,
               ),
             ),
           ],
@@ -1282,7 +1160,7 @@ class _ExportActionButton extends StatelessWidget {
   }
 }
 
-/// 全屏地图：实时定位 + 零交互信息面板（距起点/距终点/剩余爬升/偏离/方向），
+/// 徒步详情页：默认展示整条轨迹全景；检测到人在轨迹中（已开始徒步）时自动放大锁定当前位置；
 /// 离线读取已缓存瓦片秒开，查看期间保持屏幕常亮。
 class _FullMapPage extends StatefulWidget {
   const _FullMapPage({
@@ -1291,9 +1169,6 @@ class _FullMapPage extends StatefulWidget {
     required this.markers,
     required this.points,
     required this.bounds,
-    required this.initialCenter,
-    required this.initialZoom,
-    required this.selectedPoint,
   });
 
   final String title;
@@ -1301,45 +1176,175 @@ class _FullMapPage extends StatefulWidget {
   final List<TrackMarker> markers;
   final List<TrackPoint> points;
   final LatLngBounds bounds;
-  final LatLng initialCenter;
-  final double initialZoom;
-  final LatLng? selectedPoint;
 
   @override
   State<_FullMapPage> createState() => _FullMapPageState();
 }
 
-/// 全屏地图的实时定位快照：一次定位更新只通知监听它的少量小组件。
-typedef _LiveFix = ({LatLng? me, TrackProjection? proj, double? remain, double? heading});
+/// 撤回起点 vs 继续到终点的对比数据。
+typedef _RouteDecision = ({
+  double retreatDist,
+  double retreatAscent,
+  int retreatMinutes,
+  double retreatBearing,
+  double continueDist,
+  double continueAscent,
+  int continueMinutes,
+  double continueBearing,
+});
 
-class _FullMapPageState extends State<_FullMapPage> {
+/// 决策块选中态：无 / 撤回起点 / 继续到终点。
+enum _DecisionSel { retreat, proceed }
+
+/// 徒步详情页路段与决策块共用的配色：已走暖灰、剩余松绿、选中日出橙（文字用加深版保证对比度 ≥4.5:1）。
+const Color _kWalkedColor = Color(0xFF7C6B55);
+const Color _kRemainColor = AppColors.tint;
+const Color _kPickColor = Color(0xFFE9763A);
+const Color _kPickTextColor = Color(0xFFB5501A);
+
+/// 徒步详情页的实时定位快照：一次定位更新只通知监听它的少量小组件。
+class _LiveFix {
+  const _LiveFix({
+    this.me,
+    this.proj,
+    this.fixAt,
+    this.accuracy,
+    this.walkedPath,
+    this.remainingPath,
+    this.decision,
+    this.stale = false,
+  });
+
+  final LatLng? me;
+  final TrackProjection? proj;
+  final DateTime? fixAt;
+  final double? accuracy;
+  final List<LatLng>? walkedPath;
+  final List<LatLng>? remainingPath;
+  final _RouteDecision? decision;
+  final bool stale;
+
+  _LiveFix copyWith({
+    DateTime? fixAt,
+    double? accuracy,
+    bool? stale,
+  }) =>
+      _LiveFix(
+        me: me,
+        proj: proj,
+        fixAt: fixAt ?? this.fixAt,
+        accuracy: accuracy ?? this.accuracy,
+        walkedPath: walkedPath,
+        remainingPath: remainingPath,
+        decision: decision,
+        stale: stale ?? this.stale,
+      );
+}
+
+class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver {
   final MapController _map = MapController();
-  final TileLayer _tileLayer = buildAmapTileLayer();
+  late final TileLayer _tileLayer = buildAmapTileLayer(onError: _onTileError);
   final LocationService _location = LocationService();
   StreamSubscription<MyLocation>? _posSub;
+  StreamSubscription<double>? _compassSub;
 
-  final ValueNotifier<_LiveFix> _live =
-      ValueNotifier<_LiveFix>((me: null, proj: null, remain: null, heading: null));
-  double? _heading;
+  final ValueNotifier<_LiveFix> _live = ValueNotifier<_LiveFix>(const _LiveFix());
+  // 方向单独通知：罗盘高频更新时只重绘箭头与方向文字，不重算轨迹线
+  final ValueNotifier<double?> _heading = ValueNotifier<double?>(null);
+  // 信息面板时效文字与预计到达时间的轻量时钟（5 秒一跳，不触发地图图层重建）
+  final ValueNotifier<int> _clockTick = ValueNotifier<int>(0);
+  // 地图手势期间临时关闭面板背景模糊
+  final ValueNotifier<bool> _gestureMoving = ValueNotifier<bool>(false);
+  // 底部比例尺读数与线宽
+  final ValueNotifier<({String label, double width})> _scale =
+      ValueNotifier<({String label, double width})>((label: '', width: 0));
+  // 决策块选中态（撤回起点 / 继续到终点）
+  final ValueNotifier<_DecisionSel?> _decision = ValueNotifier<_DecisionSel?>(null);
+  Timer? _gestureTimer;
+  double? _gpsHeading;
+  double? _compassHeading;
+  double? _speed;
   LatLng? _lastGcj;
+  double? _walkedBuiltDist;
+  double? _remainBuiltDist;
   bool _userInteracted = false;
+  // 拐弯 / 偏航震动提醒状态
+  final OffTrackAlertGate _offTrackGate = OffTrackAlertGate();
+  int? _turnAlertKey;
+  // 是否处于“人已在轨迹中”状态：默认全景，检测到进入轨迹（已出发）自动放大到当前位置并持续跟随
+  bool _inTrack = false;
+  static const double _followZoom = 16.5;
+  // 距轨迹 3 km 内才展示“撤回/继续”等轨迹相关决策信息
+  static const double _nearTrackMeters = 3000;
 
-  // 底图轨迹与基础标记固定复用：定位刷新时不再重新投影整条轨迹线
+  // 定位状态：重新定位中 / 失败原因
+  bool _locating = false;
+  String? _locErr;
+  DateTime? _lastAutoRetry;
+  // 整条轨迹的 LatLng 与累计距离只算一次，高亮折线复用其中的坐标对象
+  late final List<LatLng> _trackLatLngs = [
+    for (final p in widget.points) LatLng(p.lat, p.lng),
+  ];
+  late final List<double> _cumDist = cumulativeDistances(widget.points);
+
+  // 网络 / 底图 / 天气
+  bool _offline = false;
+  int _tileErrorCount = 0;
+  bool _tileError = false;
+  WeatherSnapshot? _weather;
+  Timer? _clockTimer;
+
+  // 降水雷达图层：整张地图覆盖 + 时间轴播放（默认关闭，每次进入由用户主动打开，不记忆开关）
+  static const Duration _radarRefreshEvery = Duration(minutes: 5);
+  RadarTimeline? _radar;
+  int _radarIndex = 0;
+  bool _radarOn = false;
+  bool _radarLoading = false;
+  bool _radarPlaying = false;
+  Timer? _radarPlayTimer;
+  Timer? _radarRefreshTimer;
+  int _radarRefreshTicks = 0;
+
+  // 海拔剖面面板：默认开启，固定在底部；与天气同时开启时天气在上并压缩
+  static const String _profilePrefKey = 'rb.map.profile';
+  bool _profileOn = true;
+  List<_ProfileSample> _profileSamples = const [];
+  double _profileTotalDist = 0;
+  double _profileMinEle = 0;
+  double _profileMaxEle = 0;
+  // 剖面图点选/拖动选中的距离（米）：只由下方剖面图驱动，地图同步显示对应游标
+  double? _profileSelDist;
+  MarkerLayer _profileSelLayer = const MarkerLayer(markers: []);
+
+  // 底图轨迹固定复用：定位刷新时不再重新投影整条轨迹线；标记按缩放档位抽稀重建
   late final PolylineLayer _basePolylineLayer;
-  late final MarkerLayer _baseMarkerLayer;
+  late MarkerLayer _baseMarkerLayer;
+  int _markerZoomBucket = -1;
+  bool _markerRebuildPending = false;
 
-  // 等高线开关与图层：打开后按视口范围拉取高程瓦片并本地生成等高线
-  static const String _contourPrefKey = 'rb.map.contours';
-  bool _contourOn = false;
+  // 等高线图层：始终开启，按视口拉取高程瓦片并本地生成；失败时静默降级为仅轨迹
   bool _contourLoading = false;
+  bool _contourFailed = false;
   bool _mapReady = false;
   PolylineLayer _contourLayer = const PolylineLayer(polylines: []);
+  List<_ContourLabel> _contourLabels = const [];
+  int _contourLabelMax = 0;
   Timer? _contourDebounce;
   int _contourSeq = 0;
+  List<ContourLine>? _lastContourLines;
+  int _contourLabelBucket = -2;
+  double _contourZoomLoaded = -1;
+  ({double s, double n, double w, double e})? _contourCovered;
+
+  // 原路返回：记录本次实际走过的脚印（约每 15 m 一个点），断网也能沿脚印退回去
+  final List<LatLng> _breadcrumbs = [];
+  bool _backtracking = false;
+  PolylineLayer _breadcrumbLayer = const PolylineLayer(polylines: []);
 
   late final MapOptions _options = MapOptions(
-    initialCenter: widget.initialCenter,
-    initialZoom: widget.initialZoom,
+    // 首帧先落在轨迹中心，map ready 后立即 fit 整条轨迹全景（或定位到人）
+    initialCenter: widget.bounds.center,
+    initialZoom: 13,
     minZoom: 3,
     maxZoom: 18,
     backgroundColor: const Color(0xFFE8EEE7),
@@ -1348,51 +1353,403 @@ class _FullMapPageState extends State<_FullMapPage> {
     ),
     onMapReady: () {
       _mapReady = true;
-      if (_contourOn) _refreshContours();
+      _applyInitialView();
+      _updateScaleFromCamera();
+      _refreshContours(showLoading: true);
     },
     onPositionChanged: (camera, hasGesture) {
-      if (hasGesture) _userInteracted = true;
-      if (_contourOn && _mapReady) _scheduleContours();
+      if (hasGesture) {
+        _userInteracted = true;
+        _flagGesture();
+        if (_mapReady) _scheduleContours();
+      } else if (_mapReady &&
+          _contourNeedsRefresh(camera.visibleBounds, camera.zoom)) {
+        // 自动跟随等程序移动只在离开已加载范围时才重算，避免每秒重建等高线图层
+        _scheduleContours();
+      }
+      _updateScale(camera);
+      _scheduleMarkerRebuild(camera.zoom);
     },
   );
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _basePolylineLayer = PolylineLayer(polylines: widget.polylines);
-    _baseMarkerLayer = MarkerLayer(markers: _buildBaseMarkers());
+    _markerZoomBucket = 13 * 2;
+    _baseMarkerLayer = MarkerLayer(markers: _buildBaseMarkers(13));
     NativeBridge.setKeepScreenOn(true);
     // 定位只在这里实时开始：进入页面获取当前定位并持续跟随，不读取/保存历史位置
+    _prepareProfile();
     _startLocation();
-    _restoreContourPref();
+    _startCompass();
+    unawaited(_restoreProfilePref());
+    unawaited(_checkNetwork());
+    unawaited(_loadWeather());
+    // 时效文字/预计到达时间每 5 秒刷新（只通知信息面板）；前台断点时自动重试定位
+    _clockTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted) return;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      _clockTick.value++;
+      final v = _live.value;
+      if (v.me == null) return;
+      final staleNow = isFixStale(v.fixAt, DateTime.now());
+      if (staleNow != v.stale) _live.value = v.copyWith(stale: staleNow);
+      if (staleNow && !_locating) {
+        final last = _lastAutoRetry;
+        if (last == null || DateTime.now().difference(last) >= const Duration(seconds: 30)) {
+          _lastAutoRetry = DateTime.now();
+          unawaited(_refreshLocation(silent: true));
+        }
+      }
+    });
   }
 
-  Future<void> _restoreContourPref() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final on = prefs.getBool(_contourPrefKey) ?? false;
-      if (!mounted || !on) return;
-      setState(() => _contourOn = true);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // 回前台：刷新网络、定位、天气，重开罗盘与等高线
+      unawaited(_checkNetwork());
+      unawaited(_refreshLocation());
+      unawaited(_loadWeather());
+      _startCompass();
       if (_mapReady) _refreshContours();
+      if (_radarOn) unawaited(_loadRadar());
+      _updateHeading();
+      final v = _live.value;
+      if (mounted && v.me != null) {
+        final staleNow = isFixStale(v.fixAt, DateTime.now());
+        if (staleNow != v.stale) _live.value = v.copyWith(stale: staleNow);
+        _clockTick.value++;
+      }
+    } else if (state == AppLifecycleState.paused) {
+      // 退后台/熄屏：定位与罗盘由定位前台服务持续维持，不取消订阅；只停雷达播放省电。
+      _stopRadarPlay();
+    }
+  }
+
+  void _startCompass() {
+    if (_compassSub != null) return;
+    _compassSub = CompassService.watch().listen(
+      (deg) {
+        if (!mounted) return;
+        _compassHeading = deg;
+        _updateHeading();
+      },
+      onError: (_) {},
+      cancelOnError: false,
+    );
+  }
+
+  /// 行进中用 GPS 方位，静止时用原生罗盘朝向（都没有则沿用最后一次）。
+  double? _pickHeading() {
+    final moving = (_speed ?? 0) >= 0.5;
+    if (moving) return _gpsHeading ?? _compassHeading;
+    return _compassHeading ?? _gpsHeading;
+  }
+
+  void _updateHeading() {
+    final h = _pickHeading();
+    final prev = _heading.value;
+    if (h == null && prev == null) return;
+    if (h != null && prev != null) {
+      var d = (h - prev).abs() % 360;
+      if (d > 180) d = 360 - d;
+      if (d < 1.5) return;
+    }
+    _heading.value = h;
+  }
+
+  void _onTileError() {
+    _tileErrorCount++;
+    if (!mounted || _tileError || _tileErrorCount < 3) return;
+    setState(() => _tileError = true);
+  }
+
+  Future<void> _checkNetwork() async {
+    final online = await NativeBridge.isNetworkAvailable();
+    if (!mounted) return;
+    if (_offline == !online) return;
+    setState(() {
+      _offline = !online;
+      if (online) {
+        _tileErrorCount = 0;
+        _tileError = false;
+      }
+    });
+    if (online) {
+      unawaited(_loadWeather());
+      if (_mapReady) _refreshContours();
+      if (_radarOn) unawaited(_loadRadar());
+    }
+  }
+
+  LatLng get _weatherPoint => widget.points.isNotEmpty
+      ? LatLng(widget.points.first.lat, widget.points.first.lng)
+      : widget.bounds.center;
+
+  Future<void> _loadWeather({bool force = false}) async {
+    final at = _weatherPoint;
+    final cached = await WeatherService.instance.peek(at.latitude, at.longitude);
+    if (mounted && cached != null && !cached.isEmpty) {
+      setState(() => _weather = cached);
+    }
+    final online = await NativeBridge.isNetworkAvailable();
+    if (!online) return;
+    final fresh = await WeatherService.instance.refresh(
+      at.latitude,
+      at.longitude,
+      force: force,
+    );
+    if (!mounted || fresh == null || fresh.isEmpty) return;
+    setState(() => _weather = fresh);
+  }
+
+  // ---------------------------------------------------------------- 降水雷达图层
+
+  // ---------------------------------------------------------------- 海拔剖面面板
+
+  void _prepareProfile() {
+    final samples = _buildProfileSamples(widget.points);
+    _profileSamples = samples;
+    if (samples.isEmpty) {
+      _profileOn = false;
+      return;
+    }
+    var lo = double.infinity;
+    var hi = -double.infinity;
+    for (final s in samples) {
+      if (s.ele < lo) lo = s.ele;
+      if (s.ele > hi) hi = s.ele;
+    }
+    _profileMinEle = lo;
+    _profileMaxEle = hi;
+    _profileTotalDist = samples.last.dist;
+  }
+
+  Future<void> _restoreProfilePref() async {
+    if (_profileSamples.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final on = prefs.getBool(_profilePrefKey);
+      if (!mounted || on == null || on == _profileOn) return;
+      setState(() => _profileOn = on);
     } catch (_) {}
   }
 
-  Future<void> _saveContourPref(bool on) async {
+  Future<void> _saveProfilePref(bool on) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_contourPrefKey, on);
+      await prefs.setBool(_profilePrefKey, on);
     } catch (_) {}
+  }
+
+  void _toggleProfile() {
+    if (_profileSamples.isEmpty) return;
+    AppHaptics.selection();
+    final next = !_profileOn;
+    setState(() {
+      _profileOn = next;
+      if (!next) {
+        _profileSelDist = null;
+        _profileSelLayer = const MarkerLayer(markers: []);
+      }
+    });
+    unawaited(_saveProfilePref(next));
+  }
+
+  /// 下方海拔剖面点选/拖动：同步把轨迹游标移到对应距离的轨迹点上。
+  void _setProfileSel(double d) {
+    if (_profileSelDist == d || widget.points.length < 2) return;
+    final p = pointAtDistance(points: widget.points, distance: d);
+    setState(() {
+      _profileSelDist = d;
+      _profileSelLayer = MarkerLayer(markers: [
+        Marker(
+          point: LatLng(p.lat, p.lng),
+          width: 30,
+          height: 36,
+          // 针尖对准轨迹点（组件整体在点上方）
+          alignment: Alignment.topCenter,
+          child: const _TrackPointer(),
+        ),
+      ]);
+    });
+  }
+
+  // 用户主动打开天气图层就展示面板（无数据/离线时面板内给出提示）
+  bool get _showRadarPanel => _radarOn;
+
+  bool get _showProfilePanel => _profileOn && _profileSamples.length >= 2;
+
+  /// 底部面板占用高度，用于“适应轨迹”留白，避免轨迹被面板挡住。
+  double get _bottomPanelInset {
+    final radar = _showRadarPanel;
+    final profile = _showProfilePanel;
+    if (!radar && !profile) return 64;
+    var h = 0.0;
+    if (radar) h += profile ? 86 : 106;
+    if (profile) h += radar ? 8 + 96 : 96;
+    return h + 64;
+  }
+
+  /// 雷达打开期间每 5 分钟自动刷新一次，停留在界面不动也能跟上最新回波。
+  void _startRadarRefresh() {
+    _radarRefreshTimer?.cancel();
+    _radarRefreshTicks = 0;
+    _radarRefreshTimer = Timer.periodic(_radarRefreshEvery, (_) {
+      if (!mounted || !_radarOn) return;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      unawaited(_loadRadar(force: true));
+      _radarRefreshTicks++;
+      // 面板里的“未来几小时”一句话结论来自天气快照，每半小时顺带刷新一次
+      if (_radarRefreshTicks % 6 == 0) unawaited(_loadWeather(force: true));
+    });
+  }
+
+  Future<void> _loadRadar({bool force = false, bool autoPlay = false}) async {
+    if (_radarLoading) return;
+    _radarLoading = true;
+    try {
+      final cached = await RadarService.instance.peek();
+      if (!mounted) return;
+      if (cached != null && _radar == null) {
+        setState(() {
+          _radar = cached;
+          _radarIndex = 0;
+        });
+        if (autoPlay) _startRadarPlay(fromNow: true);
+      }
+      final fresh = await RadarService.instance.load(force: force);
+      if (!mounted || fresh == null) return;
+      if (identical(_radar, fresh)) return;
+      final prevFrames = _radarFrames;
+      final prevFrame = prevFrames.isEmpty
+          ? null
+          : prevFrames[_radarIndex.clamp(0, prevFrames.length - 1)];
+      setState(() {
+        _radar = fresh;
+        // 定时刷新后按时间对齐到同一时刻附近，不打断正在播放的动画
+        final vf = _radarFrames;
+        _radarIndex = prevFrame == null
+            ? 0
+            : (vf.isEmpty ? 0 : _nearestFrameIndex(vf, prevFrame.time));
+      });
+      if (autoPlay && !_radarPlaying) _startRadarPlay(fromNow: true);
+    } finally {
+      _radarLoading = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// 时间轴只展示“现在及以后”：有预报帧时从最新实况帧开始，否则展示全部实况帧。
+  List<RadarFrame> get _radarFrames {
+    final r = _radar;
+    if (r == null || r.frames.isEmpty) return const [];
+    if (r.hasForecast) return r.frames.sublist(r.nowIndex);
+    return r.frames;
+  }
+
+  static int _nearestFrameIndex(List<RadarFrame> list, DateTime t) {
+    if (list.isEmpty) return 0;
+    var best = 0;
+    var bestDiff = list[0].time.difference(t).inMilliseconds.abs();
+    for (var i = 1; i < list.length; i++) {
+      final d = list[i].time.difference(t).inMilliseconds.abs();
+      if (d < bestDiff) {
+        best = i;
+        bestDiff = d;
+      }
+    }
+    return best;
+  }
+
+  RadarFrame? get _radarFrame {
+    final f = _radarFrames;
+    if (f.isEmpty) return null;
+    return f[_radarIndex.clamp(0, f.length - 1)];
+  }
+
+  void _toggleRadar() {
+    AppHaptics.selection();
+    final next = !_radarOn;
+    _stopRadarPlay();
+    setState(() => _radarOn = next);
+    if (next) {
+      _startRadarRefresh();
+      unawaited(_loadRadar(force: true, autoPlay: true));
+    } else {
+      _radarRefreshTimer?.cancel();
+      _radarRefreshTimer = null;
+    }
+  }
+
+  /// 自动播放：从“现在”这一帧开始往后循环播放预报时间轴。
+  void _startRadarPlay({bool fromNow = false}) {
+    if (_radarFrames.length < 2) return;
+    if (fromNow) {
+      setState(() => _radarIndex = 0);
+    } else if (_radarIndex >= _radarFrames.length - 1) {
+      setState(() => _radarIndex = 0);
+    }
+    if (_radarPlaying) return;
+    setState(() => _radarPlaying = true);
+    _radarPlayTimer?.cancel();
+    _radarPlayTimer = Timer.periodic(const Duration(milliseconds: 1100), (_) {
+      if (!mounted) return;
+      final n = _radarFrames.length;
+      if (n < 2) return;
+      setState(() => _radarIndex = nextRadarIndex(_radarIndex, n));
+    });
+  }
+
+  /// 播放推进：播到最后一帧后回到第一帧（“现在”）循环。
+  static int nextRadarIndex(int cur, int total) => cur + 1 >= total ? 0 : cur + 1;
+
+  void _toggleRadarPlay() {
+    if (_radarPlaying) {
+      _stopRadarPlay();
+      return;
+    }
+    if (_radarFrames.length < 2) return;
+    AppHaptics.light();
+    _startRadarPlay();
+  }
+
+  void _stopRadarPlay() {
+    _radarPlayTimer?.cancel();
+    _radarPlayTimer = null;
+    if (_radarPlaying && mounted) setState(() => _radarPlaying = false);
+  }
+
+  void _onRadarSlide(double value) {
+    _stopRadarPlay();
+    final f = _radarFrames;
+    if (f.isEmpty) return;
+    setState(() => _radarIndex = value.round().clamp(0, f.length - 1));
   }
 
   void _scheduleContours() {
     _contourDebounce?.cancel();
-    _contourDebounce = Timer(const Duration(milliseconds: 320), () {
-      if (mounted && _contourOn) _refreshContours();
+    _contourDebounce = Timer(const Duration(milliseconds: 550), () {
+      if (mounted) _refreshContours();
     });
   }
 
-  Future<void> _refreshContours() async {
-    if (!_contourOn || !_mapReady || !mounted) return;
+  static int _contourBucketFor(double zoom) =>
+      zoom >= 16 ? 4 : (zoom >= 14.5 ? 3 : (zoom >= 12.5 ? 2 : (zoom >= 11 ? 1 : 0)));
+
+  /// 自动跟随等程序移动时，只有离开已加载范围或缩放变化较大才需要重算。
+  bool _contourNeedsRefresh(LatLngBounds b, double zoom) {
+    final c = _contourCovered;
+    if (c == null || _lastContourLines == null) return true;
+    if ((zoom - _contourZoomLoaded).abs() >= 0.75) return true;
+    return b.south < c.s || b.north > c.n || b.west < c.w || b.east > c.e;
+  }
+
+  Future<void> _refreshContours({bool showLoading = false}) async {
+    if (!_mapReady || !mounted) return;
     final LatLngBounds bounds;
     final double zoom;
     try {
@@ -1403,25 +1760,58 @@ class _FullMapPageState extends State<_FullMapPage> {
       return;
     }
     final seq = ++_contourSeq;
-    if (!_contourLoading) setState(() => _contourLoading = true);
+    // 已有数据时静默刷新，只在首次加载/手动打开时显示 loading，避免按钮闪烁
+    if ((showLoading || _lastContourLines == null) && !_contourLoading) {
+      setState(() => _contourLoading = true);
+    }
+    final online = await NativeBridge.isNetworkAvailable();
+    if (!mounted || seq != _contourSeq) return;
     final res = await ContourService.load(
       south: bounds.south,
       north: bounds.north,
       west: bounds.west,
       east: bounds.east,
       zoom: zoom,
+      allowNetwork: online,
     );
     if (!mounted || seq != _contourSeq) return;
     if (res.failed) {
+      _lastContourLines = null;
+      _contourCovered = null;
+      // 未缓存/离线时安静降级为仅轨迹，不弹窗打扰，由顶部状态条统一标明
       setState(() {
         _contourLoading = false;
-        _contourOn = false;
+        _contourFailed = true;
         _contourLayer = const PolylineLayer(polylines: []);
+        _contourLabels = const [];
+        _contourLabelMax = 0;
       });
-      unawaited(_saveContourPref(false));
-      showIosToast(context, '等高线加载失败，有网时打开一次即可缓存');
       return;
     }
+    // 记录与 service 相同的 10% 外扩覆盖范围，自动跟随移动时据此判断是否需要重算
+    final padLat = (bounds.north - bounds.south) * 0.10 + 0.0004;
+    final padLng = (bounds.east - bounds.west) * 0.10 + 0.0004;
+    _contourCovered = (
+      s: bounds.south - padLat,
+      n: bounds.north + padLat,
+      w: bounds.west - padLng,
+      e: bounds.east + padLng,
+    );
+    _contourZoomLoaded = zoom;
+    final bucket = _contourBucketFor(zoom);
+    final unchanged =
+        identical(res.lines, _lastContourLines) && bucket == _contourLabelBucket;
+    if (unchanged) {
+      if (_contourLoading || _contourFailed) {
+        setState(() {
+          _contourLoading = false;
+          _contourFailed = false;
+        });
+      }
+      return;
+    }
+    _lastContourLines = res.lines;
+    _contourLabelBucket = bucket;
     final polylines = <Polyline>[
       for (final line in res.lines)
         Polyline(
@@ -1432,65 +1822,126 @@ class _FullMapPageState extends State<_FullMapPage> {
     ];
     setState(() {
       _contourLoading = false;
+      _contourFailed = false;
       _contourLayer = PolylineLayer(polylines: polylines);
+      _contourLabels = _buildContourLabels(res.lines, zoom, bounds);
+      _contourLabelMax = _contourLabelCapFor(zoom);
     });
   }
 
-  void _toggleContours() {
-    if (_contourLoading && _contourOn) {
-      // 加载中点击可关闭
-      _contourSeq++;
-      _contourDebounce?.cancel();
-      setState(() {
-        _contourOn = false;
-        _contourLoading = false;
-        _contourLayer = const PolylineLayer(polylines: []);
-      });
-      unawaited(_saveContourPref(false));
-      return;
-    }
-    final next = !_contourOn;
-    setState(() {
-      _contourOn = next;
-      if (!next) {
-        _contourLoading = false;
-        _contourLayer = const PolylineLayer(polylines: []);
+  /// 屏幕上最多保留的等高线数字个数（候选更多，由图层按屏幕避让后截断）。
+  static int _contourLabelCapFor(double zoom) =>
+      zoom >= 16 ? 80 : (zoom >= 14.5 ? 40 : (zoom >= 12.5 ? 30 : 20));
+
+  /// 沿等高线按间距生成海拔数字候选（计曲线排前面优先）；
+  /// 实际显示数量、互相避让、屏幕边距和水平回正都在 [_ContourLabelLayer] 里按屏幕坐标处理。
+  List<_ContourLabel> _buildContourLabels(
+    List<ContourLine> lines,
+    double zoom,
+    LatLngBounds bounds,
+  ) {
+    if (zoom < 11) return const [];
+    final dense = zoom >= 16;
+    // 高倍按屏幕像素定间距（约 110 逻辑像素一个读数），放大后读数密度不下降
+    final spacing = dense
+        ? 110.0 * metersPerPixel(bounds.center.latitude, zoom)
+        : (zoom >= 14.5 ? 380.0 : (zoom >= 12.5 ? 780.0 : 1600.0));
+    // 候选上限放宽，多留给屏幕避让去筛
+    final cap = dense ? 360 : (zoom >= 14.5 ? 90 : (zoom >= 12.5 ? 60 : 40));
+    final out = <_ContourLabel>[];
+    for (final indexPass in const [true, false]) {
+      for (final line in lines) {
+        if (line.isIndex != indexPass) continue;
+        if (!line.isIndex && !dense) continue;
+        final pts = line.points;
+        if (pts.length < 2) continue;
+        final cum = List<double>.filled(pts.length, 0);
+        for (var i = 1; i < pts.length; i++) {
+          cum[i] = cum[i - 1] + _metersBetween(pts[i - 1], pts[i]);
+        }
+        final len = cum.last;
+        if (len < (dense ? math.max(35.0, spacing * 0.45) : 140.0)) continue;
+        // 短于间距的线段在中点放一个，避免整条线没有读数
+        final targets = <double>[];
+        if (len < spacing) {
+          targets.add(len * 0.5);
+        } else {
+          for (var t = spacing * 0.5; t < len; t += spacing) {
+            targets.add(t);
+          }
+        }
+        var idx = 1;
+        for (final target in targets) {
+          if (out.length >= cap) break;
+          while (idx < pts.length && cum[idx] < target) {
+            idx++;
+          }
+          if (idx >= pts.length) break;
+          final a = pts[idx - 1];
+          final b = pts[idx];
+          final seg = cum[idx] - cum[idx - 1];
+          final t = seg > 0 ? ((target - cum[idx - 1]) / seg).clamp(0.0, 1.0) : 0.0;
+          final lat = a.latitude + (b.latitude - a.latitude) * t;
+          final lng = a.longitude + (b.longitude - a.longitude) * t;
+          if (lat < bounds.south ||
+              lat > bounds.north ||
+              lng < bounds.west ||
+              lng > bounds.east) {
+            continue;
+          }
+          // 屏幕为北朝上：按线段在屏幕上的斜率旋转数字，保持文字不倒置；过陡（竖排）时回正水平
+          final dx = (b.longitude - a.longitude) * math.cos(lat * math.pi / 180);
+          final dy = b.latitude - a.latitude;
+          var ang = math.atan2(-dy, dx);
+          if (ang > math.pi / 2) ang -= math.pi;
+          if (ang < -math.pi / 2) ang += math.pi;
+          if (ang.abs() > math.pi / 4) ang = 0;
+          out.add(_ContourLabel(
+            point: LatLng(lat, lng),
+            text: '${line.elevation}m',
+            angle: ang,
+            isIndex: line.isIndex,
+          ));
+        }
       }
-    });
-    unawaited(_saveContourPref(next));
-    if (next) {
-      _refreshContours();
-    } else {
-      _contourDebounce?.cancel();
-      _contourSeq++;
     }
+    return out;
   }
 
-  List<Marker> _buildBaseMarkers() {
+  MarkerLayer _buildBaseMarkerLayer(double zoom) =>
+      MarkerLayer(markers: _buildBaseMarkers(zoom));
+
+  List<Marker> _buildBaseMarkers(double zoom) {
     final points = widget.points;
     final start = points.isNotEmpty ? LatLng(points.first.lat, points.first.lng) : null;
     final end = points.isNotEmpty ? LatLng(points.last.lat, points.last.lng) : null;
+    final mpp = metersPerPixel(widget.bounds.center.latitude, zoom.clamp(3.0, 20.0));
+    final shown = thinMarkers(widget.markers, 14 * mpp);
     return <Marker>[
-      for (final m in widget.markers)
+      for (final m in shown)
         Marker(
           point: LatLng(m.lat, m.lng),
           width: 26,
           height: 26,
           child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: () {
               AppHaptics.light();
               if (m.name.trim().isNotEmpty) showIosToast(context, m.name);
             },
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppColors.accent,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2.5),
-                boxShadow: const [
-                  BoxShadow(color: Color(0x44000000), blurRadius: 4, offset: Offset(0, 1)),
-                ],
+            child: Center(
+              child: Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: AppColors.accent,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2.2),
+                  boxShadow: const [
+                    BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1)),
+                  ],
+                ),
               ),
-              child: const Icon(AppIcons.location, size: 12, color: Colors.white),
             ),
           ),
         ),
@@ -1508,36 +1959,129 @@ class _FullMapPageState extends State<_FullMapPage> {
           height: 28,
           child: const _EndpointBadge(label: '终', color: AppColors.sunrise),
         ),
-      if (widget.selectedPoint != null)
-        Marker(
-          point: widget.selectedPoint!,
-          width: 30,
-          height: 40,
-          alignment: Alignment.bottomCenter,
-          child: const _TrackPointer(),
-        ),
     ];
   }
 
-  Future<void> _startLocation() async {
-    final r = await _location.current();
-    if (!mounted) return;
-    if (r.location != null) _applyFix(r.location!);
-    _posSub?.cancel();
-    _posSub = _location.watch().listen(
-      (loc) {
-        if (mounted) _applyFix(loc);
-      },
-      onError: (_) {},
-      cancelOnError: false,
+  /// 缩放档位变化（每 0.5 级）后按新间距重建标注点图层。
+  void _scheduleMarkerRebuild(double zoom) {
+    final bucket = (zoom * 2).floor();
+    if (bucket == _markerZoomBucket || _markerRebuildPending) return;
+    _markerRebuildPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _markerRebuildPending = false;
+      if (!mounted) return;
+      double z;
+      try {
+        z = _map.camera.zoom;
+      } catch (_) {
+        return;
+      }
+      final b = (z * 2).floor();
+      if (b == _markerZoomBucket) return;
+      setState(() {
+        _markerZoomBucket = b;
+        _baseMarkerLayer = _buildBaseMarkerLayer(b / 2);
+      });
+    });
+  }
+
+  void _flagGesture() {
+    if (!_gestureMoving.value) _gestureMoving.value = true;
+    _gestureTimer?.cancel();
+    _gestureTimer = Timer(const Duration(milliseconds: 240), () {
+      if (mounted) _gestureMoving.value = false;
+    });
+  }
+
+  void _updateScale(MapCamera camera) {
+    final bar = niceScaleBar(
+      metersPerPixel(camera.center.latitude, camera.zoom),
+      maxWidthPx: 72,
     );
+    if (bar == null) return;
+    final w = bar.widthPx.roundToDouble();
+    final prev = _scale.value;
+    if (prev.label == bar.label && (prev.width - w).abs() < 1.5) return;
+    _scale.value = (label: bar.label, width: w);
+  }
+
+  void _updateScaleFromCamera() {
+    try {
+      _updateScale(_map.camera);
+    } catch (_) {}
+  }
+
+  Future<void> _startLocation() => _refreshLocation();
+
+  /// 取一次实时定位并持续跟随（进入页面、回到前台、手动重试都调用）。
+  /// [silent] 为自动重试：不再弹权限申请，失败也不打断用户。
+  Future<void> _refreshLocation({bool silent = false}) async {
+    if (_locating) return;
+    if (mounted) {
+      setState(() {
+        _locating = true;
+        if (!silent) _locErr = null;
+      });
+    }
+    try {
+      // 先展示系统缓存的最近位置，避免等待首次 GPS 定位期间地图空白
+      if (_live.value.me == null && !silent) {
+        final last = await _location.lastKnown();
+        if (last != null && mounted) _applyFix(last);
+      }
+      final r = await _location.current(askPermission: !silent);
+      if (!mounted) return;
+      if (r.location != null) {
+        _locErr = null;
+        _applyFix(r.location!);
+      } else if (!silent || _live.value.me == null || _live.value.stale) {
+        _locErr = r.failure?.message ?? '无法获取当前位置，请检查系统定位设置';
+        if (!silent) AppHaptics.warning();
+      }
+      // 等待定位期间可能已切到后台/熄屏：定位由前台服务维持，照常启动订阅
+      _posSub?.cancel();
+      // 徒步场景 5 m / 3 秒：静止也会按间隔回报，定位时效不会误报过期，同时明显省电
+      _posSub = _location.watch(distanceFilter: 5).listen(
+        (loc) {
+          if (!mounted) return;
+          if (_locErr != null) setState(() => _locErr = null);
+          _applyFix(loc);
+        },
+        onError: (Object _) {
+          if (!mounted) return;
+          setState(() => _locErr = '定位中断：请检查 GPS 是否开启、定位权限是否被收回');
+        },
+        cancelOnError: false,
+      );
+      // 定位前台服务（GeolocatorLocationService）接管保活与持续定位，停止普通保活通知
+      unawaited(NativeBridge.setMapTracking(true));
+    } catch (_) {
+      if (mounted && (!silent || _live.value.me == null)) {
+        _locErr = '无法获取当前位置，请检查系统定位设置';
+      }
+    } finally {
+      if (mounted && _locating) setState(() => _locating = false);
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _contourDebounce?.cancel();
+    _gestureTimer?.cancel();
+    _clockTimer?.cancel();
+    _radarPlayTimer?.cancel();
+    _radarRefreshTimer?.cancel();
+    final hadTracking = _posSub != null;
     _posSub?.cancel();
+    _compassSub?.cancel();
+    if (hadTracking) unawaited(NativeBridge.setMapTracking(false));
     _live.dispose();
+    _heading.dispose();
+    _clockTick.dispose();
+    _gestureMoving.dispose();
+    _scale.dispose();
+    _decision.dispose();
     NativeBridge.setKeepScreenOn(false);
     // 离开页面即丢弃本次定位数据，并清掉旧版本可能留下的定位缓存
     unawaited(LocationService.clearSaved());
@@ -1546,46 +2090,151 @@ class _FullMapPageState extends State<_FullMapPage> {
 
   void _applyFix(MyLocation loc) {
     final gcj = wgs84ToGcj02(loc.lat, loc.lng);
-    final prev = _live.value.me;
-    // 原地 GPS 抖动（不足 1 米）不重算投影、不重建页面
-    if (prev != null && _metersBetween(prev, gcj) < 1.0) return;
-    // 系统没有给出可靠方向时，用连续两次定位点推算行进方向
+    final v = _live.value;
+    final prev = v.me;
+    final fixAt = loc.timestamp ?? DateTime.now();
+    final stale = isFixStale(fixAt, DateTime.now());
+    _speed = loc.speed;
+    // 原地 GPS 抖动（不足 1 米）：不重算投影，只刷新定位时间与精度（1 秒节流）
+    if (prev != null && _metersBetween(prev, gcj) < 1.0) {
+      _updateHeading();
+      final advanced = v.fixAt == null ||
+          fixAt.difference(v.fixAt!) >= const Duration(seconds: 1);
+      if (advanced || stale != v.stale) {
+        _live.value = v.copyWith(fixAt: fixAt, accuracy: loc.accuracy, stale: stale);
+      }
+      return;
+    }
+    // 行进方向：系统方位优先，否则用连续两次定位点推算
     if (_lastGcj != null && _metersBetween(_lastGcj!, gcj) >= 2.0) {
-      _heading = bearingDegrees(
+      _gpsHeading = bearingDegrees(
         _lastGcj!.latitude,
         _lastGcj!.longitude,
         gcj.latitude,
         gcj.longitude,
       );
     }
-    if (loc.heading != null) _heading = loc.heading;
+    if (loc.heading != null) _gpsHeading = loc.heading;
     _lastGcj = gcj;
+    _updateHeading();
 
+    final points = widget.points;
     final proj = projectToTrack(
-      points: widget.points,
+      points: points,
       myLat: gcj.latitude,
       myLng: gcj.longitude,
+      hintAlong: v.proj?.distanceFromStart,
     );
-    final rem = proj == null ? null : remainingAscentMeters(widget.points, proj.distanceFromStart);
-    final firstFix = prev == null;
-    _live.value = (me: gcj, proj: proj, remain: rem, heading: _heading);
-    // 只有人离轨迹 500 m 以内才自动跟随（按到轨迹线最近点算，人在轨迹中段也生效）；
-    // 超过 500 m 说明定位有问题或根本不在现场，先把整条轨迹完整呈现出来。
-    final anchor = widget.points.isNotEmpty
-        ? LatLng(widget.points.first.lat, widget.points.first.lng)
-        : widget.bounds.center;
-    final nearTrack = proj != null
-        ? proj.offsetMeters <= 500
-        : _metersBetween(gcj, anchor) <= 500;
-    if (!_userInteracted && nearTrack) {
-      try {
-        if (firstFix) {
-          _map.move(gcj, math.max(_map.camera.zoom, 15.5));
-        } else if (_metersBetween(_map.camera.center, gcj) > 0.4) {
-          _map.move(gcj, _map.camera.zoom);
-        }
-      } catch (_) {}
+    final near = proj != null && proj.offsetMeters <= _nearTrackMeters;
+    // 只记录轨迹 3 km 内的脚印，远离轨迹时的缓存定位/瞬移不进脚印
+    if (near) _recordBreadcrumb(gcj);
+    final decision = near ? _buildDecision(gcj, proj) : null;
+
+    // 偏航 / 拐弯震动提醒（不依赖界面聚焦，锁屏时也能收到）
+    final offThreshold = offTrackThresholdMeters(loc.accuracy);
+    if (proj != null && _offTrackGate.update(proj.offsetMeters, offThreshold)) {
+      AppHaptics.error();
     }
+    if (proj != null && near && !stale && proj.offsetMeters <= offThreshold) {
+      final key = turnAlertKey(widget.points, proj.distanceFromStart);
+      if (key == null) {
+        _turnAlertKey = null;
+      } else if (key != _turnAlertKey) {
+        _turnAlertKey = key;
+        AppHaptics.medium();
+      }
+    } else if (!near) {
+      _turnAlertKey = null;
+    }
+
+    // 已走 / 未走折线：每移动 50 m 才重建一次前缀/后缀列表
+    List<LatLng>? walkedPath;
+    List<LatLng>? remainingPath;
+    if (near && proj.distanceFromStart > 20) {
+      final built = _walkedBuiltDist;
+      if (built == null ||
+          (built - proj.distanceFromStart).abs() >= 50 ||
+          built > proj.distanceFromStart) {
+        _walkedBuiltDist = proj.distanceFromStart;
+        walkedPath = buildWalkedPath(_trackLatLngs, _cumDist, proj.distanceFromStart);
+      } else {
+        walkedPath = v.walkedPath;
+      }
+    } else {
+      _walkedBuiltDist = null;
+    }
+    if (near) {
+      final built = _remainBuiltDist;
+      if (built == null || (built - proj.distanceFromStart).abs() >= 50) {
+        _remainBuiltDist = proj.distanceFromStart;
+        remainingPath = buildRemainingPath(_trackLatLngs, _cumDist, proj.distanceFromStart);
+      } else {
+        remainingPath = v.remainingPath;
+      }
+    } else {
+      _remainBuiltDist = null;
+    }
+
+    _live.value = _LiveFix(
+      me: gcj,
+      proj: proj,
+      fixAt: fixAt,
+      accuracy: loc.accuracy,
+      walkedPath: walkedPath,
+      remainingPath: remainingPath,
+      decision: decision,
+      stale: stale,
+    );
+
+    // 轨迹展示逻辑：
+    // 默认展示整条轨迹全景；检测到人在轨迹中（偏差在 inTrackThreshold 内，说明已经出发），
+    // 自动放大到当前位置并持续跟随；离开轨迹后恢复全景。
+    // 用户手动拖动/缩放或查看撤回/继续路线时暂停自动跟随，点“我的位置”恢复。
+    final anchor = points.isNotEmpty
+        ? LatLng(points.first.lat, points.first.lng)
+        : widget.bounds.center;
+    final threshold = inTrackThresholdMeters(loc.accuracy);
+    final onTrack = proj != null
+        ? proj.offsetMeters <= threshold
+        : _metersBetween(gcj, anchor) <= threshold;
+    final action = nextFollowAction(wasInTrack: _inTrack, nowOnTrack: onTrack);
+    final canFollow = _decision.value == null;
+    if (action == FollowAction.zoomToMe) {
+      _inTrack = true;
+      _userInteracted = false;
+      if (canFollow && _mapReady) _zoomToMe(gcj);
+    } else if (action == FollowAction.fitOverview) {
+      _inTrack = false;
+      if (canFollow && _mapReady && !_userInteracted) _fitOverview();
+    }
+    if (_inTrack && canFollow && _mapReady && !_userInteracted) {
+      if (_metersBetween(_map.camera.center, gcj) > 0.4) {
+        try {
+          _map.move(gcj, _map.camera.zoom);
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// 撤回起点 vs 继续到终点：距离 / 需爬升 / 保守耗时 / 方位（仅轨迹 3 km 内显示）。
+  _RouteDecision? _buildDecision(LatLng me, TrackProjection proj) {
+    final points = widget.points;
+    if (points.length < 2) return null;
+    final start = LatLng(points.first.lat, points.first.lng);
+    final end = LatLng(points.last.lat, points.last.lng);
+    final d = proj.distanceFromStart;
+    final ra = retreatAscentMeters(points, d);
+    final ca = remainingAscentMeters(points, d);
+    return (
+      retreatDist: d,
+      retreatAscent: ra,
+      retreatMinutes: conservativeMinutes(d, ra),
+      retreatBearing: bearingDegrees(me.latitude, me.longitude, start.latitude, start.longitude),
+      continueDist: proj.distanceToEnd,
+      continueAscent: ca,
+      continueMinutes: conservativeMinutes(proj.distanceToEnd, ca),
+      continueBearing: bearingDegrees(me.latitude, me.longitude, end.latitude, end.longitude),
+    );
   }
 
   static double _metersBetween(LatLng a, LatLng b) {
@@ -1600,24 +2249,197 @@ class _FullMapPageState extends State<_FullMapPage> {
     return 2 * r * math.asin(math.sqrt(h.clamp(0.0, 1.0)));
   }
 
+  /// 地图首次就绪：人在轨迹中则直接放大精准展示当前位置，否则展示整条轨迹全景。
+  void _applyInitialView() {
+    final me = _lastGcj;
+    if (_inTrack && me != null) {
+      _zoomToMe(me);
+    } else {
+      _fitOverview();
+    }
+  }
+
+  /// 放大到当前位置（至少 16.5 级，能看清所在路段与轨迹细节）。
+  void _zoomToMe(LatLng gcj) {
+    try {
+      _map.move(gcj, math.max(_map.camera.zoom, _followZoom));
+    } catch (_) {}
+  }
+
+  /// 适应轨迹：完整展示整条轨迹，留出顶部信息面板与底部面板空间。
+  void _fitOverview() {
+    if (widget.points.length < 2) return;
+    try {
+      _map.fitCamera(
+        CameraFit.bounds(
+          bounds: widget.bounds,
+          padding: EdgeInsets.fromLTRB(24, 128, 24, _bottomPanelInset),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  void _fitPath(List<LatLng>? path) {
+    if (path == null || path.length < 2 || !_mapReady) return;
+    try {
+      _map.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints(path),
+          padding: EdgeInsets.fromLTRB(28, 200, 28, _bottomPanelInset + 24),
+        ),
+      );
+    } catch (_) {}
+  }
+
   void _centerOnMe() {
-    final me = _live.value.me;
-    if (me == null) return;
+    final v = _live.value;
+    final me = v.me;
+    if (me == null) {
+      AppHaptics.light();
+      unawaited(_refreshLocation());
+      return;
+    }
     AppHaptics.light();
     _userInteracted = false;
-    try {
-      _map.move(me, math.max(_map.camera.zoom, 15.5));
-    } catch (_) {}
+    _decision.value = null;
+    _zoomToMe(me);
+    if (v.stale) unawaited(_refreshLocation());
   }
 
   void _refit() {
     if (widget.points.length < 2) return;
     AppHaptics.light();
+    // 手动切到全景后暂停自动跟随，避免下一次定位又立刻拉回人所在位置
+    _userInteracted = true;
+    _decision.value = null;
+    _fitOverview();
+  }
+
+  /// 点击“撤回起点 / 继续到终点”：高亮对应路段并适应到该段；再次点击取消。
+  void _onDecisionTap(_DecisionSel sel) {
+    final v = _live.value;
+    if (v.stale) {
+      showIosToast(context, '定位已过期，请先重新定位后再选择路线');
+      unawaited(_refreshLocation());
+      return;
+    }
+    final next = _decision.value == sel ? null : sel;
+    _decision.value = next;
+    if (next == null) {
+      _userInteracted = false;
+      final me = v.me;
+      if (_inTrack && me != null) {
+        _zoomToMe(me);
+      } else {
+        _fitOverview();
+      }
+      return;
+    }
+    _fitPath(next == _DecisionSel.retreat ? v.walkedPath : v.remainingPath);
+  }
+
+  Future<void> _openTools() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.18),
+      builder: (_) => _MapToolsSheet(
+        radarOn: _radarOn,
+        radarLoading: _radarLoading,
+        profileOn: _profileOn,
+        profileAvailable: _profileSamples.length >= 2,
+        onToggleRadar: _toggleRadar,
+        onToggleProfile: _toggleProfile,
+        onReturnBack: _startBacktracking,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------- 原路返回与回到轨迹
+
+  void _recordBreadcrumb(LatLng p) {
+    if (_breadcrumbs.isNotEmpty) {
+      final step = _metersBetween(_breadcrumbs.last, p);
+      if (step < 15) return;
+      // 定位瞬移（切换定位源、回到前台等）时丢弃旧脚印重记，避免脚印连成跨城直线
+      if (step > 300) _breadcrumbs.clear();
+    }
+    _breadcrumbs.add(p);
+    if (_breadcrumbs.length > 4000) _breadcrumbs.removeAt(0);
+    if (_backtracking && mounted) {
+      setState(() => _breadcrumbLayer = _buildBreadcrumbLayer());
+    }
+  }
+
+  PolylineLayer _buildBreadcrumbLayer() => PolylineLayer(
+        polylines: [
+          if (_breadcrumbs.length >= 2)
+            Polyline(
+              points: List<LatLng>.of(_breadcrumbs),
+              strokeWidth: 4.0,
+              color: _kPickColor,
+              borderStrokeWidth: 1.4,
+              borderColor: Colors.white.withValues(alpha: 0.9),
+              pattern: StrokePattern.dashed(segments: const [10, 6]),
+            ),
+        ],
+      );
+
+  void _startBacktracking() {
+    if (_breadcrumbs.length < 2) {
+      showIosToast(context, '还没走出脚印，暂时不能原路返回');
+      return;
+    }
+    AppHaptics.light();
+    _decision.value = null;
+    _userInteracted = true;
+    setState(() {
+      _backtracking = true;
+      _breadcrumbLayer = _buildBreadcrumbLayer();
+    });
+    if (_mapReady) {
+      try {
+        _map.fitCamera(
+          CameraFit.bounds(
+            bounds: LatLngBounds.fromPoints(_breadcrumbs),
+            padding: EdgeInsets.fromLTRB(28, 230, 28, _bottomPanelInset + 24),
+          ),
+        );
+      } catch (_) {}
+    }
+  }
+
+  void _stopBacktracking() {
+    if (!_backtracking) return;
+    AppHaptics.light();
+    setState(() {
+      _backtracking = false;
+      _breadcrumbLayer = const PolylineLayer(polylines: []);
+    });
+    _userInteracted = false;
+    final me = _live.value.me;
+    if (_inTrack && me != null) {
+      _zoomToMe(me);
+    } else {
+      _fitOverview();
+    }
+  }
+
+  /// 偏离轨迹后点击提示：镜头包住“我”和轨迹最近点，方便直接沿连线走回去。
+  void _rejoinTrack() {
+    final v = _live.value;
+    final me = v.me;
+    final proj = v.proj;
+    if (me == null || proj == null || !_mapReady) return;
+    AppHaptics.light();
+    _decision.value = null;
+    _userInteracted = true;
+    final target = LatLng(proj.point.lat, proj.point.lng);
     try {
       _map.fitCamera(
         CameraFit.bounds(
-          bounds: widget.bounds,
-          padding: const EdgeInsets.fromLTRB(24, 128, 24, 88),
+          bounds: LatLngBounds.fromPoints([me, target]),
+          padding: EdgeInsets.fromLTRB(56, 250, 56, _bottomPanelInset + 40),
         ),
       );
     } catch (_) {}
@@ -1646,17 +2468,75 @@ class _FullMapPageState extends State<_FullMapPage> {
                   options: _options,
                   children: [
                     _tileLayer,
+                    // 降水雷达覆盖层：铺在底图之上、轨迹之下，不遮挡轨迹线与标记
+                    if (_radarOn && _radarFrame != null)
+                      Opacity(
+                        opacity: 0.8,
+                        child: TileLayer(
+                          urlTemplate: _radar!.tileTemplate(_radarFrame!),
+                          userAgentPackageName: kTileUserAgent,
+                          tileSize: 256,
+                          maxNativeZoom: _radar!.nativeZoom,
+                        ),
+                      ),
                     _contourLayer,
                     _basePolylineLayer,
-                    // 偏离轨迹虚线：仅监听实时定位，不重建底图与主轨迹线
-                    ValueListenableBuilder<_LiveFix>(
-                      valueListenable: _live,
-                      builder: (_, fix, __) {
+                    // 已走/未走折线与偏离虚线：只监听实时定位，不重建底图与主轨迹线
+                    ListenableBuilder(
+                      listenable: Listenable.merge([_live, _decision]),
+                      builder: (_, __) {
+                        final fix = _live.value;
                         final me = fix.me;
                         final proj = fix.proj;
+                        final walked = fix.walkedPath;
+                        final remain = fix.remainingPath;
+                        final sel = _decision.value;
                         return PolylineLayer(
                           polylines: [
-                            if (me != null && proj != null && proj.offsetMeters > 15)
+                            // 默认：已走段用低饱和暖灰淡出，突出当前位置与前方未走段
+                            if (sel == null && walked != null && walked.length > 1)
+                              Polyline(
+                                points: walked,
+                                strokeWidth: 4.2,
+                                color: _kWalkedColor,
+                                borderStrokeWidth: 1.4,
+                                borderColor: Colors.white.withValues(alpha: 0.8),
+                              ),
+                            // 选中“撤回起点”：高亮来时路，淡出未走段
+                            if (sel == _DecisionSel.retreat && walked != null && walked.length > 1)
+                              Polyline(
+                                points: walked,
+                                strokeWidth: 5.0,
+                                color: _kPickColor,
+                                borderStrokeWidth: 1.8,
+                                borderColor: Colors.white.withValues(alpha: 0.95),
+                              ),
+                            if (sel == _DecisionSel.retreat && remain != null && remain.length > 1)
+                              Polyline(
+                                points: remain,
+                                strokeWidth: 4.6,
+                                color: AppColors.surface.withValues(alpha: 0.62),
+                              ),
+                            // 选中“继续到终点”：高亮未走段，淡出已走段
+                            if (sel == _DecisionSel.proceed && remain != null && remain.length > 1)
+                              Polyline(
+                                points: remain,
+                                strokeWidth: 5.0,
+                                color: _kPickColor,
+                                borderStrokeWidth: 1.8,
+                                borderColor: Colors.white.withValues(alpha: 0.95),
+                              ),
+                            if (sel == _DecisionSel.proceed && walked != null && walked.length > 1)
+                              Polyline(
+                                points: walked,
+                                strokeWidth: 4.6,
+                                color: AppColors.surface.withValues(alpha: 0.62),
+                              ),
+                            // 偏离轨迹时：到轨迹最近点的连线
+                            if (me != null &&
+                                proj != null &&
+                                proj.offsetMeters > 15 &&
+                                proj.offsetMeters <= _nearTrackMeters)
                               Polyline(
                                 points: [me, LatLng(proj.point.lat, proj.point.lng)],
                                 strokeWidth: 2.4,
@@ -1667,19 +2547,64 @@ class _FullMapPageState extends State<_FullMapPage> {
                         );
                       },
                     ),
+                    if (_contourLabels.isNotEmpty)
+                      _ContourLabelLayer(
+                        labels: _contourLabels,
+                        avoid: [
+                          if (points.length > 1) ...[
+                            LatLng(points.first.lat, points.first.lng),
+                            LatLng(points.last.lat, points.last.lng),
+                          ],
+                          for (final m in widget.markers) LatLng(m.lat, m.lng),
+                        ],
+                        maxLabels: _contourLabelMax,
+                        topInset: 118,
+                        bottomInset: _bottomPanelInset + 6,
+                      ),
                     _baseMarkerLayer,
+                    if (_backtracking) _breadcrumbLayer,
+                    // 未走轨迹上的方向箭头：低倍看全貌辨方向，近处只画当前位置前方
+                    ListenableBuilder(
+                      listenable: Listenable.merge([_live, _decision]),
+                      builder: (_, __) {
+                        if (_decision.value == _DecisionSel.retreat) {
+                          return const SizedBox.shrink();
+                        }
+                        final fix = _live.value;
+                        final p = fix.proj;
+                        final near = p != null &&
+                            p.offsetMeters <= _nearTrackMeters &&
+                            !fix.stale;
+                        return _TrackDirectionLayer(
+                          points: widget.points,
+                          fromDist: near ? p.distanceFromStart : null,
+                          topInset: 118,
+                          bottomInset: _bottomPanelInset + 6,
+                        );
+                      },
+                    ),
+                    _profileSelLayer,
                     // 我的位置最后绘制，确保压在轨迹线与其他标记之上，一眼可见
                     ValueListenableBuilder<_LiveFix>(
                       valueListenable: _live,
-                      builder: (_, fix, __) => MarkerLayer(markers: [
-                        if (fix.me != null)
-                          Marker(
-                            point: fix.me!,
-                            width: 56,
-                            height: 56,
-                            child: _LiveLocationBadge(headingDeg: fix.heading),
-                          ),
-                      ]),
+                      builder: (_, fix, __) {
+                        final me = fix.me;
+                        if (me == null) return const MarkerLayer(markers: []);
+                        return ValueListenableBuilder<double?>(
+                          valueListenable: _heading,
+                          builder: (_, headingDeg, __) => MarkerLayer(markers: [
+                            Marker(
+                              point: me,
+                              width: 56,
+                              height: 56,
+                              child: _LiveLocationBadge(
+                                headingDeg: headingDeg,
+                                stale: fix.stale,
+                              ),
+                            ),
+                          ]),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -1707,6 +2632,7 @@ class _FullMapPageState extends State<_FullMapPage> {
                         child: GlassSurface(
                           borderRadius: BorderRadius.circular(22),
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                          blur: 12,
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 230),
                             child: Text(
@@ -1729,30 +2655,139 @@ class _FullMapPageState extends State<_FullMapPage> {
                       top: 60,
                       left: 12,
                       right: 12,
-                      child: ValueListenableBuilder<_LiveFix>(
-                        valueListenable: _live,
-                        builder: (_, fix, __) => _MapInfoPanel(
-                          projection: fix.proj,
-                          remainingAscent: fix.remain,
-                          headingDeg: fix.heading,
-                          hasLocation: fix.me != null,
-                        ),
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([
+                          _live,
+                          _clockTick,
+                          _gestureMoving,
+                          _decision,
+                        ]),
+                        builder: (_, __) {
+                          final fix = _live.value;
+                          final meNow = fix.me ?? (_breadcrumbs.isNotEmpty ? _breadcrumbs.last : null);
+                          final backDist = (meNow != null && points.isNotEmpty)
+                              ? _metersBetween(meNow, LatLng(points.first.lat, points.first.lng))
+                              : null;
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_tileError || _contourFailed) ...[
+                                Center(
+                                  child: GlassSurface(
+                                    borderRadius: BorderRadius.circular(18),
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                    blur: 0,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(AppIcons.wifiOff, size: 14, color: Color(0xFFB26A00)),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          _tileError && _contourFailed
+                                              ? '底图与等高线未缓存 · 仅显示轨迹与定位'
+                                              : (_tileError
+                                                  ? '底图未加载 · 仅显示轨迹与定位'
+                                                  : '等高线未缓存 · 仅显示轨迹'),
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFFB26A00),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                              ],
+                              if (_backtracking) ...[
+                                _BacktrackBanner(
+                                  distanceMeters: backDist,
+                                  onExit: _stopBacktracking,
+                                ),
+                                const SizedBox(height: 6),
+                              ],
+                              _MapInfoPanel(
+                                me: fix.me,
+                                points: widget.points,
+                                projection: fix.proj,
+                                hasLocation: fix.me != null,
+                                accuracy: fix.accuracy,
+                                decision: fix.decision,
+                                stale: fix.stale,
+                                locating: _locating,
+                                locErr: _locErr,
+                                selected: _decision.value,
+                                onDecisionTap: _onDecisionTap,
+                                onRejoin: _rejoinTrack,
+                                onRetry: () => unawaited(_refreshLocation()),
+                                blur: _gestureMoving.value ? 0 : 12,
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
-                    Positioned(
-                      left: 12,
-                      bottom: 12,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.72),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Text(
-                          '© 高德地图',
-                          style: TextStyle(fontSize: 9.5, color: Color(0xFF5F6F69)),
+                    if (_showRadarPanel || _showProfilePanel)
+                      Positioned(
+                        left: 12,
+                        right: 68,
+                        bottom: 40,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _gestureMoving,
+                          builder: (_, moving, __) => Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // 同时开启时天气在上并压缩，把下方空间让给海拔剖面
+                              if (_showRadarPanel)
+                                _RadarPanel(
+                                  compact: _showProfilePanel,
+                                  collapsed: moving,
+                                  timeline: _radar,
+                                  frames: _radarFrames,
+                                  frame: _radarFrame,
+                                  index: _radarIndex,
+                                  playing: _radarPlaying,
+                                  loading: _radarLoading && _radar == null,
+                                  advice: _weather?.advice(hours: 6) ?? '',
+                                  onTogglePlay: _toggleRadarPlay,
+                                  onSlide: _onRadarSlide,
+                                  blur: moving ? 0 : 10,
+                                ),
+                              if (_showRadarPanel && _showProfilePanel) const SizedBox(height: 8),
+                              if (_showProfilePanel)
+                                ValueListenableBuilder<_LiveFix>(
+                                  valueListenable: _live,
+                                  builder: (_, fix, __) {
+                                    final p = fix.proj;
+                                    final near = p != null && p.offsetMeters <= _nearTrackMeters;
+                                    // 距离量化到 0.1 m，避免同一点反复触发重绘
+                                    final userDist = near
+                                        ? (p.distanceFromStart * 10).round() / 10
+                                        : null;
+                                    return _MapElevationPanel(
+                                      samples: _profileSamples,
+                                      totalDist: _profileTotalDist,
+                                      minEle: _profileMinEle,
+                                      maxEle: _profileMaxEle,
+                                      userDist: userDist,
+                                      selDist: _profileSelDist,
+                                      onSelect: _setProfileSel,
+                                      blur: moving ? 0 : 10,
+                                    );
+                                  },
+                                ),
+                            ],
+                          ),
                         ),
                       ),
+                    Positioned(
+                      left: 12,
+                      // 版权+比例尺固定在地图底部，不随面板上移（面板底边留出了空隙）
+                      bottom: 10,
+                      child: _ScaleAttribution(scale: _scale),
                     ),
                     Positioned(
                       right: 12,
@@ -1763,27 +2798,25 @@ class _FullMapPageState extends State<_FullMapPage> {
                         children: [
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
-                            child: _ContourButton(
-                              on: _contourOn,
-                              loading: _contourLoading,
-                              onTap: _toggleContours,
+                            child: _MapToolsButton(
+                              loading: _contourLoading ||
+                                  (_radarOn && _radarLoading && _radar == null),
+                              onTap: _openTools,
                             ),
                           ),
-                          ValueListenableBuilder<_LiveFix>(
-                            valueListenable: _live,
-                            builder: (_, fix, __) => fix.me == null
-                                ? const SizedBox.shrink()
-                                : Padding(
-                                    padding: const EdgeInsets.only(bottom: 8),
-                                    child: GlassIconButton(
-                                      icon: AppIcons.myLocation,
-                                      iconSize: 18,
-                                      iconColor: AppColors.blue,
-                                      tooltip: '我的位置',
-                                      size: 44,
-                                      onTap: _centerOnMe,
-                                    ),
-                                  ),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: ValueListenableBuilder<_LiveFix>(
+                              valueListenable: _live,
+                              builder: (_, fix, __) => GlassIconButton(
+                                icon: AppIcons.myLocation,
+                                iconSize: 18,
+                                iconColor: AppColors.textMain,
+                                tooltip: fix.me == null ? '开始定位' : '我的位置',
+                                size: 44,
+                                onTap: _centerOnMe,
+                              ),
+                            ),
                           ),
                           if (points.length > 1)
                             GlassIconButton(
@@ -1807,16 +2840,383 @@ class _FullMapPageState extends State<_FullMapPage> {
   }
 }
 
-/// 全屏地图等高线开关：和“我的位置 / 适应轨迹”统一为圆形玻璃图标按钮。
-/// 开启时整颗按钮变为森林绿，白色山形图标表示等高线已打开。
-class _ContourButton extends StatelessWidget {
-  const _ContourButton({
-    required this.on,
+/// 轨迹方向箭头层：每隔约 120 逻辑像素沿轨迹画一个箭头，北朝上按线段方向旋转。
+/// 在轨迹附近时只从当前位置开始画未走段；全景时画整条轨迹；高倍近处箭头间距按米自动放大。
+class _TrackDirectionLayer extends StatelessWidget {
+  const _TrackDirectionLayer({
+    required this.points,
+    required this.fromDist,
+    required this.topInset,
+    required this.bottomInset,
+  });
+
+  final List<TrackPoint> points;
+  final double? fromDist;
+  final double topInset;
+  final double bottomInset;
+
+  @override
+  Widget build(BuildContext context) {
+    final camera = MapCamera.of(context);
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _TrackDirectionPainter(
+              camera: camera,
+              points: points,
+              fromDist: fromDist,
+              topInset: topInset,
+              bottomInset: bottomInset,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TrackDirectionPainter extends CustomPainter {
+  _TrackDirectionPainter({
+    required this.camera,
+    required this.points,
+    required this.fromDist,
+    required this.topInset,
+    required this.bottomInset,
+  });
+
+  final MapCamera camera;
+  final List<TrackPoint> points;
+  final double? fromDist;
+  final double topInset;
+  final double bottomInset;
+
+  static const double _spacingPx = 120;
+  static final Paint _borderPaint = Paint()
+    ..color = Colors.white.withValues(alpha: 0.92)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 3.4
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  static final Paint _fillPaint = Paint()
+    ..color = _kRemainColor
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.9
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.length < 2) return;
+    final total = trackDistanceMeters(points);
+    if (total <= 0) return;
+    final mpp = metersPerPixel(camera.center.latitude, camera.zoom);
+    if (!mpp.isFinite || mpp <= 0) return;
+    final spacingM = _spacingPx * mpp;
+    final start = fromDist == null ? spacingM * 0.5 : fromDist! + spacingM * 0.35;
+    if (start >= total) return;
+    final delta = math.min(18.0, spacingM * 0.25);
+    final bounds = camera.visibleBounds;
+    final padLat = (bounds.north - bounds.south) * 0.15;
+    final padLng = (bounds.east - bounds.west) * 0.15;
+    final south = bounds.south - padLat;
+    final north = bounds.north + padLat;
+    final west = bounds.west - padLng;
+    final east = bounds.east + padLng;
+    var d = start;
+    var guard = 0;
+    while (d < total && guard < 400) {
+      guard++;
+      final cur = pointAtDistance(points: points, distance: d);
+      final lat = cur.lat, lng = cur.lng;
+      if (lat >= south && lat <= north && lng >= west && lng <= east) {
+        final p0 = pointAtDistance(
+          points: points,
+          distance: math.max(0.0, d - delta),
+        );
+        final p1 = pointAtDistance(
+          points: points,
+          distance: math.min(total, d + delta),
+        );
+        final c = camera.latLngToScreenOffset(LatLng(lat, lng));
+        final a = camera.latLngToScreenOffset(LatLng(p0.lat, p0.lng));
+        final b = camera.latLngToScreenOffset(LatLng(p1.lat, p1.lng));
+        final onScreen = c.dx >= 10 &&
+            c.dx <= size.width - 10 &&
+            c.dy >= topInset &&
+            c.dy <= size.height - bottomInset;
+        final dx = b.dx - a.dx;
+        final dy = b.dy - a.dy;
+        if (onScreen && (dx.abs() + dy.abs()) > 0.01) {
+          final ang = math.atan2(dy, dx);
+          canvas.save();
+          canvas.translate(c.dx, c.dy);
+          canvas.rotate(ang);
+          final path = ui.Path()
+            ..moveTo(-4.5, -5.0)
+            ..lineTo(4.5, 0)
+            ..lineTo(-4.5, 5.0);
+          canvas.drawPath(path, _borderPaint);
+          canvas.drawPath(path, _fillPaint);
+          canvas.restore();
+        }
+      }
+      d += spacingM;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TrackDirectionPainter old) =>
+      old.fromDist != fromDist ||
+      old.topInset != topInset ||
+      old.bottomInset != bottomInset ||
+      !identical(old.points, points) ||
+      old.camera.center != camera.center ||
+      old.camera.zoom != camera.zoom ||
+      old.camera.nonRotatedSize != camera.nonRotatedSize;
+}
+
+/// 原路返回状态条：显示距起点直线距离 + 退出按钮。
+class _BacktrackBanner extends StatelessWidget {
+  const _BacktrackBanner({required this.distanceMeters, required this.onExit});
+
+  final double? distanceMeters;
+  final VoidCallback onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    final distText = distanceMeters == null
+        ? '沿橙色脚印往回走'
+        : '距起点 ${_MapInfoPanel._fmtDist(distanceMeters!)} · 沿橙色脚印往回走';
+    return GlassSurface(
+      borderRadius: BorderRadius.circular(18),
+      padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
+      blur: 10,
+      child: Row(
+        children: [
+          const Icon(Icons.undo_rounded, size: 15, color: _kPickTextColor),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              '原路返回中 · $distText',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _kPickTextColor,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          AppPressable(
+            onTap: onExit,
+            borderRadius: BorderRadius.circular(8),
+            semanticLabel: '退出原路返回',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.forest.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                '退出',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.forest,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一条等高线海拔数字候选（屏幕位置在绘制层按当前地图相机投影）。
+class _ContourLabel {
+  const _ContourLabel({
+    required this.point,
+    required this.text,
+    required this.angle,
+    required this.isIndex,
+  });
+
+  final LatLng point;
+  final String text;
+  final double angle;
+  final bool isIndex;
+}
+
+class _ContourLabelPlacement {
+  const _ContourLabelPlacement({
+    required this.center,
+    required this.angle,
+    required this.isIndex,
+    required this.text,
+    required this.painter,
+  });
+
+  final Offset center;
+  final double angle;
+  final bool isIndex;
+  final String text;
+  final TextPainter painter;
+}
+
+final Map<String, TextPainter> _contourLabelTextCache = {};
+
+/// 缓存的数字 TextPainter（同一数字反复绘制，不重复排版；描边版用于普通等高线）。
+TextPainter _contourLabelPainter(String text, {required bool isIndex, bool stroke = false}) {
+  final key = '$text|${isIndex ? 'i' : 'n'}|${stroke ? 's' : 'f'}';
+  final cached = _contourLabelTextCache[key];
+  if (cached != null) return cached;
+  final style = stroke
+      ? TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          height: 1.05,
+          foreground: Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.4
+            ..strokeJoin = StrokeJoin.round
+            ..color = Colors.white.withValues(alpha: 0.92),
+        )
+      : TextStyle(
+          fontSize: isIndex ? 11 : 10.5,
+          fontWeight: isIndex ? FontWeight.w700 : FontWeight.w600,
+          height: 1.05,
+          color: const Color(0xFF7A4A28),
+        );
+  final tp = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  _contourLabelTextCache[key] = tp;
+  return tp;
+}
+
+/// 等高线数字层：按当前相机把候选投影到屏幕坐标，做屏幕边距、标签间隔、
+/// 起终点/地标避让后，用单个 CustomPaint 统一绘制（替代几十个 Marker widget）。
+class _ContourLabelLayer extends StatelessWidget {
+  const _ContourLabelLayer({
+    required this.labels,
+    required this.avoid,
+    required this.maxLabels,
+    required this.topInset,
+    required this.bottomInset,
+  });
+
+  final List<_ContourLabel> labels;
+  final List<LatLng> avoid;
+  final int maxLabels;
+  final double topInset;
+  final double bottomInset;
+
+  static const double _edgeMargin = 14;
+  static const double _avoidRadius = 24;
+  static const double _gap = 6;
+
+  @override
+  Widget build(BuildContext context) {
+    final camera = MapCamera.of(context);
+    final size = camera.nonRotatedSize;
+    final avoidOffsets = [for (final p in avoid) camera.latLngToScreenOffset(p)];
+    final boxes = <Rect>[];
+    final placements = <_ContourLabelPlacement>[];
+    for (final l in labels) {
+      if (placements.length >= maxLabels) break;
+      final c = camera.latLngToScreenOffset(l.point);
+      if (c.dx < _edgeMargin ||
+          c.dx > size.width - _edgeMargin ||
+          c.dy < topInset ||
+          c.dy > size.height - bottomInset) {
+        continue;
+      }
+      var blocked = false;
+      for (final a in avoidOffsets) {
+        if ((a - c).distanceSquared < _avoidRadius * _avoidRadius) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      final tp = _contourLabelPainter(l.text, isIndex: l.isIndex);
+      final w = tp.width + (l.isIndex ? 8 : 2);
+      final h = tp.height + 3;
+      final ca = math.cos(l.angle).abs();
+      final sa = math.sin(l.angle).abs();
+      final box = Rect.fromCenter(
+        center: c,
+        width: w * ca + h * sa + _gap,
+        height: w * sa + h * ca + _gap,
+      );
+      if (boxes.any((b) => b.overlaps(box))) continue;
+      boxes.add(box);
+      placements.add(_ContourLabelPlacement(
+        center: c,
+        angle: l.angle,
+        isIndex: l.isIndex,
+        text: l.text,
+        painter: tp,
+      ));
+    }
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: RepaintBoundary(
+          child: CustomPaint(painter: _ContourLabelPainter(placements)),
+        ),
+      ),
+    );
+  }
+}
+
+class _ContourLabelPainter extends CustomPainter {
+  _ContourLabelPainter(this.placements);
+
+  final List<_ContourLabelPlacement> placements;
+
+  static final Paint _bgPaint = Paint()..color = Colors.white.withValues(alpha: 0.9);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final p in placements) {
+      final tp = p.painter;
+      canvas.save();
+      canvas.translate(p.center.dx, p.center.dy);
+      if (p.angle != 0) canvas.rotate(p.angle);
+      if (p.isIndex) {
+        // 计曲线（每 5 条）：白底小标签，方便一眼找到主等高线读数
+        final rect = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset.zero, width: tp.width + 8, height: tp.height + 3),
+          const Radius.circular(4),
+        );
+        canvas.drawRRect(rect, _bgPaint);
+        tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+      } else {
+        // 普通等高线：白色描边 + 棕色文字，不铺白底块，减少对底图的遮挡
+        final outline = _contourLabelPainter(p.text, isIndex: false, stroke: true);
+        outline.paint(canvas, Offset(-outline.width / 2, -outline.height / 2));
+        tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+      }
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ContourLabelPainter oldDelegate) =>
+      !identical(oldDelegate.placements, placements);
+}
+
+/// 徒步详情页“图层与工具”入口：点开底部面板统一开关各图层，不再占一列图标按钮。
+class _MapToolsButton extends StatelessWidget {
+  const _MapToolsButton({
     required this.loading,
     required this.onTap,
   });
 
-  final bool on;
   final bool loading;
   final VoidCallback onTap;
 
@@ -1825,55 +3225,324 @@ class _ContourButton extends StatelessWidget {
     final btn = AppPressable(
       onTap: onTap,
       pressedScale: 0.92,
-      semanticLabel: on ? '等高线，已开启' : '等高线，已关闭',
+      semanticLabel: '图层与工具',
       borderRadius: BorderRadius.circular(22),
       child: GlassSurface(
         borderRadius: BorderRadius.circular(22),
         padding: EdgeInsets.zero,
-        tint: on ? AppColors.forest : AppColors.glassTint,
-        borderColor: on ? AppColors.forest : AppColors.glassBorder,
+        blur: 0,
+        tint: AppColors.glassTint,
+        borderColor: AppColors.glassBorder,
         shadow: true,
         child: SizedBox(
           width: 44,
           height: 44,
           child: Center(
             child: loading
-                ? AlpineLoader(size: 20, onDark: on)
-                : Icon(
-                    AppIcons.contour,
+                ? const AlpineLoader(size: 20)
+                : const Icon(
+                    AppIcons.layers,
                     size: 20,
-                    color: on ? AppColors.snow : AppColors.textMain,
+                    color: AppColors.textMain,
                   ),
           ),
         ),
       ),
     );
     return Tooltip(
-      message: on ? '关闭等高线' : '打开等高线',
-      child: Semantics(button: true, toggled: on, label: '等高线', child: btn),
+      message: '图层与工具',
+      child: Semantics(button: true, label: '图层与工具', child: btn),
     );
   }
 }
 
-/// 全屏地图顶部信息面板：进入即显示、无需任何操作。
-/// 主读数突出“距终点 / 剩余爬升 / 距起点”，辅助显示偏离距离与行进方向；
-/// 偏离轨迹超过 60 米时用柔和的琥珀色提示（无弹窗、无震动）。
-class _MapInfoPanel extends StatelessWidget {
-  const _MapInfoPanel({
-    required this.projection,
-    required this.remainingAscent,
-    required this.headingDeg,
-    required this.hasLocation,
+/// 底部“图层与工具”面板：降水雷达（默认关，打开才运行）/ 海拔剖面 / 原路返回。
+class _MapToolsSheet extends StatefulWidget {
+  const _MapToolsSheet({
+    required this.radarOn,
+    required this.radarLoading,
+    required this.profileOn,
+    required this.profileAvailable,
+    required this.onToggleRadar,
+    required this.onToggleProfile,
+    required this.onReturnBack,
   });
 
+  final bool radarOn;
+  final bool radarLoading;
+  final bool profileOn;
+  final bool profileAvailable;
+  final VoidCallback onToggleRadar;
+  final VoidCallback onToggleProfile;
+  final VoidCallback onReturnBack;
+
+  @override
+  State<_MapToolsSheet> createState() => _MapToolsSheetState();
+}
+
+class _MapToolsSheetState extends State<_MapToolsSheet> {
+  late bool _radar = widget.radarOn;
+  late bool _profile = widget.profileOn;
+
+  Widget _row({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    Widget? trailing,
+    VoidCallback? onTap,
+    bool loading = false,
+  }) {
+    return AppPressable(
+      onTap: onTap,
+      pressedScale: 0.99,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: AppColors.fill,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Center(
+                child: loading
+                    ? const AlpineLoader(size: 16)
+                    : Icon(icon, size: 18, color: AppColors.textMain),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textMain,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: AppColors.textSub),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppColors.lineSoft),
+          boxShadow: AppShadows.floating,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.line,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 8),
+            _row(
+              icon: AppIcons.rain,
+              title: '降水雷达',
+              subtitle: '未来 1 小时降雨预报，打开即自动播放',
+              loading: _radar && widget.radarLoading,
+              trailing: CupertinoSwitch(
+                value: _radar,
+                activeTrackColor: AppColors.forest,
+                onChanged: (_) {
+                  setState(() => _radar = !_radar);
+                  widget.onToggleRadar();
+                },
+              ),
+              onTap: () {
+                setState(() => _radar = !_radar);
+                widget.onToggleRadar();
+              },
+            ),
+            if (widget.profileAvailable)
+              _row(
+                icon: AppIcons.profile,
+                title: '海拔剖面',
+                subtitle: '地图底部显示海拔曲线与当前位置',
+                trailing: CupertinoSwitch(
+                  value: _profile,
+                  activeTrackColor: AppColors.forest,
+                  onChanged: (_) {
+                    setState(() => _profile = !_profile);
+                    widget.onToggleProfile();
+                  },
+                ),
+                onTap: () {
+                  setState(() => _profile = !_profile);
+                  widget.onToggleProfile();
+                },
+              ),
+            Container(
+              height: 0.5,
+              margin: const EdgeInsets.symmetric(vertical: 8),
+              color: AppColors.lineSoft,
+            ),
+            AppPressable(
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onReturnBack();
+              },
+              pressedScale: 0.98,
+              borderRadius: BorderRadius.circular(14),
+              semanticLabel: '原路返回',
+              child: Container(
+                height: 48,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.forest,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.undo_rounded, size: 18, color: Colors.white),
+                    SizedBox(width: 8),
+                    Text(
+                      '原路返回',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 左下角版权 + 比例尺（随地图缩放实时更新）。
+class _ScaleAttribution extends StatelessWidget {
+  const _ScaleAttribution({required this.scale});
+
+  final ValueListenable<({String label, double width})> scale;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: ValueListenableBuilder<({String label, double width})>(
+        valueListenable: scale,
+        builder: (_, s, __) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('© 高德地图', style: TextStyle(fontSize: 9.5, color: Color(0xFF5F6F69))),
+            if (s.label.isNotEmpty) ...[
+              const SizedBox(width: 5),
+              Container(width: 0.5, height: 10, color: const Color(0x335F6F69)),
+              const SizedBox(width: 5),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    s.label,
+                    style: const TextStyle(
+                      fontSize: 8.5,
+                      height: 1.05,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF42524C),
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Container(
+                    width: s.width.clamp(20.0, 72.0),
+                    height: 1.8,
+                    color: const Color(0xFF42524C),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 徒步详情页顶部信息面板：
+/// - 距轨迹 3 km 内展示完整导航信息（在轨迹上/偏离、剩余里程/爬升/耗时/预计到达、前方拐弯、撤回/继续对比）；
+/// - 3 km 外或无定位时压成单行，只说明状态；
+/// - 定位过期不写长文字，只用“定位已过期”一个警示标签 + 数据降透明度，位置点本身也会变空心。
+class _MapInfoPanel extends StatelessWidget {
+  const _MapInfoPanel({
+    required this.me,
+    required this.points,
+    required this.projection,
+    required this.hasLocation,
+    required this.accuracy,
+    required this.decision,
+    required this.stale,
+    required this.locating,
+    required this.locErr,
+    required this.selected,
+    required this.onDecisionTap,
+    required this.onRejoin,
+    required this.onRetry,
+    required this.blur,
+  });
+
+  final LatLng? me;
+  final List<TrackPoint> points;
   final TrackProjection? projection;
-  final double? remainingAscent;
-  final double? headingDeg;
   final bool hasLocation;
+  final double? accuracy;
+  final _RouteDecision? decision;
+  final bool stale;
+  final bool locating;
+  final String? locErr;
+  final _DecisionSel? selected;
+  final ValueChanged<_DecisionSel> onDecisionTap;
+  final VoidCallback onRejoin;
+  final VoidCallback onRetry;
+  final double blur;
 
   static const Color _offColor = Color(0xFFB25E00);
   static const Color _offBg = Color(0xFFFFF2DE);
-  static const double _offThreshold = 60;
+  static const double _nearTrackMeters = 3000;
 
   static String _fmtDist(double meters) {
     if (meters < 1000) return '${meters.round()} m';
@@ -1881,139 +3550,327 @@ class _MapInfoPanel extends StatelessWidget {
     return '${km >= 10 ? km.toStringAsFixed(1) : km.toStringAsFixed(2)} km';
   }
 
+  static String _fmtDuration(int minutes) {
+    if (minutes < 60) return '$minutes 分';
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    return m == 0 ? '$h 小时' : '$h 小时 $m 分';
+  }
+
+  static String _etaText(DateTime now, int minutes) {
+    final t = now.add(Duration(minutes: minutes));
+    return '预计 ${two(t.hour)}:${two(t.minute)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = projection;
-    // 偏离轨迹超过 500 m 视为定位异常/不在现场：不展示具有误导性的“距终点/剩余爬升”
-    final farAway = p != null && p.offsetMeters > 500;
-    final showStats = p != null && !farAway;
-    final offTrack = p != null && !farAway && p.offsetMeters > _offThreshold;
-    final dirText = headingDeg == null ? '--' : compassDirection(headingDeg!);
-    final dirDeg = headingDeg == null ? '' : ' ${headingDeg!.round()}°';
+    final nearTrack = p != null && p.offsetMeters <= _nearTrackMeters;
+    final offLimit = offTrackThresholdMeters(accuracy);
+    final offTrack = nearTrack && p.offsetMeters > offLimit;
+    final isStale = hasLocation && stale;
 
-    return GlassSurface(
-      borderRadius: BorderRadius.circular(20),
-      blur: 22,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-      child: Column(
+    final now = DateTime.now();
+    final d = nearTrack ? decision : null;
+    final showRetry = locating || isStale || locErr != null || !hasLocation;
+    final offset = p?.offsetMeters;
+
+    // 第一行：一句话状态（在轨迹上 / 偏离多少 / 距轨迹多远 / 定位状态）
+    final Widget statusLeft;
+    if (!hasLocation) {
+      statusLeft = locErr != null
+          ? const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(AppIcons.warning, size: 12, color: AppColors.danger),
+                SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    '未获取到定位',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.danger),
+                  ),
+                ),
+              ],
+            )
+          : const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AlpineLoader(size: 14),
+                SizedBox(width: 6),
+                Text('正在定位…', style: TextStyle(fontSize: 12, color: AppColors.textSub)),
+              ],
+            );
+    } else if (isStale) {
+      statusLeft = const Align(
+        alignment: Alignment.centerLeft,
+        child: _StatusChip(
+          icon: AppIcons.warning,
+          text: '定位已过期',
+          color: _offColor,
+          bg: _offBg,
+        ),
+      );
+    } else if (offTrack) {
+      statusLeft = Align(
+        alignment: Alignment.centerLeft,
+        child: _StatusChip(
+          icon: AppIcons.warning,
+          text: '偏离轨迹 ${offset!.round()} m',
+          color: _offColor,
+          bg: _offBg,
+        ),
+      );
+    } else if (nearTrack) {
+      statusLeft = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _PanelStat(
-                  label: '距终点',
-                  value: !showStats ? '--' : _fmtDist(p.distanceToEnd),
-                  emphasized: true,
-                ),
-              ),
-              Expanded(
-                child: _PanelStat(
-                  label: '剩余爬升',
-                  value: (!showStats || remainingAscent == null)
-                      ? '--'
-                      : '${remainingAscent!.round()} m',
-                  emphasized: true,
-                ),
-              ),
-              Expanded(
-                child: _PanelStat(
-                  label: '距起点',
-                  value: !showStats ? '--' : _fmtDist(p.distanceFromStart),
-                ),
-              ),
-            ],
+          const Icon(AppIcons.check, size: 12, color: AppColors.forestMid),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              offset! <= 15 ? '在轨迹上' : '距轨迹 ${offset.round()} m',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textMain),
+            ),
           ),
-          const SizedBox(height: 9),
-          Container(height: 0.5, color: AppColors.line.withValues(alpha: 0.8)),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              if (!hasLocation)
-                const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AlpineLoader(size: 14),
-                    SizedBox(width: 6),
-                    Text('正在定位…', style: TextStyle(fontSize: 12, color: AppColors.textSub)),
-                  ],
-                )
-              else if (p == null || farAway)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(AppIcons.warning, size: 12, color: AppColors.textSub),
-                    const SizedBox(width: 4),
-                    Text(
-                      p == null ? '不在轨迹附近，靠近后自动显示' : '偏离轨迹超过 500 m，请检查定位',
-                      style: const TextStyle(fontSize: 12, color: AppColors.textSub),
-                    ),
-                  ],
-                )
-              else if (offTrack)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: _offBg,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        AppIcons.warning,
-                        size: 11,
-                        color: _offColor,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '偏离轨迹 ${p.offsetMeters.round()} m',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: _offColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(AppIcons.check, size: 12, color: AppColors.forestMid),
-                    const SizedBox(width: 4),
-                    Text(
-                      '偏离轨迹 ${p.offsetMeters.round()} m',
-                      style: const TextStyle(fontSize: 12, color: AppColors.textSub),
-                    ),
-                  ],
-                ),
-              const Spacer(),
-              Row(
+        ],
+      );
+    } else {
+      statusLeft = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(AppIcons.route, size: 12, color: AppColors.textSub),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              p == null ? '不在轨迹附近' : '距轨迹 ${_fmtDist(p.offsetMeters)} · 不在轨迹附近',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: AppColors.textSub),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final Widget? retryChip = showRetry
+        ? AppPressable(
+            onTap: locating ? null : onRetry,
+            borderRadius: BorderRadius.circular(8),
+            semanticLabel: '重新定位',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.forest.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Transform.rotate(
-                    angle: (headingDeg ?? 0) * math.pi / 180,
-                    child: Icon(
-                      AppIcons.heading,
-                      size: 13,
-                      color: headingDeg == null ? AppColors.textTertiary : AppColors.blue,
-                    ),
-                  ),
-                  const SizedBox(width: 3),
+                  if (locating) ...[
+                    const AlpineLoader(size: 10),
+                    const SizedBox(width: 4),
+                  ],
                   Text(
-                    '方向 $dirText$dirDeg',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: headingDeg == null ? AppColors.textSub : AppColors.textMain,
+                    locating ? '定位中…' : '重新定位',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.forest,
                     ),
                   ),
                 ],
               ),
+            ),
+          )
+        : null;
+
+    // 前方拐弯预告：在轨迹附近、定位正常且没有偏离时算一次
+    TurnHint? turn;
+    if (nearTrack && hasLocation && !isStale && !offTrack) {
+      turn = nextTurnHint(points, p.distanceFromStart);
+    }
+
+    String? rejoinDirection;
+    if (offTrack && me != null) {
+      rejoinDirection = compassDirection(
+        bearingDegrees(me!.latitude, me!.longitude, p.point.lat, p.point.lng),
+      );
+    }
+
+    // 决策块文字与图上路段同色：默认 撤回=已走暖灰 / 继续=剩余松绿；选中时对应路段高亮日出橙，另一侧转中性灰
+    final Color retreatAccent;
+    final Color proceedAccent;
+    if (selected == null) {
+      retreatAccent = _kWalkedColor;
+      proceedAccent = _kRemainColor;
+    } else if (selected == _DecisionSel.retreat) {
+      retreatAccent = _kPickTextColor;
+      proceedAccent = AppColors.textSub;
+    } else {
+      retreatAccent = AppColors.textSub;
+      proceedAccent = _kPickTextColor;
+    }
+
+    final showDetails = hasLocation && nearTrack && d != null;
+
+    return GlassSurface(
+      borderRadius: BorderRadius.circular(20),
+      blur: blur,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(child: statusLeft),
+              if (retryChip != null) ...[
+                const SizedBox(width: 8),
+                retryChip,
+              ],
             ],
+          ),
+          if (showDetails) ...[
+            const SizedBox(height: 8),
+            Container(height: 0.5, color: AppColors.line.withValues(alpha: 0.8)),
+            const SizedBox(height: 8),
+            if (offTrack && rejoinDirection != null) ...[
+              AppPressable(
+                onTap: onRejoin,
+                pressedScale: 0.99,
+                borderRadius: BorderRadius.circular(10),
+                semanticLabel: '查看回到轨迹的路线',
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: _offBg,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(AppIcons.warning, size: 12, color: _offColor),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '往$rejoinDirection方向走 ${_fmtDist(p.offsetMeters)} 回到轨迹',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: _offColor,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(AppIcons.myLocation, size: 13, color: _offColor),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Opacity(
+              opacity: isStale ? 0.45 : 1,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (turn != null) ...[
+                    Row(
+                      children: [
+                        Icon(
+                          turn.left ? Icons.turn_left_rounded : Icons.turn_right_rounded,
+                          size: 14,
+                          color: AppColors.textMain,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '前方 ${_fmtDist(turn.distanceMeters)} 后${turn.left ? '左转' : '右转'}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSub,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: _DecisionCell(
+                          title: '撤回起点',
+                          bearingDeg: d.retreatBearing,
+                          dist: _fmtDist(d.retreatDist),
+                          eta: _etaText(now, d.retreatMinutes),
+                          detail: '需爬升 ${d.retreatAscent.round()} m · 约 ${_fmtDuration(d.retreatMinutes)}',
+                          accent: retreatAccent,
+                          selected: selected == _DecisionSel.retreat,
+                          onTap: () => onDecisionTap(_DecisionSel.retreat),
+                        ),
+                      ),
+                      Container(
+                        width: 0.5,
+                        height: 44,
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        color: AppColors.line.withValues(alpha: 0.8),
+                      ),
+                      Expanded(
+                        child: _DecisionCell(
+                          title: '继续到终点',
+                          bearingDeg: d.continueBearing,
+                          dist: _fmtDist(d.continueDist),
+                          eta: _etaText(now, d.continueMinutes),
+                          detail: '需爬升 ${d.continueAscent.round()} m · 约 ${_fmtDuration(d.continueMinutes)}',
+                          accent: proceedAccent,
+                          selected: selected == _DecisionSel.proceed,
+                          onTap: () => onDecisionTap(_DecisionSel.proceed),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 顶部状态条里的小胶囊标签（偏离 / 过期等警示态）。
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({
+    required this.icon,
+    required this.text,
+    required this.color,
+    required this.bg,
+  });
+
+  final IconData icon;
+  final String text;
+  final Color color;
+  final Color bg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: color),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
           ),
         ],
       ),
@@ -2021,51 +3878,718 @@ class _MapInfoPanel extends StatelessWidget {
   }
 }
 
-class _PanelStat extends StatelessWidget {
-  const _PanelStat({
-    required this.label,
-    required this.value,
-    this.emphasized = false,
+/// 决策对比单元：标题 + 方位箭头、距离、预计到达、爬升与保守耗时；点按高亮对应路段。
+class _DecisionCell extends StatelessWidget {
+  const _DecisionCell({
+    required this.title,
+    required this.bearingDeg,
+    required this.dist,
+    required this.eta,
+    required this.detail,
+    required this.accent,
+    required this.selected,
+    required this.onTap,
   });
 
-  final String label;
-  final String value;
-  final bool emphasized;
+  final String title;
+  final double bearingDeg;
+  final String dist;
+  final String eta;
+  final String detail;
+  final Color accent;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 11, color: AppColors.textSub, height: 1.2),
-        ),
-        const SizedBox(height: 3),
-        // 三列统一字号与行高，保证标签、数值各自在同一基线上对齐
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-            color: emphasized ? AppColors.tintDark : AppColors.textMain,
-            letterSpacing: -0.4,
-            height: 1.15,
+    final fg = accent;
+    return AppPressable(
+      onTap: onTap,
+      pressedScale: 0.98,
+      borderRadius: BorderRadius.circular(10),
+      semanticLabel: '$title，${compassDirection(bearingDeg)} $dist，$detail',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? accent.withValues(alpha: 0.10) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? accent.withValues(alpha: 0.5) : Colors.transparent,
+            width: 1,
           ),
         ),
-      ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg),
+                  ),
+                ),
+                Transform.rotate(
+                  angle: bearingDeg * math.pi / 180,
+                  child: Icon(AppIcons.heading, size: 11, color: fg),
+                ),
+                const SizedBox(width: 2),
+                Text(
+                  compassDirection(bearingDeg),
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  dist,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                    height: 1.15,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    eta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontSize: 9.5, color: AppColors.textTertiary),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              detail,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 10, color: AppColors.textSub, height: 1.25),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
 
-/// 全屏地图上醒目的实时定位标记：大蓝点 + 白圈 + 光晕 + 行进方向箭头。
+/// 徒步详情页底部的降水雷达面板：标题/一句话结论 + 时间轴播放 + 强度图例。
+class _RadarPanel extends StatelessWidget {
+  const _RadarPanel({
+    required this.compact,
+    required this.collapsed,
+    required this.timeline,
+    required this.frames,
+    required this.frame,
+    required this.index,
+    required this.playing,
+    required this.loading,
+    required this.advice,
+    required this.onTogglePlay,
+    required this.onSlide,
+    required this.blur,
+  });
+
+  /// 与海拔剖面同时显示时压缩：收起天气建议行、缩小内边距。
+  final bool compact;
+
+  /// 拖动/缩放地图时自动半收起：只留标题行，松手后恢复。
+  final bool collapsed;
+  final RadarTimeline? timeline;
+
+  /// 时间轴实际展示的帧（“现在”及以后）。
+  final List<RadarFrame> frames;
+  final RadarFrame? frame;
+  final int index;
+  final bool playing;
+  final bool loading;
+  final String advice;
+  final VoidCallback onTogglePlay;
+  final ValueChanged<double> onSlide;
+  final double blur;
+
+  static String _hm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  static List<RadarFrame> _ticks(List<RadarFrame> frames) {
+    if (frames.length <= 5) return frames;
+    return [
+      for (var i = 0; i < 5; i++)
+        frames[(i * (frames.length - 1) / 4).round()],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = timeline;
+    final f = frame;
+    final hasTimeline = f != null && frames.length > 1;
+    final title = (t?.hasForecast ?? false) ? '降水预报' : '降水雷达';
+    final frameText = f == null ? '' : '${_hm(f.time)}${f.forecast ? ' 预报' : ''}';
+    final fallback = loading
+        ? '正在加载天气图层…'
+        : (t == null ? '离线或暂无雷达图层' : '');
+    final subtitle = compact
+        ? (t == null ? fallback : '')
+        : (advice.isNotEmpty ? advice : fallback);
+
+    if (collapsed) {
+      // 拖图时只保留标题行（标题 + 当前帧时间），把地图视野让出来
+      return GlassSurface(
+        borderRadius: BorderRadius.circular(18),
+        blur: blur,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Row(
+          children: [
+            const Icon(AppIcons.rain, size: 13, color: AppColors.blue),
+            const SizedBox(width: 4),
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textMain,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, color: AppColors.textSub),
+              ),
+            ),
+            if (frameText.isNotEmpty)
+              Text(
+                frameText,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textMain,
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return GlassSurface(
+      borderRadius: BorderRadius.circular(18),
+      blur: blur,
+      padding: compact
+          ? const EdgeInsets.fromLTRB(12, 7, 12, 6)
+          : const EdgeInsets.fromLTRB(12, 9, 12, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(AppIcons.rain, size: 13, color: AppColors.blue),
+              const SizedBox(width: 4),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textMain,
+                ),
+              ),
+              const Spacer(),
+              if (frameText.isNotEmpty)
+                Text(
+                  frameText,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textMain,
+                  ),
+                ),
+            ],
+          ),
+          if (subtitle.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, color: AppColors.textSub, height: 1.25),
+              ),
+            ),
+          if (hasTimeline) ...[
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                AppPressable(
+                  onTap: onTogglePlay,
+                  borderRadius: BorderRadius.circular(14),
+                  semanticLabel: playing ? '暂停雷达播放' : '播放雷达',
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: const BoxDecoration(
+                      color: AppColors.forest,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      size: 17,
+                      color: AppColors.snow,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        height: 24,
+                        child: SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 2.5,
+                            activeTrackColor: AppColors.forest,
+                            inactiveTrackColor: AppColors.line,
+                            thumbColor: AppColors.forest,
+                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 9),
+                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                            trackShape: const RectangularSliderTrackShape(),
+                          ),
+                          child: Slider(
+                            value: index.clamp(0, frames.length - 1).toDouble(),
+                            min: 0,
+                            max: (frames.length - 1).toDouble(),
+                            divisions: frames.length - 1,
+                            onChanged: onSlide,
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            for (final tf in _ticks(frames))
+                              Text(
+                                _hm(tf.time),
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  color: tf.forecast ? AppColors.blue : AppColors.textTertiary,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                const Text('弱', style: TextStyle(fontSize: 9, color: AppColors.textTertiary)),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Container(
+                    height: 5,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(3),
+                      // 与 LibreWXR 实际回波瓦片取到的调色板一致：浅青 → 蓝 → 深蓝
+                      gradient: const LinearGradient(
+                        colors: [
+                          Color(0xFFB9F2FF),
+                          Color(0xFF7FD3F2),
+                          Color(0xFF3FA9D9),
+                          Color(0xFF0E7FB0),
+                          Color(0xFF005588),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                const Text('强', style: TextStyle(fontSize: 9, color: AppColors.textTertiary)),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfileSample {
+  const _ProfileSample(this.dist, this.ele);
+
+  final double dist;
+  final double ele;
+}
+
+/// 从轨迹点抽样生成剖面点：只保留有高程的点，最多 360 个，够画满一条剖面。
+List<_ProfileSample> _buildProfileSamples(List<TrackPoint> points) {
+  if (points.length < 2) return const [];
+  final cum = cumulativeDistances(points);
+  final total = cum.last;
+  if (total <= 0) return const [];
+  final withEle = <_ProfileSample>[];
+  for (var i = 0; i < points.length; i++) {
+    final e = points[i].ele;
+    if (e != null) withEle.add(_ProfileSample(cum[i], e));
+  }
+  if (withEle.length < 2) return const [];
+  const maxSamples = 360;
+  if (withEle.length <= maxSamples) return withEle;
+  final out = <_ProfileSample>[];
+  final step = (withEle.length - 1) / (maxSamples - 1);
+  for (var i = 0; i < maxSamples; i++) {
+    out.add(withEle[(i * step).round()]);
+  }
+  return out;
+}
+
+/// 徒步详情页底部的紧凑海拔剖面：标出当前轨迹位置，点按/拖动可读任意距离的海拔。
+class _MapElevationPanel extends StatefulWidget {
+  const _MapElevationPanel({
+    required this.samples,
+    required this.totalDist,
+    required this.minEle,
+    required this.maxEle,
+    required this.userDist,
+    required this.selDist,
+    required this.onSelect,
+    required this.blur,
+  });
+
+  final List<_ProfileSample> samples;
+  final double totalDist;
+  final double minEle;
+  final double maxEle;
+  final double? userDist;
+  final double? selDist;
+
+  /// 海拔剖面是导航必需信息，拖动地图时始终保持完整曲线可见。
+  final ValueChanged<double> onSelect;
+  final double blur;
+
+  @override
+  State<_MapElevationPanel> createState() => _MapElevationPanelState();
+}
+
+class _MapElevationPanelState extends State<_MapElevationPanel> {
+  final _chartKey = GlobalKey();
+
+  double _eleAt(double d) {
+    final s = widget.samples;
+    if (s.isEmpty) return widget.minEle;
+    if (s.length == 1) return s.first.ele;
+    var lo = 1;
+    var hi = s.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (s[mid].dist >= d) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    final a = s[lo - 1];
+    final b = s[lo];
+    final seg = b.dist - a.dist;
+    final t = seg > 0 ? ((d - a.dist) / seg).clamp(0.0, 1.0) : 0.0;
+    return a.ele + (b.ele - a.ele) * t;
+  }
+
+  void _selectAt(double x) {
+    final box = _chartKey.currentContext?.findRenderObject() as RenderBox?;
+    final w = box?.size.width ?? 0;
+    if (w <= 0 || widget.totalDist <= 0) return;
+    final d = (x / w).clamp(0.0, 1.0) * widget.totalDist;
+    if (widget.selDist == d) return;
+    widget.onSelect(d);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sel = widget.selDist;
+    final user = widget.userDist;
+    final totalKm = widget.totalDist / 1000;
+    final String info;
+    if (sel != null) {
+      info = '${(sel / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(sel).round()} m';
+    } else if (user != null) {
+      info = '已走 ${(user / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(user).round()} m';
+    } else {
+      info = '全程 ${totalKm.toStringAsFixed(totalKm >= 10 ? 1 : 2)} km';
+    }
+
+    final header = Row(
+      children: [
+        const Icon(AppIcons.profile, size: 13, color: AppColors.forest),
+        const SizedBox(width: 4),
+        const Text(
+          '海拔剖面',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: AppColors.textMain,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            info,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSub,
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          '${widget.minEle.round()}–${widget.maxEle.round()} m',
+          style: const TextStyle(fontSize: 10, color: AppColors.textTertiary),
+        ),
+      ],
+    );
+
+    return GlassSurface(
+      borderRadius: BorderRadius.circular(18),
+      blur: widget.blur,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          const SizedBox(height: 4),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) => _selectAt(d.localPosition.dx),
+            onHorizontalDragUpdate: (d) => _selectAt(d.localPosition.dx),
+            child: SizedBox(
+              key: _chartKey,
+              height: 58,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _MapProfilePainter(
+                  samples: widget.samples,
+                  totalDist: widget.totalDist,
+                  minEle: widget.minEle,
+                  maxEle: widget.maxEle,
+                  userDist: user,
+                  selDist: sel,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MapProfilePainter extends CustomPainter {
+  _MapProfilePainter({
+    required this.samples,
+    required this.totalDist,
+    required this.minEle,
+    required this.maxEle,
+    this.userDist,
+    this.selDist,
+  });
+
+  final List<_ProfileSample> samples;
+  final double totalDist;
+  final double minEle;
+  final double maxEle;
+  final double? userDist;
+  final double? selDist;
+
+  static const double _axisH = 10.0;
+
+  double _eleAt(double d) {
+    if (samples.isEmpty) return minEle;
+    if (samples.length == 1) return samples.first.ele;
+    var lo = 1;
+    var hi = samples.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (samples[mid].dist >= d) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    final a = samples[lo - 1];
+    final b = samples[lo];
+    final seg = b.dist - a.dist;
+    final t = seg > 0 ? ((d - a.dist) / seg).clamp(0.0, 1.0) : 0.0;
+    return a.ele + (b.ele - a.ele) * t;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (samples.length < 2 || totalDist <= 0) return;
+    final w = size.width;
+    final chartH = size.height - _axisH;
+    if (w <= 0 || chartH <= 4) return;
+    final range = math.max(maxEle - minEle, 1.0);
+    double xOf(double d) => (d / totalDist).clamp(0.0, 1.0) * w;
+    double yOf(double e) =>
+        2 + (1 - ((e - minEle) / range).clamp(0.0, 1.0)) * (chartH - 4);
+
+    final grid = Paint()
+      ..color = AppColors.line.withValues(alpha: 0.75)
+      ..strokeWidth = 0.8;
+    canvas.drawLine(Offset(0, chartH), Offset(w, chartH), grid);
+    canvas.drawLine(
+      Offset(0, chartH * 0.5),
+      Offset(w, chartH * 0.5),
+      grid..color = AppColors.line.withValues(alpha: 0.35),
+    );
+
+    final line = ui.Path();
+    final area = ui.Path();
+    for (var i = 0; i < samples.length; i++) {
+      final x = xOf(samples[i].dist);
+      final y = yOf(samples[i].ele);
+      if (i == 0) {
+        line.moveTo(x, y);
+        area.moveTo(x, chartH);
+        area.lineTo(x, y);
+      } else {
+        line.lineTo(x, y);
+        area.lineTo(x, y);
+      }
+    }
+    area.lineTo(xOf(samples.last.dist), chartH);
+    area.close();
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          Offset(0, 0),
+          Offset(0, chartH),
+          [
+            AppColors.forestLight.withValues(alpha: 0.36),
+            AppColors.forest.withValues(alpha: 0.03),
+          ],
+        ),
+    );
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = AppColors.forest
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // 当前轨迹位置：蓝色竖线 + 蓝点
+    final u = userDist;
+    if (u != null && u >= 0 && u <= totalDist) {
+      final ux = xOf(u);
+      final uy = yOf(_eleAt(u));
+      canvas.drawLine(
+        Offset(ux, 0),
+        Offset(ux, chartH),
+        Paint()
+          ..color = AppColors.blue.withValues(alpha: 0.5)
+          ..strokeWidth = 1.2,
+      );
+      canvas.drawCircle(
+        Offset(ux, uy),
+        5.5,
+        Paint()..color = AppColors.blue.withValues(alpha: 0.16),
+      );
+      canvas.drawCircle(Offset(ux, uy), 3.2, Paint()..color = AppColors.blue);
+      canvas.drawCircle(
+        Offset(ux, uy),
+        3.2,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+    }
+
+    // 选中游标：橙色圆点 + 细竖线
+    final s = selDist;
+    if (s != null && s >= 0 && s <= totalDist) {
+      final sx = xOf(s);
+      final sy = yOf(_eleAt(s));
+      canvas.drawLine(
+        Offset(sx, 0),
+        Offset(sx, chartH),
+        Paint()
+          ..color = AppColors.forestDeep.withValues(alpha: 0.55)
+          ..strokeWidth = 1.0,
+      );
+      canvas.drawCircle(Offset(sx, sy), 3.8, Paint()..color = AppColors.sunrise);
+      canvas.drawCircle(
+        Offset(sx, sy),
+        3.8,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+    }
+
+    // 距离轴：起点 0，终点总里程
+    const labelStyle = TextStyle(fontSize: 8.5, color: AppColors.textTertiary);
+    void drawLabel(String text, double x, {bool alignRight = false}) {
+      final tp = TextPainter(
+        text: TextSpan(text: text, style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final dx = (alignRight
+              ? (x - tp.width).clamp(0.0, math.max(0.0, w - tp.width))
+              : x.clamp(0.0, math.max(0.0, w - tp.width)))
+          .toDouble();
+      tp.paint(canvas, Offset(dx, chartH + 1));
+    }
+
+    drawLabel('0', 0);
+    final km = totalDist / 1000;
+    drawLabel('${km.toStringAsFixed(km >= 10 ? 1 : 2)} km', w, alignRight: true);
+  }
+
+  @override
+  bool shouldRepaint(covariant _MapProfilePainter oldDelegate) =>
+      !identical(oldDelegate.samples, samples) ||
+      oldDelegate.totalDist != totalDist ||
+      oldDelegate.minEle != minEle ||
+      oldDelegate.maxEle != maxEle ||
+      oldDelegate.userDist != userDist ||
+      oldDelegate.selDist != selDist;
+}
+
+/// 徒步详情页上醒目的实时定位标记：大蓝点 + 白圈 + 光晕 + 行进方向箭头。
+/// 定位过期（[stale]）时改为空心灰点、隐藏箭头，避免被当成实时位置。
 class _LiveLocationBadge extends StatelessWidget {
-  const _LiveLocationBadge({this.headingDeg});
+  const _LiveLocationBadge({this.headingDeg, this.stale = false});
 
   final double? headingDeg;
+  final bool stale;
 
   @override
   Widget build(BuildContext context) {
@@ -2079,11 +4603,11 @@ class _LiveLocationBadge extends StatelessWidget {
             width: 52,
             height: 52,
             decoration: BoxDecoration(
-              color: AppColors.blue.withValues(alpha: 0.16),
+              color: AppColors.blue.withValues(alpha: stale ? 0.07 : 0.16),
               shape: BoxShape.circle,
             ),
           ),
-          if (headingDeg != null)
+          if (headingDeg != null && !stale)
             Transform.rotate(
               angle: headingDeg! * math.pi / 180,
               child: const CustomPaint(
@@ -2094,22 +4618,33 @@ class _LiveLocationBadge extends StatelessWidget {
           Container(
             width: 30,
             height: 30,
-            decoration: const BoxDecoration(
-              color: Colors.white,
+            decoration: BoxDecoration(
+              color: stale ? Colors.white.withValues(alpha: 0.82) : Colors.white,
               shape: BoxShape.circle,
-              boxShadow: [
+              boxShadow: const [
                 BoxShadow(color: Color(0x55000000), blurRadius: 8, offset: Offset(0, 2)),
               ],
             ),
           ),
-          Container(
-            width: 21,
-            height: 21,
-            decoration: const BoxDecoration(
-              color: AppColors.blue,
-              shape: BoxShape.circle,
+          if (stale)
+            Container(
+              width: 21,
+              height: 21,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                border: Border.all(color: AppColors.moss, width: 2.4),
+              ),
+            )
+          else
+            Container(
+              width: 21,
+              height: 21,
+              decoration: const BoxDecoration(
+                color: AppColors.blue,
+                shape: BoxShape.circle,
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -2143,50 +4678,46 @@ class _HeadingArrowPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// 地图上的定位箭头：尖端对准剖面图选中的轨迹点，不展示重复信息。
+/// 剖面图选中的轨迹点标记：橙色水滴针，尖端对准轨迹点，与剖面游标同色。
 class _TrackPointer extends StatelessWidget {
   const _TrackPointer();
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 26,
-          height: 26,
-          decoration: BoxDecoration(
-            color: AppColors.tintDark,
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 2.5),
-            boxShadow: const [
-              BoxShadow(color: Color(0x66000000), blurRadius: 6, offset: Offset(0, 2)),
-            ],
-          ),
-        ),
-        const CustomPaint(
-          size: Size(14, 14),
-          painter: _ArrowPainter(),
-        ),
-      ],
+    return const SizedBox(
+      width: 30,
+      height: 36,
+      child: CustomPaint(painter: _TrackPointerPainter()),
     );
   }
 }
 
-class _ArrowPainter extends CustomPainter {
-  const _ArrowPainter();
+class _TrackPointerPainter extends CustomPainter {
+  const _TrackPointerPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = AppColors.tintDark
-      ..style = PaintingStyle.fill;
+    final cx = size.width / 2;
+    final r = size.width * 0.36;
+    final headY = r + 2.6;
+    final tipY = size.height - 1.5;
     final path = ui.Path()
-      ..moveTo(0, 0)
-      ..lineTo(size.width, 0)
-      ..lineTo(size.width / 2, size.height)
+      ..moveTo(cx, tipY)
+      ..cubicTo(cx - r * 0.50, tipY - 7.2, cx - r, headY + r * 0.78, cx - r, headY)
+      ..arcTo(Rect.fromCircle(center: Offset(cx, headY), radius: r), math.pi, math.pi, false)
+      ..cubicTo(cx + r, headY + r * 0.78, cx + r * 0.50, tipY - 7.2, cx, tipY)
       ..close();
-    canvas.drawPath(path, paint);
+    canvas.drawShadow(path, const Color(0x40000000), 2.0, false);
+    canvas.drawPath(path, Paint()..color = AppColors.sunrise);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeJoin = StrokeJoin.round,
+    );
+    canvas.drawCircle(Offset(cx, headY), r * 0.33, Paint()..color = Colors.white);
   }
 
   @override
@@ -2405,8 +4936,6 @@ class _GalleryPageState extends State<_GalleryPage> {
                       ),
                     ),
                   ),
-                  const Spacer(),
-                  const SizedBox(width: 44, height: 44),
                 ],
               ),
             ),

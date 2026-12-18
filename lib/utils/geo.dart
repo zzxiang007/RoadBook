@@ -126,10 +126,12 @@ double trackDistanceMeters(List<TrackPoint> points) {
 /// 把我的位置投影到轨迹折线上，计算我在轨迹哪里、已走多远。
 ///
 /// [myLat]/[myLng] 必须是 GCJ-02 坐标（调用方先用 wgs84ToGcj02 转换）。
+/// [hintAlong] 为上次投影的累计距离：先只扫其附近 ±60 个点，偏远时退回全量扫描。
 TrackProjection? projectToTrack({
   required List<TrackPoint> points,
   required double myLat,
   required double myLng,
+  double? hintAlong,
 }) {
   if (points.length < 2) return null;
   final cum = _cumulative(points);
@@ -140,43 +142,71 @@ TrackProjection? projectToTrack({
   // 以我的位置为原点做局部平面近似，避免逐段 haversine（三角函数）；
   // 仅最后对最近点算一次真实球面距离。
   final cosMy = math.cos(myLat * rad);
-  double bestDist2 = double.infinity;
-  double bestAlong = 0.0;
-  double bestLat = points.first.lat;
-  double bestLng = points.first.lng;
-  double? bestEle = points.first.ele;
 
-  for (var i = 1; i < points.length; i++) {
-    final a = points[i - 1];
-    final b = points[i];
-    final dxMeters = (b.lng - a.lng) * rad * _earthRadius * cosMy;
-    final dyMeters = (b.lat - a.lat) * rad * _earthRadius;
-    final pxMeters = (myLng - a.lng) * rad * _earthRadius * cosMy;
-    final pyMeters = (myLat - a.lat) * rad * _earthRadius;
-    final len2 = dxMeters * dxMeters + dyMeters * dyMeters;
-    var t = 0.0;
-    if (len2 > 0) {
-      t = ((pxMeters * dxMeters + pyMeters * dyMeters) / len2).clamp(0.0, 1.0);
+  ({double dist2, double along, double lat, double lng, double? ele}) scan(
+    int from,
+    int to,
+  ) {
+    var bestDist2 = double.infinity;
+    var bestAlong = 0.0;
+    var bestLat = points.first.lat;
+    var bestLng = points.first.lng;
+    double? bestEle = points.first.ele;
+    for (var i = from; i <= to; i++) {
+      final a = points[i - 1];
+      final b = points[i];
+      final dxMeters = (b.lng - a.lng) * rad * _earthRadius * cosMy;
+      final dyMeters = (b.lat - a.lat) * rad * _earthRadius;
+      final pxMeters = (myLng - a.lng) * rad * _earthRadius * cosMy;
+      final pyMeters = (myLat - a.lat) * rad * _earthRadius;
+      final len2 = dxMeters * dxMeters + dyMeters * dyMeters;
+      var t = 0.0;
+      if (len2 > 0) {
+        t = ((pxMeters * dxMeters + pyMeters * dyMeters) / len2).clamp(0.0, 1.0);
+      }
+      final ex = pxMeters - dxMeters * t;
+      final ey = pyMeters - dyMeters * t;
+      final d2 = ex * ex + ey * ey;
+      if (d2 < bestDist2) {
+        bestDist2 = d2;
+        bestAlong = cum[i - 1] + (cum[i] - cum[i - 1]) * t;
+        bestLat = a.lat + (b.lat - a.lat) * t;
+        bestLng = a.lng + (b.lng - a.lng) * t;
+        bestEle = t < 0.5 ? a.ele : b.ele;
+      }
     }
-    final ex = pxMeters - dxMeters * t;
-    final ey = pyMeters - dyMeters * t;
-    final d2 = ex * ex + ey * ey;
-    if (d2 < bestDist2) {
-      bestDist2 = d2;
-      bestAlong = cum[i - 1] + (cum[i] - cum[i - 1]) * t;
-      bestLat = a.lat + (b.lat - a.lat) * t;
-      bestLng = a.lng + (b.lng - a.lng) * t;
-      bestEle = t < 0.5 ? a.ele : b.ele;
-    }
+    return (dist2: bestDist2, along: bestAlong, lat: bestLat, lng: bestLng, ele: bestEle);
   }
 
-  final offset = _haversine(myLat, myLng, bestLat, bestLng);
+  ({double dist2, double along, double lat, double lng, double? ele})? best;
+  if (hintAlong != null &&
+      hintAlong >= 0 &&
+      hintAlong <= total &&
+      points.length > 160) {
+    var lo = 1;
+    var hi = points.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (cum[mid] >= hintAlong) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    final from = math.max(1, lo - 60);
+    final to = math.min(points.length - 1, lo + 60);
+    final near = scan(from, to);
+    if (_haversine(myLat, myLng, near.lat, near.lng) <= 60) best = near;
+  }
+  best ??= scan(1, points.length - 1);
+
+  final offset = _haversine(myLat, myLng, best.lat, best.lng);
   return TrackProjection(
-    point: TrackPoint(lat: bestLat, lng: bestLng, ele: bestEle),
-    distanceFromStart: bestAlong,
-    distanceToEnd: math.max(0.0, total - bestAlong),
+    point: TrackPoint(lat: best.lat, lng: best.lng, ele: best.ele),
+    distanceFromStart: best.along,
+    distanceToEnd: math.max(0.0, total - best.along),
     offsetMeters: offset,
-    progress: (bestAlong / total).clamp(0.0, 1.0),
+    progress: (best.along / total).clamp(0.0, 1.0),
   );
 }
 
@@ -204,6 +234,60 @@ List<double> _suffixAscent(List<TrackPoint> points) {
   }
   _suffixAscentCache[points] = suffix;
   return suffix;
+}
+
+/// 轨迹每个点的累计距离（米），结果按轨迹对象缓存复用。
+List<double> cumulativeDistances(List<TrackPoint> points) => _cumulative(points);
+
+final Expando<List<double>> _retreatAscentCache = Expando<List<double>>('rb.retreatAsc');
+
+/// 从当前累计距离沿原路撤回起点需要爬升的高度（米）：即正向累计下降的部分。
+double retreatAscentMeters(List<TrackPoint> points, double fromDistance) {
+  if (points.length < 2) return 0;
+  final cum = _cumulative(points);
+  final total = cum.last;
+  final d = fromDistance.clamp(0.0, total);
+  if (d <= 0) return 0;
+  var arr = _retreatAscentCache[points];
+  if (arr == null || arr.length != points.length) {
+    final n = points.length;
+    arr = List<double>.filled(n, 0);
+    double? prev;
+    var acc = 0.0;
+    for (var i = 0; i < n; i++) {
+      final e = points[i].ele;
+      if (e != null) {
+        if (prev != null) {
+          final drop = prev - e;
+          if (drop >= 0.5) acc += drop;
+        }
+        prev = e;
+      }
+      arr[i] = acc;
+    }
+    _retreatAscentCache[points] = arr;
+  }
+  var lo = 1;
+  var hi = points.length - 1;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (cum[mid] >= d) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  final i = lo;
+  final seg = cum[i] - cum[i - 1];
+  final t = seg > 0 ? ((d - cum[i - 1]) / seg).clamp(0.0, 1.0) : 0.0;
+  return arr[i - 1] + (arr[i] - arr[i - 1]) * t;
+}
+
+/// 保守耗时估算（分钟）：按 3 km/h 平路 + 每 300 m 爬升 1 小时。
+int conservativeMinutes(double distanceMeters, double ascentMeters) {
+  if (distanceMeters <= 0 && ascentMeters <= 0) return 0;
+  final minutes = (distanceMeters / 1000.0) / 3.0 * 60.0 + ascentMeters / 300.0 * 60.0;
+  return math.max(1, minutes.ceil());
 }
 
 /// 从当前累计距离（米）到终点的剩余累计爬升（米）。

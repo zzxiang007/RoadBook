@@ -103,19 +103,22 @@ class GlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final box = DecoratedBox(
+      decoration: BoxDecoration(
+        color: tint,
+        borderRadius: borderRadius,
+        border: Border.all(color: borderColor, width: 0.9),
+        boxShadow: shadow ? AppShadows.glass : null,
+      ),
+      child: Padding(padding: padding, child: child),
+    );
+    // blur <= 0 时不套 BackdropFilter，避免叠在动态地图上反复做背景模糊
+    if (blur <= 0) return box;
     return ClipRRect(
       borderRadius: borderRadius,
       child: BackdropFilter(
         filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: tint,
-            borderRadius: borderRadius,
-            border: Border.all(color: borderColor, width: 0.9),
-            boxShadow: shadow ? AppShadows.glass : null,
-          ),
-          child: Padding(padding: padding, child: child),
-        ),
+        child: box,
       ),
     );
   }
@@ -156,6 +159,7 @@ class GlassIconButton extends StatelessWidget {
       child: GlassSurface(
         borderRadius: BorderRadius.circular(size / 2),
         padding: EdgeInsets.zero,
+        blur: 0,
         tint: tint,
         borderColor: borderColor,
         shadow: shadow,

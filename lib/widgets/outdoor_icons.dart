@@ -10,6 +10,7 @@ class AppIcons {
   static const IconData mountain = Icons.terrain_rounded;
   static const IconData contour = Icons.terrain_rounded;
   static const IconData elevation = Icons.terrain_rounded;
+  static const IconData profile = Icons.show_chart_rounded;
   static const IconData route = Icons.route_rounded;
   static const IconData explore = Icons.explore_rounded;
   static const IconData hiking = Icons.hiking_rounded;
@@ -22,6 +23,7 @@ class AppIcons {
   // 首页入口与导航
   static const IconData importTrack = Icons.upload_file_rounded;
   static const IconData favorite = Icons.favorite_rounded;
+  static const IconData favoriteBorder = Icons.favorite_border_rounded;
   static const IconData favoriteBroken = Icons.heart_broken_rounded;
   static const IconData search = Icons.search_rounded;
   static const IconData close = Icons.close_rounded;
@@ -42,6 +44,7 @@ class AppIcons {
   static const IconData offlineDone = Icons.cloud_done_rounded;
   static const IconData delete = Icons.delete_rounded;
   static const IconData fullscreen = Icons.fullscreen_rounded;
+  static const IconData layers = Icons.layers_rounded;
   static const IconData navigation = Icons.navigation_rounded;
   static const IconData location = Icons.location_on_rounded;
   static const IconData myLocation = Icons.my_location_rounded;
