@@ -13,25 +13,27 @@ const String kAmapTileUrl =
 const List<String> kAmapSubdomains = ['1', '2', '3', '4'];
 const String kTileUserAgent = 'com.roadbook.roadbook';
 
-/// 新建一份高德底图图层（详情页 / 附近地图 / 全屏地图共用同一配置，
+/// 新建一份高德底图图层（轨迹详情页 / 路网页 / 徒步详情页共用同一配置，
 /// 保证离线预下载的瓦片 URL 与地图加载的 URL 完全一致）。
-TileLayer buildAmapTileLayer() => TileLayer(
+TileLayer buildAmapTileLayer({void Function()? onError}) => TileLayer(
       urlTemplate: kAmapTileUrl,
       subdomains: kAmapSubdomains,
       userAgentPackageName: kTileUserAgent,
       // 离线预下载到 17 级：更高缩放用 17 级瓦片放大，保证离线放大也不会空白
       maxNativeZoom: 17,
+      errorTileCallback: onError == null ? null : (_, __, ___) => onError(),
     );
 
 /// 地图瓦片磁盘缓存与离线预下载。
 ///
-/// 使用 flutter_map 内置磁盘缓存（私有目录 fm_cache，120MB 上限），
+/// 使用 flutter_map 内置磁盘缓存（私有目录 fm_cache），
 /// 写入后长期有效，离线可直接读取；预下载按轨迹范围抓取 12~15 级总览瓦片，
 /// 以及 16~17 级沿轨迹走廊的高精度瓦片，离线放大也能看清岔路。
 class MapTileCache {
   MapTileCache._();
 
-  static const int maxBytes = 160 * 1024 * 1024;
+  /// 容量按 300 条轨迹离线包（每条约 2MB 底图）预留。
+  static const int maxBytes = 720 * 1024 * 1024;
   static const Duration _freshAge = Duration(days: 3650);
   static const int _maxPrefetchTiles = 780;
   static const int _lowBudget = 260;

@@ -55,7 +55,7 @@ Future<void> main() async {
   } catch (_) {}
   // 冷启动前只等首屏必需的轻量读取（SharedPreferences / 平台通道）：
   // 登录态直接按上次结果渲染，不再先闪一下“未登录”再确认；
-  // 如果应用曾在详情页被系统回收，第一屏就直接是原详情页（数据走本地缓存）。
+  // 如果应用曾在轨迹详情页被系统回收，第一屏就直接是原轨迹详情页（数据走本地缓存）。
   final restoreFuture = SessionStore.readDetail();
   final launchLinkFuture = NativeBridge.takeLaunchLink();
   final launchFileFuture = NativeBridge.takeLaunchTrackFile();
@@ -93,19 +93,21 @@ class RoadBookApp extends StatefulWidget {
   State<RoadBookApp> createState() => _RoadBookAppState();
 }
 
-class _RoadBookAppState extends State<RoadBookApp> {
+class _RoadBookAppState extends State<RoadBookApp> with WidgetsBindingObserver {
   late final BuluDataSource _engine = createBuluEngine();
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     NativeBridge.setLinkListener(_onIncomingLink);
     NativeBridge.setTrackFileListener(_onIncomingTrackFile);
     // 首帧之后立刻预热离屏 WebView 的签名请求环境，与首页缓存渲染并行，
     // 让首次搜索/点开详情少等一段初始化时间。
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       unawaited(_engine.warmUp());
+      unawaited(_autoCompleteOffline());
       // 若运行中/启动瞬间收到的链接/文件尚未消费，这里补一次关闭竞态
       final pending = await NativeBridge.takeLaunchLink();
       if (pending != null && pending.isNotEmpty && mounted) {
@@ -116,6 +118,25 @@ class _RoadBookAppState extends State<RoadBookApp> {
         _onIncomingTrackFile(pendingFile);
       }
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_autoCompleteOffline());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// 启动与回到前台时，自动补齐收藏轨迹未完成的离线包。
+  Future<void> _autoCompleteOffline() async {
+    if (FavoritesStore.items.isEmpty) return;
+    if (!await NativeBridge.isNetworkAvailable()) return;
+    if (!mounted) return;
+    await OfflineManager.autoCacheFavorites(FavoritesStore.items, _engine);
   }
 
   /// 收到外部打开的本地 GPX / KML：解析导入并直接打开详情。
@@ -259,7 +280,7 @@ class _RoadBookAppState extends State<RoadBookApp> {
   }
 }
 
-/// 恢复出来的详情页：退出该页时清除会话记录，之后启动回到首页。
+/// 恢复出来的轨迹详情页：退出该页时清除会话记录，之后启动回到首页。
 class _RestoredDetailPage extends StatefulWidget {
   const _RestoredDetailPage({required this.summary});
 

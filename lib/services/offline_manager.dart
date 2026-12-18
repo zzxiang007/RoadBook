@@ -8,9 +8,11 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/track_models.dart';
 import 'bulu_data_source.dart';
+import 'contour_service.dart';
 import 'detail_cache.dart';
 import 'map_tile_cache.dart';
 import 'photo_cache.dart';
+import 'weather_service.dart';
 
 /// 单条轨迹的离线包元数据：详情、相册照片、离线底图是否已就绪。
 class OfflinePack {
@@ -23,6 +25,8 @@ class OfflinePack {
     this.photosCached = 0,
     this.tilesTotal = 0,
     this.tilesOk = 0,
+    this.contoursTotal = 0,
+    this.contoursOk = 0,
     this.detailBytes = 0,
     this.photoBytes = 0,
   });
@@ -37,6 +41,8 @@ class OfflinePack {
   final int photosCached;
   final int tilesTotal;
   final int tilesOk;
+  final int contoursTotal;
+  final int contoursOk;
   final int detailBytes;
   final int photoBytes;
 
@@ -44,7 +50,9 @@ class OfflinePack {
   bool get photosReady => photosKnown && photosCached >= photosTotal;
   bool get tilesReady => tilesTotal > 0 && tilesOk >= tilesTotal;
   bool get hasTiles => tilesTotal > 0;
-  bool get complete => photosReady && tilesReady;
+  bool get contoursReady => contoursTotal > 0 && contoursOk >= contoursTotal;
+  bool get hasContours => contoursTotal > 0;
+  bool get complete => photosReady && tilesReady && contoursReady;
 
   /// 详情 + 照片占用（底图瓦片为全局共享缓存，不重复计入）。
   int get bytes => detailBytes + photoBytes;
@@ -57,6 +65,8 @@ class OfflinePack {
     int? photosCached,
     int? tilesTotal,
     int? tilesOk,
+    int? contoursTotal,
+    int? contoursOk,
     int? detailBytes,
     int? photoBytes,
   }) {
@@ -69,6 +79,8 @@ class OfflinePack {
       photosCached: photosCached ?? this.photosCached,
       tilesTotal: tilesTotal ?? this.tilesTotal,
       tilesOk: tilesOk ?? this.tilesOk,
+      contoursTotal: contoursTotal ?? this.contoursTotal,
+      contoursOk: contoursOk ?? this.contoursOk,
       detailBytes: detailBytes ?? this.detailBytes,
       photoBytes: photoBytes ?? this.photoBytes,
     );
@@ -83,6 +95,8 @@ class OfflinePack {
         'photosCached': photosCached,
         'tilesTotal': tilesTotal,
         'tilesOk': tilesOk,
+        'contoursTotal': contoursTotal,
+        'contoursOk': contoursOk,
         'detailBytes': detailBytes,
         'photoBytes': photoBytes,
       };
@@ -105,6 +119,8 @@ class OfflinePack {
         photosCached: (m['photosCached'] as num?)?.toInt() ?? 0,
         tilesTotal: (m['tilesTotal'] as num?)?.toInt() ?? 0,
         tilesOk: (m['tilesOk'] as num?)?.toInt() ?? 0,
+        contoursTotal: (m['contoursTotal'] as num?)?.toInt() ?? 0,
+        contoursOk: (m['contoursOk'] as num?)?.toInt() ?? 0,
         detailBytes: (m['detailBytes'] as num?)?.toInt() ?? 0,
         photoBytes: (m['photoBytes'] as num?)?.toInt() ?? 0,
       );
@@ -139,6 +155,8 @@ class OfflineProgress {
         return total > 0 ? '照片 $done/$total' : '缓存照片';
       case 'tiles':
         return total > 0 ? '底图 $done/$total' : '缓存底图';
+      case 'contours':
+        return total > 0 ? '等高线 $done/$total' : '缓存等高线';
       case 'done':
         return '已完成';
       default:
@@ -174,6 +192,9 @@ class OfflineManager {
   OfflineManager._();
 
   static const String _fileName = 'offline_packs.json';
+
+  /// 自动缓存保留的离线轨迹上限（超出后淘汰最久未更新的）。
+  static const int maxPacks = 300;
 
   /// 离线包索引（按更新时间倒序）。
   static final ValueNotifier<List<OfflinePack>> packs =
@@ -211,6 +232,7 @@ class OfflineManager {
         if (!DetailCache.isCached(pack.href)) continue;
         _map[pack.href] = pack;
       }
+      if (_map.length > maxPacks) await _trimToLimit();
       _publish();
     } catch (_) {}
   }
@@ -224,6 +246,53 @@ class OfflineManager {
   }
 
   static bool isBusy(String href) => _jobs.containsKey(href);
+
+  static final Map<String, DateTime> _autoAttemptAt = {};
+  static const Duration _autoRetryCooldown = Duration(minutes: 30);
+
+  /// 收藏轨迹的离线包自动补齐：跳过完整、进行中和本地轨迹；
+  /// 同一轨迹 30 分钟内最多自动重试一次，避免失败项反复触发下载。
+  static Future<void> autoCacheFavorites(
+    List<TrackSummary> favorites,
+    BuluDataSource engine, {
+    DateTime? now,
+  }) async {
+    if (favorites.isEmpty) return;
+    await init();
+    // 超过 300 条收藏时只保留最新收藏的离线包，并先释放范围外的旧包名额。
+    final allowed = favorites.take(maxPacks).toList();
+    final allowedHrefs = {for (final s in allowed) s.href};
+    await _dropPacksOutside(allowedHrefs);
+    for (final s in allowed) {
+      final href = s.href;
+      if (href.startsWith('local://') || isComplete(href) || isBusy(href)) {
+        continue;
+      }
+      // 已有未完成包时原地重试；没有包且名额已满则不再新增。
+      if (!_map.containsKey(href) &&
+          _map.length + _jobs.length >= maxPacks) {
+        break;
+      }
+      final t = now ?? DateTime.now();
+      final last = _autoAttemptAt[href];
+      if (last != null && t.difference(last) < _autoRetryCooldown) continue;
+      _autoAttemptAt[href] = t;
+      unawaited(enqueue(s, engine));
+    }
+  }
+
+  static Future<void> _dropPacksOutside(Set<String> allowedHrefs) async {
+    final stale = [
+      for (final p in _map.values)
+        if (!allowedHrefs.contains(p.href) && !_jobs.containsKey(p.href)) p.href,
+    ];
+    if (stale.isEmpty) return;
+    for (final href in stale) {
+      await _removeAssets(href);
+    }
+    _publish();
+    await _persist();
+  }
 
   static OfflineProgress? progressFor(String href) => progress.value[href];
 
@@ -387,6 +456,30 @@ class OfflineManager {
       }
     }
 
+    // 5) 等高线高程瓦片（离线也能显示等高线）
+    var contoursTotal = _map[href]?.contoursTotal ?? 0;
+    var contoursOk = _map[href]?.contoursOk ?? 0;
+    if (points.isNotEmpty) {
+      _notify(job, const OfflineProgress('contours', done: 0, total: 0));
+      final r = await ContourService.prefetchForPoints(
+        points,
+        onProgress: (done, total) {
+          _notify(job, OfflineProgress('contours', done: done, total: total));
+        },
+      );
+      if (r.total > 0) {
+        contoursTotal = r.total;
+        contoursOk = r.ok >= r.total ? r.ok : (r.ok > contoursOk ? r.ok : contoursOk);
+      }
+    }
+
+    // 6) 天气快照（离线时也能显示已缓存天气；失败不影响离线包）
+    if (points.isNotEmpty) {
+      try {
+        await WeatherService.instance.refresh(points.first.lat, points.first.lng);
+      } catch (_) {}
+    }
+
     final detailBytes = await DetailCache.bytesOf(href);
     final photoBytes = await PhotoCache.bytesOf(images);
     final pack = OfflinePack(
@@ -398,14 +491,37 @@ class OfflineManager {
       photosCached: photosCached > images.length ? images.length : photosCached,
       tilesTotal: tilesTotal,
       tilesOk: tilesOk > tilesTotal ? tilesTotal : tilesOk,
+      contoursTotal: contoursTotal,
+      contoursOk: contoursOk > contoursTotal ? contoursTotal : contoursOk,
       detailBytes: detailBytes,
       photoBytes: photoBytes,
     );
     _map[href] = pack;
+    await _trimToLimit();
     _publish();
     unawaited(_persist());
     _notify(job, const OfflineProgress('done'));
     return OfflineRunResult(pack: pack);
+  }
+
+  /// 超过 [maxPacks] 时删除最旧离线包的详情与照片；底图、等高线由全局缓存管理。
+  static Future<void> _trimToLimit() async {
+    if (_map.length <= maxPacks) return;
+    final sorted = _map.values.toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    for (final p in sorted.skip(maxPacks)) {
+      if (_jobs.containsKey(p.href)) continue;
+      await _removeAssets(p.href);
+    }
+  }
+
+  static Future<void> _removeAssets(String href) async {
+    final detail = DetailCache.peek(href) ?? await DetailCache.read(href);
+    if (detail != null && detail.images.isNotEmpty) {
+      await PhotoCache.removeUrls(detail.images);
+    }
+    await DetailCache.remove(href);
+    _map.remove(href);
   }
 
   /// 删除单条离线包：移除详情缓存与相册照片（底图瓦片为全局缓存）。
@@ -413,12 +529,7 @@ class OfflineManager {
   static Future<void> removePack(String href) async {
     await init();
     if (_jobs.containsKey(href)) return;
-    final detail = DetailCache.peek(href) ?? await DetailCache.read(href);
-    if (detail != null && detail.images.isNotEmpty) {
-      await PhotoCache.removeUrls(detail.images);
-    }
-    await DetailCache.remove(href);
-    _map.remove(href);
+    await _removeAssets(href);
     _publish();
     await _persist();
   }
@@ -465,6 +576,23 @@ class OfflineManager {
     }
   }
 
+  /// 等高线瓦片被清空后同步修正索引里的等高线计数。
+  static Future<void> markContoursCleared() async {
+    await init();
+    if (_map.isEmpty) return;
+    var changed = false;
+    for (final e in _map.entries.toList()) {
+      if (e.value.contoursOk != 0) {
+        _map[e.key] = e.value.copyWith(contoursOk: 0);
+        changed = true;
+      }
+    }
+    if (changed) {
+      _publish();
+      await _persist();
+    }
+  }
+
   @visibleForTesting
   static void resetForTest() {
     _initFuture = null;
@@ -474,6 +602,7 @@ class OfflineManager {
     _working = false;
     _dir = null;
     _writeChain = Future<void>.value();
+    _autoAttemptAt.clear();
     packs.value = const [];
     progress.value = const {};
   }

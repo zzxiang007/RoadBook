@@ -76,6 +76,25 @@ class DetailCache {
     } catch (_) {}
   }
 
+  /// 所有已缓存轨迹的 href（按最近使用从旧到新），用于离线加载全部本地轨迹。
+  static Future<List<String>> allCachedHrefs() async {
+    await warmIndex();
+    try {
+      final dir = await _cacheDir();
+      final indexFile = File('${dir.path}${Platform.pathSeparator}index.json');
+      if (await indexFile.exists()) {
+        final decoded = jsonDecode(await indexFile.readAsString());
+        if (decoded is List) {
+          return [
+            for (final e in decoded)
+              if (e.toString().isNotEmpty) e.toString(),
+          ];
+        }
+      }
+    } catch (_) {}
+    return _known.toList();
+  }
+
   static void remember(String href, TrackDetail detail) {
     _mem.remove(href);
     _mem[href] = detail;
