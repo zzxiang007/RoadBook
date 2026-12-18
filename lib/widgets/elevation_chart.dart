@@ -537,7 +537,11 @@ class _ElevationPainter extends CustomPainter {
     _staticLabelPositions.clear();
     _tickXs.clear();
 
-    const labelStyle = TextStyle(fontSize: 10, color: AppColors.textSub);
+    const labelStyle = TextStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.w500,
+      color: AppColors.textSub,
+    );
     TextPainter label(String text) {
       return TextPainter(
         text: TextSpan(text: text, style: labelStyle),

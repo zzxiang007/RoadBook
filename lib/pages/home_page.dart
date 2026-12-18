@@ -760,9 +760,9 @@ class _HomePageState extends State<HomePage> {
                             const Text(
                               '高山 · 森林 · 旷野',
                               style: TextStyle(
-                                fontSize: 11.5,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                letterSpacing: 2.6,
+                                letterSpacing: 2.4,
                                 color: AppColors.mossSoft,
                               ),
                             ),
@@ -1026,9 +1026,9 @@ class _HomePageState extends State<HomePage> {
                       width: 28,
                       height: 28,
                       decoration: BoxDecoration(
-                        color: AppColors.snow.withValues(alpha: 0.16),
+                        color: AppColors.snow.withValues(alpha: 0.20),
                         shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.snow.withValues(alpha: 0.45)),
+                        border: Border.all(color: AppColors.snow.withValues(alpha: 0.7)),
                       ),
                       child: const Icon(
                         AppIcons.person,
@@ -1197,15 +1197,16 @@ class _HomePageState extends State<HomePage> {
                 )
               else
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
-                    color: AppColors.forest.withValues(alpha: 0.07),
+                    color: AppColors.forest.withValues(alpha: 0.09),
                     borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: Border.all(color: AppColors.forest.withValues(alpha: 0.16)),
                   ),
                   child: Text(
                     '共 ${list.length}${_hasMore ? '+' : ''} 条',
                     style: const TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: AppColors.forest,
                       letterSpacing: 0.1,
@@ -1454,8 +1455,8 @@ class _OfflineBanner extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
                 color: AppColors.forest,
               ),
             ),
@@ -1545,7 +1546,7 @@ class _QuickAction extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 14.5,
+                fontSize: 15,
                 fontWeight: FontWeight.w700,
                 color: AppColors.textMain,
                 letterSpacing: 0.1,
@@ -1560,8 +1561,8 @@ class _QuickAction extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w400,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
                   color: AppColors.textSub,
                   height: 1.15,
                 ),

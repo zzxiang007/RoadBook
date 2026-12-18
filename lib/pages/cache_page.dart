@@ -185,13 +185,15 @@ class _CachePageState extends State<CachePage> {
     showIosToast(context, '已清空全部缓存');
   }
 
-  String _statValue(int files, int bytes, {bool count = true}) {
-    if (_loading) return '统计中…';
-    return count ? '$files 条 · ${_fmt(bytes)}' : '$files 张 · ${_fmt(bytes)}';
-  }
+  int get _totalBytes => _trackBytes + _tileBytes + _thumbBytes + _photoBytes;
+
+  String _countValue(int n, String unit) => _loading ? '…' : '$n $unit';
+
+  String _bytesValue(int bytes) => _loading ? '统计中' : _fmt(bytes);
 
   @override
   Widget build(BuildContext context) {
+    final totalText = _loading ? '统计中…' : _fmt(_totalBytes);
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -203,94 +205,378 @@ class _CachePageState extends State<CachePage> {
           16,
           8,
           16,
-          28 + MediaQuery.paddingOf(context).bottom,
+          32 + MediaQuery.paddingOf(context).bottom,
         ),
         physics: const BouncingScrollPhysics(),
         children: [
-          const SectionHeader(title: '已缓存内容'),
+          _buildSummaryCard(totalText),
+          const SizedBox(height: 24),
+          const SectionHeader(title: '缓存管理'),
           SectionCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                _StatRow(
-                  icon: AppIcons.route,
-                  color: AppColors.tint,
-                  title: '已缓存轨迹',
-                  value: _statValue(_trackCount, _trackBytes),
-                ),
-                const _RowDivider(),
-                _StatRow(
-                  icon: AppIcons.photo,
-                  color: AppColors.accent,
-                  title: '相册照片',
-                  value: _statValue(_photoFiles, _photoBytes, count: false),
-                ),
-                const _RowDivider(),
-                _StatRow(
-                  icon: AppIcons.grid,
-                  color: AppColors.blue,
-                  title: '底图与等高线',
-                  value: _statValue(_tileFiles, _tileBytes, count: false),
-                ),
-                const _RowDivider(),
-                _StatRow(
-                  icon: AppIcons.thumb,
-                  color: AppColors.moss,
-                  title: '列表缩略图',
-                  value: _statValue(_thumbFiles, _thumbBytes, count: false),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            '收藏即自动缓存轨迹、海拔、照片、地图与等高线，最多保留 300 条。',
-            style: TextStyle(fontSize: 12.5, color: AppColors.textSub, height: 1.45),
-          ),
-          const SizedBox(height: 18),
-          const SectionHeader(title: '清理缓存'),
-          SectionCard(
-            padding: const EdgeInsets.all(10),
-            child: Column(
-              children: [
-                _ActionRow(
+                _SettingActionRow(
                   icon: AppIcons.refresh,
-                  label: _busy && _busyLabel == '清理中…' ? '正在清理…' : '清理地图、等高线与照片',
-                  color: AppColors.tint,
+                  color: AppColors.forest,
+                  title: _busy && _busyLabel == '清理中…'
+                      ? '正在清理…'
+                      : '清理地图、等高线与照片',
                   busy: _busy && _busyLabel == '清理中…',
                   onTap: _busy ? null : _clearMapsAndThumbs,
                 ),
-                const SizedBox(height: 8),
-                _ActionRow(
+                const _RowDivider(),
+                _SettingActionRow(
                   icon: AppIcons.delete,
-                  label: _busy && _busyLabel == '正在清空…' ? '正在清空…' : '清空全部缓存',
                   color: AppColors.danger,
+                  title: _busy && _busyLabel == '正在清空…'
+                      ? '正在清空…'
+                      : '清空全部缓存',
                   busy: _busy && _busyLabel == '正在清空…',
+                  danger: true,
                   onTap: _busy ? null : _clearAll,
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 18),
-          const SectionHeader(title: '版本更新'),
+          const SizedBox(height: 24),
+          const SectionHeader(title: '关于应用'),
           SectionCard(
-            padding: const EdgeInsets.all(10),
-            child: _ActionRow(
+            padding: EdgeInsets.zero,
+            child: _SettingActionRow(
               icon: AppIcons.download,
-              label: _checkingUpdate ? '正在检查更新…' : '检查更新',
-              color: AppColors.tint,
+              color: AppColors.forest,
+              title: _checkingUpdate ? '正在检查更新…' : '检查更新',
+              trailingText: _version.isNotEmpty ? 'v$_version' : null,
+              showChevron: !_checkingUpdate,
               busy: _checkingUpdate,
               onTap: _checkingUpdate ? null : _checkUpdate,
             ),
           ),
-          if (_version.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              '当前版本 v$_version',
-              style: const TextStyle(fontSize: 12.5, color: AppColors.textSub, height: 1.45),
-            ),
-          ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryCard(String totalText) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFEAF4EC), Color(0xFFFBF7EB)],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFD3E1D4), width: 1),
+        boxShadow: AppShadows.card,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  gradient: AppGradients.forest,
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: const [
+                    BoxShadow(color: Color(0x330A3F31), blurRadius: 10, offset: Offset(0, 4)),
+                  ],
+                ),
+                child: const Icon(AppIcons.offlineDone, size: 24, color: AppColors.snow),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '离线缓存',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textMain,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    const Text(
+                      '收藏即自动缓存 · 最多保留 300 条',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.textSub,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppColors.surface.withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  border: Border.all(color: AppColors.line, width: 1),
+                ),
+                child: Text(
+                  _countValue(_trackCount, '条'),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.forestDeep,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                totalText,
+                style: TextStyle(
+                  fontSize: _loading ? 26 : 34,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.6,
+                  color: AppColors.forestDeep,
+                  height: 1.05,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Text(
+                '已占用空间',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.textSub,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _CacheTile(
+                  icon: AppIcons.route,
+                  color: AppColors.forest,
+                  title: '轨迹与海拔',
+                  value: _countValue(_trackCount, '条'),
+                  sub: _bytesValue(_trackBytes),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _CacheTile(
+                  icon: AppIcons.photo,
+                  color: const Color(0xFFB4531F),
+                  title: '相册照片',
+                  value: _countValue(_photoFiles, '张'),
+                  sub: _bytesValue(_photoBytes),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _CacheTile(
+                  icon: AppIcons.grid,
+                  color: AppColors.blue,
+                  title: '底图与等高线',
+                  value: _countValue(_tileFiles, '张'),
+                  sub: _bytesValue(_tileBytes),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _CacheTile(
+                  icon: AppIcons.thumb,
+                  color: AppColors.moss,
+                  title: '列表缩略图',
+                  value: _countValue(_thumbFiles, '张'),
+                  sub: _bytesValue(_thumbBytes),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CacheTile extends StatelessWidget {
+  const _CacheTile({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.value,
+    required this.sub,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String value;
+  final String sub;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(11, 10, 11, 11),
+      decoration: BoxDecoration(
+        color: AppColors.surface.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.lineSoft, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSub,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textMain,
+              height: 1.2,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: AppColors.textTertiary,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SettingActionRow extends StatelessWidget {
+  const _SettingActionRow({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.onTap,
+    this.trailingText,
+    this.busy = false,
+    this.danger = false,
+    this.showChevron = true,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String title;
+  final VoidCallback? onTap;
+  final String? trailingText;
+  final bool busy;
+  final bool danger;
+  final bool showChevron;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      pressedScale: 0.99,
+      semanticLabel: title,
+      child: Opacity(
+        opacity: onTap == null && !busy ? 0.6 : 1,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Center(
+                  child: busy
+                      ? AlpineLoader(size: 18)
+                      : Icon(icon, size: 19, color: color),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                    color: danger ? AppColors.danger : AppColors.textMain,
+                  ),
+                ),
+              ),
+              if (trailingText != null) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceAlt,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: Border.all(color: AppColors.line, width: 1),
+                  ),
+                  child: Text(
+                    trailingText!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSub,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+              if (showChevron) ...[
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_right_rounded, size: 22, color: AppColors.textTertiary),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -302,113 +588,8 @@ class _RowDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const Padding(
-      padding: EdgeInsets.only(left: 54),
+      padding: EdgeInsets.only(left: 62),
       child: Divider(height: 0.5, thickness: 0.5, color: AppColors.line),
-    );
-  }
-}
-
-class _StatRow extends StatelessWidget {
-  const _StatRow({
-    required this.icon,
-    required this.color,
-    required this.title,
-    required this.value,
-  });
-
-  final IconData icon;
-  final Color color;
-  final String title;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      child: Row(
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(icon, size: 17, color: color),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textMain,
-              ),
-            ),
-          ),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textSub,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ActionRow extends StatelessWidget {
-  const _ActionRow({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.onTap,
-    this.busy = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback? onTap;
-  final bool busy;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppPressable(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      pressedScale: 0.98,
-      child: Container(
-        height: 46,
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.09),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        alignment: Alignment.center,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (busy)
-              const SizedBox(
-                width: 16,
-                height: 16,
-                child: AlpineLoader(size: 16),
-              )
-            else
-              Icon(icon, size: 17, color: color),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: color),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

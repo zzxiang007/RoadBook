@@ -13,8 +13,8 @@ class AppColors {
   static const Color forest = Color(0xFF0D6B52);
   static const Color forestMid = Color(0xFF128767);
   static const Color forestLight = Color(0xFF2F9C7D);
-  static const Color moss = Color(0xFF6F8E7C);
-  static const Color mossSoft = Color(0xFFB9CCBD);
+  static const Color moss = Color(0xFF4D7460);
+  static const Color mossSoft = Color(0xFFC9DACD);
 
   // 纸张与卡片（暖米白，带一点等高线图纸的暖调）
   static const Color paper = Color(0xFFF3F0E6);
@@ -23,26 +23,26 @@ class AppColors {
   static const Color surfaceAlt = Color(0xFFEFEBDD);
   static const Color snow = Color(0xFFFFFDF7);
 
-  // 松烟墨文字
+  // 松烟墨文字（次级文字保证在纸底上对比度 ≥ 4.5:1）
   static const Color ink = Color(0xFF14291F);
-  static const Color inkSub = Color(0xFF5E6F64);
-  static const Color inkTertiary = Color(0xFF95A096);
+  static const Color inkSub = Color(0xFF405448);
+  static const Color inkTertiary = Color(0xFF5C6E62);
 
   // 日出橙（logo 太阳）
   static const Color sunrise = Color(0xFFE9763A);
   static const Color sunriseSoft = Color(0xFFFBE4D4);
 
   // 天空与水域
-  static const Color sky = Color(0xFF4C86A6);
-  static const Color blue = Color(0xFF1E7FD6);
-  static const Color danger = Color(0xFFC9533F);
+  static const Color sky = Color(0xFF3D7696);
+  static const Color blue = Color(0xFF1B6FBF);
+  static const Color danger = Color(0xFFB23B2D);
 
-  static const Color line = Color(0xFFE2DBC9);
-  static const Color lineSoft = Color(0xFFEDE8DA);
+  static const Color line = Color(0xFFD8CFBB);
+  static const Color lineSoft = Color(0xFFE6DECC);
 
-  // 玻璃材质（暖纸玻璃，用于地图浮层）
-  static const Color glassTint = Color(0xD9FBF8F0);
-  static const Color glassBorder = Color(0xB3FFFFFF);
+  // 玻璃材质（暖纸玻璃，用于地图浮层）：高不透明度 + 实体边线，保证浅底图上边界清晰
+  static const Color glassTint = Color(0xF5FCFAF4);
+  static const Color glassBorder = Color(0xFFD8CFBB);
 
   // 兼容旧命名
   static const Color tint = forest;
@@ -89,13 +89,13 @@ class AppGradients {
 
 class AppShadows {
   static const List<BoxShadow> card = [
-    BoxShadow(color: Color(0x120A3F31), blurRadius: 16, offset: Offset(0, 5)),
+    BoxShadow(color: Color(0x1A0A3F31), blurRadius: 18, offset: Offset(0, 6)),
   ];
   static const List<BoxShadow> floating = [
-    BoxShadow(color: Color(0x240A3F31), blurRadius: 24, offset: Offset(0, 8)),
+    BoxShadow(color: Color(0x2B0A3F31), blurRadius: 26, offset: Offset(0, 9)),
   ];
   static const List<BoxShadow> glass = [
-    BoxShadow(color: Color(0x1F0A3F31), blurRadius: 18, offset: Offset(0, 5)),
+    BoxShadow(color: Color(0x2E0A3F31), blurRadius: 18, offset: Offset(0, 5)),
   ];
 }
 

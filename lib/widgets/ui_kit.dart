@@ -69,7 +69,7 @@ class _AppPressableState extends State<AppPressable> {
           duration: AppMotion.press,
           curve: AppMotion.easeOut,
           child: AnimatedOpacity(
-            opacity: _down && enabled ? 0.86 : 1.0,
+            opacity: _down && enabled ? 0.92 : 1.0,
             duration: AppMotion.press,
             curve: AppMotion.easeOut,
             child: widget.child,
@@ -215,19 +215,19 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
       child: Row(
         children: [
-          const AlpineRidgeGlyph(size: 14),
+          const AlpineRidgeGlyph(size: 15),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
               title,
               style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textSub,
-                letterSpacing: 0.6,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppColors.forestDeep,
+                letterSpacing: 0.2,
               ),
             ),
           ),

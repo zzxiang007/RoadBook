@@ -47,11 +47,11 @@ class HourlyWeatherStrip extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
-                  height: 14,
+                  height: 17,
                   child: Text(
                     i == 0 ? '现在' : hours[i].hourLabel,
                     maxLines: 1,
-                    style: TextStyle(fontSize: 10.5, color: sub),
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: sub),
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -76,12 +76,12 @@ class HourlyWeatherStrip extends StatelessWidget {
                   ),
                 ),
                 SizedBox(
-                  height: 13,
+                  height: 15,
                   child: hours[i].precipProb >= 30
                       ? Text(
                           '${hours[i].precipProb}%',
                           style: const TextStyle(
-                            fontSize: 9.5,
+                            fontSize: 10.5,
                             fontWeight: FontWeight.w600,
                             color: AppColors.blue,
                           ),
@@ -221,8 +221,8 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                       if (i > 0)
                         Container(
                           width: 0.5,
-                          height: 72,
-                          color: AppColors.line.withValues(alpha: 0.6),
+                          height: 78,
+                          color: AppColors.line,
                         ),
                       Expanded(child: _DayCell(d: days[i])),
                     ],
@@ -249,8 +249,11 @@ class _DayCell extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: 15,
-          child: Text(d.weekday, style: const TextStyle(fontSize: 11, color: AppColors.textSub)),
+          height: 17,
+          child: Text(
+            d.weekday,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textSub),
+          ),
         ),
         SizedBox(
           height: 25,
@@ -264,10 +267,10 @@ class _DayCell extends StatelessWidget {
           ),
         ),
         SizedBox(
-          height: 15,
+          height: 17,
           child: Text(
             '${d.minTemp.round()}°',
-            style: const TextStyle(fontSize: 11.5, color: AppColors.textSub),
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: AppColors.textSub),
           ),
         ),
       ],

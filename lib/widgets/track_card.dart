@@ -41,15 +41,15 @@ class TrackCard extends StatelessWidget {
                 children: [
                   // 固定两行高度：单行标题也占满两行，列表卡片高度保持一致
                   SizedBox(
-                    height: 39,
+                    height: 41,
                     child: Text(
                       item.cleanTitle,
                       maxLines: 2,
                       softWrap: true,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
                         color: AppColors.textMain,
                         height: 1.32,
                         letterSpacing: -0.1,
@@ -80,7 +80,7 @@ class TrackCard extends StatelessWidget {
                               : item.typeLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 13, color: AppColors.textSub),
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.textSub),
                         ),
                       ),
                     ],
@@ -219,11 +219,16 @@ class _MiniStat extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 13, color: AppColors.moss),
+        Icon(icon, size: 14, color: AppColors.moss),
         const SizedBox(width: 3),
         Text(
           value,
-          style: const TextStyle(fontSize: 12.5, color: AppColors.textSub),
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: AppColors.textSub,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
         ),
       ],
     );
