@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,6 +12,7 @@ class MyLocation {
     this.accuracy,
     this.heading,
     this.speed,
+    this.timestamp,
   });
 
   /// WGS-84 纬度（GPS 原始值）。
@@ -24,6 +26,9 @@ class MyLocation {
 
   /// 速度（米/秒）。
   final double? speed;
+
+  /// 这次定位的采集时间（用于判断定位是否过期）。
+  final DateTime? timestamp;
 }
 
 /// 定位失败原因。
@@ -58,14 +63,17 @@ class LocationService {
   }
 
   /// 一次性获取当前位置。
-  Future<({MyLocation? location, LocationFailure? failure})> current() async {
+  Future<({MyLocation? location, LocationFailure? failure})> current({
+    Duration timeLimit = const Duration(seconds: 12),
+    bool askPermission = true,
+  }) async {
     try {
       final serviceEnabled = await _platform.isLocationServiceEnabled();
       if (!serviceEnabled) {
         return (location: null, failure: const LocationFailure('设备定位服务未开启，请在系统设置中打开 GPS。'));
       }
       var permission = await _platform.checkPermission();
-      if (permission == LocationPermission.denied) {
+      if (permission == LocationPermission.denied && askPermission) {
         permission = await _platform.requestPermission();
       }
       if (permission == LocationPermission.denied ||
@@ -73,7 +81,10 @@ class LocationService {
         return (location: null, failure: const LocationFailure('没有定位权限，请在系统设置中允许本应用获取位置。'));
       }
       final pos = await _platform.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+        locationSettings: LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: timeLimit,
+        ),
       );
       final loc = MyLocation(
         lat: pos.latitude,
@@ -81,10 +92,38 @@ class LocationService {
         accuracy: pos.accuracy,
         heading: _validHeading(pos),
         speed: pos.speed,
+        timestamp: pos.timestamp,
       );
       return (location: loc, failure: null);
     } catch (e) {
       return (location: null, failure: LocationFailure('定位失败：$e'));
+    }
+  }
+
+  /// 读取系统缓存的上一次定位；超过 [maxAge] 视为无效。
+  Future<MyLocation?> lastKnown({
+    Duration maxAge = const Duration(minutes: 30),
+  }) async {
+    try {
+      if (!await _platform.isLocationServiceEnabled()) return null;
+      final permission = await _platform.checkPermission();
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        return null;
+      }
+      final pos = await _platform.getLastKnownPosition();
+      if (pos == null) return null;
+      if (DateTime.now().difference(pos.timestamp) > maxAge) return null;
+      return MyLocation(
+        lat: pos.latitude,
+        lng: pos.longitude,
+        accuracy: pos.accuracy,
+        heading: _validHeading(pos),
+        speed: pos.speed,
+        timestamp: pos.timestamp,
+      );
+    } catch (_) {
+      return null;
     }
   }
 
@@ -114,6 +153,7 @@ class LocationService {
         lng: pos.longitude,
         accuracy: pos.accuracy,
         speed: pos.speed,
+        timestamp: pos.timestamp,
       );
     } catch (_) {
       return null;
@@ -121,20 +161,42 @@ class LocationService {
   }
 
   /// 持续跟踪位置变化。调用方负责取消订阅。
-  Stream<MyLocation> watch() => _platform
-      .getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          distanceFilter: 3,
-        ),
-      )
-      .map((p) => MyLocation(
-            lat: p.latitude,
-            lng: p.longitude,
-            accuracy: p.accuracy,
-            heading: _validHeading(p),
-            speed: p.speed,
-          ));
+  /// [distanceFilter] 为最小上报位移（米），[interval] 为 Android 的主动上报间隔；
+  /// 徒步场景默认 5 m / 3 秒，静止时也能按时心跳，不会误报定位过期。
+  Stream<MyLocation> watch({
+    int distanceFilter = 3,
+    Duration interval = const Duration(seconds: 3),
+  }) {
+    final LocationSettings settings;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      settings = AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: distanceFilter,
+        intervalDuration: interval,
+      );
+    } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+      settings = AppleSettings(
+        accuracy: LocationAccuracy.high,
+        activityType: ActivityType.fitness,
+        distanceFilter: distanceFilter,
+        pauseLocationUpdatesAutomatically: false,
+        allowBackgroundLocationUpdates: false,
+      );
+    } else {
+      settings = LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: distanceFilter,
+      );
+    }
+    return _platform.getPositionStream(locationSettings: settings).map((p) => MyLocation(
+          lat: p.latitude,
+          lng: p.longitude,
+          accuracy: p.accuracy,
+          heading: _validHeading(p),
+          speed: p.speed,
+          timestamp: p.timestamp,
+        ));
+  }
 
   /// 只有移动中系统给出的方位才可靠；静止时返回 null，由上层用连续定位推算。
   static double? _validHeading(Position p) {

@@ -105,7 +105,7 @@ class NativeBridge {
     }
   }
 
-  /// 全屏地图查看时保持屏幕常亮。
+  /// 徒步详情页查看时保持屏幕常亮。
   static Future<void> setKeepScreenOn(bool on) async {
     try {
       await _channel.invokeMethod('setKeepScreenOn', on);
@@ -142,6 +142,23 @@ class NativeBridge {
       return ok ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// 徒步详情页开始/结束持续定位：结束时恢复普通保活服务，开始前停掉它避免双通知。
+  static Future<void> setMapTracking(bool on) async {
+    try {
+      await _channel.invokeMethod('setMapTracking', on);
+    } catch (_) {}
+  }
+
+  /// 是否有可用网络；读取失败时默认按有网处理，避免误判离线。
+  static Future<bool> isNetworkAvailable() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('isNetworkAvailable');
+      return ok ?? true;
+    } catch (_) {
+      return true;
     }
   }
 

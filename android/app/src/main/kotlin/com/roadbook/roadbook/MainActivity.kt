@@ -2,8 +2,15 @@ package com.roadbook.roadbook
 
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Geocoder
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -14,6 +21,7 @@ import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -29,6 +37,8 @@ class MainActivity : FlutterActivity() {
     private val pickRequestCode = 47231
     private var pendingInstallPath: String? = null
     private val installPermRequestCode = 47232
+    private var compassListener: SensorEventListener? = null
+    private var compassManager: SensorManager? = null
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == installPermRequestCode) {
@@ -179,6 +189,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        setupCompass(flutterEngine)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .also { ch ->
                 ch.setMethodCallHandler { call, result ->
@@ -252,6 +263,21 @@ class MainActivity : FlutterActivity() {
                                 result.success(shareGpx(fileName, content, title))
                             }
                         }
+                        "isNetworkAvailable" -> {
+                            result.success(isNetworkAvailable())
+                        }
+                        "setMapTracking" -> {
+                            // 全屏地图导航期间把常驻前台服务升级为定位类型并持有唤醒锁；
+                            // 离开地图页后降级为普通保活，通知始终只有一条。
+                            val on = call.arguments as? Boolean ?: false
+                            try {
+                                val intent = Intent(this, KeepAliveService::class.java)
+                                    .putExtra(KeepAliveService.EXTRA_TRACKING, on)
+                                startForegroundService(intent)
+                            } catch (_: Exception) {
+                            }
+                            result.success(null)
+                        }
                         "appVersion" -> {
                             result.success(
                                 try {
@@ -307,6 +333,70 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /// 是否有可用网络（无网络时详情页收敛到核心离线内容）。
+    private fun isNetworkAvailable(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /// 原生罗盘：静止时也能给出朝向（EventChannel 推送角度 0~360）。
+    private fun setupCompass(flutterEngine: FlutterEngine) {
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "roadbook/compass")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    if (events == null) return
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+                    val sensor = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+                        ?: sm.getDefaultSensor(Sensor.TYPE_ORIENTATION) ?: return
+                    val rotation = FloatArray(9)
+                    val orientation = FloatArray(3)
+                    var lastSent = -999f
+                    val listener = object : SensorEventListener {
+                        override fun onSensorChanged(event: SensorEvent) {
+                            try {
+                                if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+                                    SensorManager.getRotationMatrixFromVector(rotation, event.values)
+                                    SensorManager.getOrientation(rotation, orientation)
+                                } else {
+                                    orientation[0] =
+                                        Math.toRadians(event.values[0].toDouble()).toFloat()
+                                }
+                                var deg = Math.toDegrees(orientation[0].toDouble()).toFloat()
+                                deg = (deg + 360f) % 360f
+                                // 过滤 <2° 的微小抖动，指针更稳也更省电
+                                if (lastSent >= 0f) {
+                                    var diff = Math.abs(deg - lastSent)
+                                    if (diff > 180f) diff = 360f - diff
+                                    if (diff < 2f) return
+                                }
+                                lastSent = deg
+                                events.success(deg.toDouble())
+                            } catch (_: Exception) {
+                            }
+                        }
+
+                        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                    }
+                    compassManager = sm
+                    compassListener = listener
+                    sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    compassListener?.let { compassManager?.unregisterListener(it) }
+                    compassListener = null
+                    compassManager = null
+                }
+            })
     }
 
     /// 启动前台保活服务：切到后台时页面与定位状态不被系统随意回收。
