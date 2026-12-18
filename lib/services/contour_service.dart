@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../models/track_models.dart';
 import '../utils/geo.dart';
 
 /// 一条等高线（坐标已转为 GCJ-02，可直接叠加在高德底图上）。
@@ -81,6 +82,7 @@ class ContourService {
     required double west,
     required double east,
     required double zoom,
+    bool allowNetwork = true,
   }) async {
     // 缩放太远时等高线会糊成一片，直接不显示
     if (zoom < 10) return ContourResult.empty;
@@ -128,7 +130,7 @@ class ContourService {
     final pending = _resultInflight[key];
     if (pending != null) return pending;
 
-    final task = _build(key, zt, x1, y1, x2, y2, interval, n);
+    final task = _build(key, zt, x1, y1, x2, y2, interval, n, allowNetwork);
     _resultInflight[key] = task;
     try {
       final r = await task;
@@ -153,6 +155,7 @@ class ContourService {
     int y2,
     int interval,
     int n,
+    bool allowNetwork,
   ) async {
     final cols = x2 - x1 + 1;
     final rows = y2 - y1 + 1;
@@ -160,9 +163,19 @@ class ContourService {
       for (var ty = y1; ty <= y2; ty++)
         for (var tx = x1; tx <= x2; tx++) (tx: tx, ty: ty),
     ];
-    final grids = await Future.wait([
-      for (final t in tiles) _loadTile(zt, t.tx, t.ty),
-    ]);
+    // 限制并发为 3：弱网/模拟器下同时开 9 条连接容易超时，分批更稳
+    final grids = List<Float32List?>.filled(tiles.length, null);
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        final i = next++;
+        if (i >= tiles.length) return;
+        final t = tiles[i];
+        grids[i] = await _loadTile(zt, t.tx, t.ty, allowNetwork: allowNetwork);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 3; i++) worker()]);
     if (grids.any((g) => g == null)) return ContourResult.failure;
 
     final width = cols * _tileSize;
@@ -194,7 +207,12 @@ class ContourService {
 
   // ---------------------------------------------------------------- 高程瓦片
 
-  static Future<Float32List?> _loadTile(int z, int x, int y) {
+  static Future<Float32List?> _loadTile(
+    int z,
+    int x,
+    int y, {
+    bool allowNetwork = true,
+  }) {
     final key = '$z/$x/$y';
     final mem = _memTiles.remove(key);
     if (mem != null) {
@@ -203,27 +221,37 @@ class ContourService {
     }
     final running = _inflight[key];
     if (running != null) return running;
-    final task = _fetchTile(z, x, y, key);
+    final task = _fetchTile(z, x, y, key, allowNetwork: allowNetwork);
     _inflight[key] = task;
     task.whenComplete(() => _inflight.remove(key));
     return task;
   }
 
-  static Future<Float32List?> _fetchTile(int z, int x, int y, String key) async {
+  static Future<Float32List?> _fetchTile(
+    int z,
+    int x,
+    int y,
+    String key, {
+    bool allowNetwork = true,
+  }) async {
     Uint8List? bytes = await _readDisk(key);
-    if (bytes == null) {
-      try {
-        final resp = await http
-            .get(
-              Uri.parse('$_tileBase/$z/$x/$y.png'),
-              headers: const {'User-Agent': 'RoadBook/1.0'},
-            )
-            .timeout(const Duration(seconds: 10));
-        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
-          bytes = resp.bodyBytes;
-          unawaited(_writeDisk(key, bytes));
-        }
-      } catch (_) {}
+    if (bytes == null && allowNetwork) {
+      // 弱网/跨境链路偶发单次超时：自动重试一次再放弃
+      for (var attempt = 0; attempt < 2 && bytes == null; attempt++) {
+        try {
+          final resp = await http
+              .get(
+                Uri.parse('$_tileBase/$z/$x/$y.png'),
+                headers: const {'User-Agent': 'RoadBook/1.0'},
+              )
+              .timeout(const Duration(seconds: 8));
+          if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+            bytes = resp.bodyBytes;
+            unawaited(_writeDisk(key, bytes));
+          }
+        } catch (_) {}
+        if (bytes == null) await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
     }
     if (bytes == null) return null;
     try {
@@ -293,6 +321,209 @@ class ContourService {
         2.0 *
         n;
     return y.floor();
+  }
+
+  // ---------------------------------------------------------------- 点位海拔 / 离线预取
+
+  /// 取某个坐标（GCJ-02）的海拔（米）；优先读已缓存高程瓦片，离线无缓存返回 null。
+  /// [allowNetwork] 为 false 时只读本地缓存，不发起网络请求（无网时秒返回）。
+  static Future<double?> elevationAt(
+    double lat,
+    double lng, {
+    bool allowNetwork = true,
+  }) async {
+    try {
+      final w = gcj02ToWgs84(lat, lng);
+      const z = 13;
+      final n = 1 << z;
+      final x = _lngToTileX(w.longitude, n).clamp(0, n - 1);
+      final y = _latToTileY(w.latitude, n).clamp(0, n - 1);
+      Float32List? grid;
+      if (allowNetwork) {
+        grid = await _loadTile(z, x, y);
+      } else {
+        final bytes = await _readDisk('$z/$x/$y');
+        if (bytes != null) grid = await _decodeTerrarium(bytes);
+      }
+      if (grid == null) return null;
+      final fx = (w.longitude + 180.0) / 360.0 * n * _tileSize;
+      final fy = (1.0 -
+              math.log(math.tan(w.latitude * math.pi / 180.0) +
+                      1.0 / math.cos(w.latitude * math.pi / 180.0)) /
+                  math.pi) /
+          2.0 *
+          n *
+          _tileSize;
+      final px = (fx - x * _tileSize).floor().clamp(0, _tileSize - 1);
+      final py = (fy - y * _tileSize).floor().clamp(0, _tileSize - 1);
+      final ele = grid[py * _tileSize + px];
+      if (!ele.isFinite || ele < -12000) return null;
+      return ele;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 离线包预取：按轨迹范围抓取 10~14 级高程瓦片（等高线离线可用）。
+  static Future<({int ok, int total})> prefetchForPoints(
+    List<TrackPoint> points, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final tiles = _tilesForPoints(points);
+    if (tiles.isEmpty) return (ok: 0, total: 0);
+    var next = 0;
+    var done = 0;
+    var ok = 0;
+
+    Future<void> worker() async {
+      while (true) {
+        final i = next++;
+        if (i >= tiles.length) return;
+        final t = tiles[i];
+        final key = '${t.$3}/${t.$1}/${t.$2}';
+        if (await _readDisk(key) != null) {
+          ok++;
+        } else {
+          for (var attempt = 0; attempt < 2; attempt++) {
+            try {
+              final resp = await http
+                  .get(
+                    Uri.parse('$_tileBase/${t.$3}/${t.$1}/${t.$2}.png'),
+                    headers: const {'User-Agent': 'RoadBook/1.0'},
+                  )
+                  .timeout(const Duration(seconds: 8));
+              if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+                await _writeDisk(key, resp.bodyBytes);
+                ok++;
+                break;
+              }
+            } catch (_) {}
+            await Future<void>.delayed(const Duration(milliseconds: 250));
+          }
+        }
+        done++;
+        onProgress?.call(done, tiles.length);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 3; i++) worker()]);
+    return (ok: ok, total: tiles.length);
+  }
+
+  static List<(int x, int y, int z)> _tilesForPoints(List<TrackPoint> points) {
+    if (points.isEmpty) return const [];
+    var minLat = 90.0, maxLat = -90.0, minLng = 180.0, maxLng = -180.0;
+    final wgs = <LatLng>[];
+    for (final p in points) {
+      if (p.lat.isNaN || p.lng.isNaN) continue;
+      final w = gcj02ToWgs84(p.lat, p.lng);
+      wgs.add(w);
+      if (w.latitude < minLat) minLat = w.latitude;
+      if (w.latitude > maxLat) maxLat = w.latitude;
+      if (w.longitude < minLng) minLng = w.longitude;
+      if (w.longitude > maxLng) maxLng = w.longitude;
+    }
+    if (wgs.isEmpty) return const [];
+    final latPad = (maxLat - minLat) * 0.10 + 0.002;
+    final lngPad = (maxLng - minLng) * 0.10 + 0.002;
+    minLat = (minLat - latPad).clamp(-85.0, 85.0);
+    maxLat = (maxLat + latPad).clamp(-85.0, 85.0);
+    minLng = (minLng - lngPad).clamp(-180.0, 180.0);
+    maxLng = (maxLng + lngPad).clamp(-180.0, 180.0);
+
+    const maxTiles = 260;
+    final out = <(int x, int y, int z)>[];
+    final seen = <String>{};
+    void add(int x, int y, int z) {
+      if (out.length >= maxTiles) return;
+      if (seen.add('$z/$x/$y')) out.add((x, y, z));
+    }
+
+    // 低层级直接覆盖轨迹包围盒
+    for (final z in const [10, 11, 12]) {
+      final n = 1 << z;
+      final x1 = _lngToTileX(minLng, n).clamp(0, n - 1);
+      final x2 = _lngToTileX(maxLng, n).clamp(0, n - 1);
+      final y1 = _latToTileY(maxLat, n).clamp(0, n - 1);
+      final y2 = _latToTileY(minLat, n).clamp(0, n - 1);
+      if ((x2 - x1 + 1) * (y2 - y1 + 1) > 64) continue;
+      for (var x = x1; x <= x2; x++) {
+        for (var y = y1; y <= y2; y++) {
+          add(x, y, z);
+        }
+      }
+    }
+
+    // 13/14 级：沿轨迹走廊 + 3×3 邻格，离线放大也有等高线
+    for (final z in const [13, 14]) {
+      final n = 1 << z;
+      final base = <(int, int)>[];
+      final baseSeen = <String>{};
+      for (final w in wgs) {
+        final x = _lngToTileX(w.longitude, n).clamp(0, n - 1);
+        final y = _latToTileY(w.latitude, n).clamp(0, n - 1);
+        if (baseSeen.add('$x/$y')) base.add((x, y));
+      }
+      if (base.isEmpty) continue;
+      final levelCap = math.min(110, maxTiles - out.length);
+      if (levelCap <= 0) break;
+      var picked = base;
+      if (base.length > levelCap) {
+        picked = [
+          for (var i = 0; i < levelCap; i++)
+            base[(i * (base.length - 1) / (levelCap - 1)).round()],
+        ];
+      }
+      final startLen = out.length;
+      for (final b in picked) {
+        add(b.$1, b.$2, z);
+      }
+      for (final off in const [(-1, -1), (1, -1), (-1, 1), (1, 1), (-1, 0), (1, 0), (0, -1), (0, 1)]) {
+        for (final b in picked) {
+          if (out.length - startLen >= levelCap) break;
+          final nx = b.$1 + off.$1;
+          final ny = b.$2 + off.$2;
+          if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
+          add(nx, ny, z);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 等高线瓦片缓存统计（设置页展示）。
+  static Future<({int files, int bytes})> stats() async {
+    try {
+      final root = await _ensureRoot();
+      if (root == null) return (files: 0, bytes: 0);
+      final dir = Directory(root);
+      if (!await dir.exists()) return (files: 0, bytes: 0);
+      var files = 0;
+      var bytes = 0;
+      await for (final e in dir.list(recursive: true)) {
+        if (e is! File) continue;
+        try {
+          bytes += await e.length();
+          files++;
+        } catch (_) {}
+      }
+      return (files: files, bytes: bytes);
+    } catch (_) {
+      return (files: 0, bytes: 0);
+    }
+  }
+
+  /// 清空等高线瓦片缓存。
+  static Future<void> clear() async {
+    try {
+      final root = await _ensureRoot();
+      if (root != null) {
+        final dir = Directory(root);
+        if (await dir.exists()) await dir.delete(recursive: true);
+      }
+    } catch (_) {}
+    _memTiles.clear();
+    _resultCache.clear();
   }
 }
 
