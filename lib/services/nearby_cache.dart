@@ -1,0 +1,125 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/track_models.dart';
+
+/// 路网页选点结果的本地缓存：无网/弱网时先显示上次查到的轨迹。
+/// 按 0.01° 网格（约 1 km）归档，最多保留 8 个点位。
+class NearbyCache {
+  NearbyCache._();
+
+  static const String _prefix = 'rb.nearby.v1.';
+  static const String _keysKey = 'rb.nearby.v1.keys';
+  static const int _maxEntries = 8;
+
+  static String _key(double lat, double lng) =>
+      '${lat.toStringAsFixed(2)}_${lng.toStringAsFixed(2)}';
+
+  static Future<({List<NearbyTrack> items, bool hasMore})?> read(
+    double lat,
+    double lng,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('$_prefix${_key(lat, lng)}');
+      if (raw == null) return null;
+      final map = jsonDecode(raw);
+      if (map is! Map) return null;
+      final items = <NearbyTrack>[];
+      for (final t in (map['items'] as List?) ?? const []) {
+        final parsed = _trackFromJson(t);
+        if (parsed != null) items.add(parsed);
+      }
+      if (items.isEmpty) return null;
+      return (items: items, hasMore: map['hasMore'] == true);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> save(
+    double lat,
+    double lng,
+    List<NearbyTrack> items,
+    bool hasMore,
+  ) async {
+    if (items.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _key(lat, lng);
+      final payload = jsonEncode({
+        'at': DateTime.now().millisecondsSinceEpoch,
+        'hasMore': hasMore,
+        'items': [for (final t in items) _trackToJson(t)],
+      });
+      await prefs.setString('$_prefix$key', payload);
+      final keys = prefs.getStringList(_keysKey) ?? <String>[];
+      keys.remove(key);
+      keys.add(key);
+      while (keys.length > _maxEntries) {
+        final drop = keys.removeAt(0);
+        await prefs.remove('$_prefix$drop');
+      }
+      await prefs.setStringList(_keysKey, keys);
+    } catch (_) {}
+  }
+
+  static Map<String, dynamic> _trackToJson(NearbyTrack t) => {
+        'id': t.id,
+        'title': t.title,
+        if (t.distanceKm != null) 'distanceKm': t.distanceKm,
+        if (t.ascentMeters != null) 'ascentMeters': t.ascentMeters,
+        if (t.maxEle != null) 'maxEle': t.maxEle,
+        if (t.publishDate != null) 'publishDate': t.publishDate,
+        if (t.downloads != null) 'downloads': t.downloads,
+        if (t.summary != null) 'summary': t.summary!.toJson(),
+        'paths': [
+          for (final seg in t.paths)
+            [
+              for (final p in seg) [p.lat, p.lng, p.ele, p.timeMs, p.speed],
+            ],
+        ],
+      };
+
+  static NearbyTrack? _trackFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    try {
+      final paths = <List<TrackPoint>>[];
+      for (final rawSeg in (raw['paths'] as List?) ?? const []) {
+        if (rawSeg is! List) continue;
+        final seg = <TrackPoint>[];
+        for (final rawPt in rawSeg) {
+          if (rawPt is! List || rawPt.length < 2) continue;
+          final lat = (rawPt[0] as num?)?.toDouble();
+          final lng = (rawPt[1] as num?)?.toDouble();
+          if (lat == null || lng == null) continue;
+          seg.add(TrackPoint(
+            lat: lat,
+            lng: lng,
+            ele: rawPt.length > 2 ? (rawPt[2] as num?)?.toDouble() : null,
+            timeMs: rawPt.length > 3 ? (rawPt[3] as num?)?.toInt() : null,
+            speed: rawPt.length > 4 ? (rawPt[4] as num?)?.toDouble() : null,
+          ));
+        }
+        if (seg.isNotEmpty) paths.add(seg);
+      }
+      final rawSummary = raw['summary'];
+      return NearbyTrack(
+        id: (raw['id'] ?? '').toString(),
+        title: (raw['title'] ?? '').toString(),
+        distanceKm: (raw['distanceKm'] as num?)?.toDouble(),
+        ascentMeters: (raw['ascentMeters'] as num?)?.toDouble(),
+        maxEle: (raw['maxEle'] as num?)?.toDouble(),
+        paths: paths,
+        publishDate: raw['publishDate']?.toString(),
+        downloads: (raw['downloads'] as num?)?.toInt(),
+        summary: rawSummary is Map
+            ? TrackSummary.fromJson(Map<String, dynamic>.from(rawSummary))
+            : null,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}

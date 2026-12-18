@@ -255,7 +255,7 @@ class TrackDetail {
   final List<List<TrackPoint>> segments;
   final List<TrackMarker> markers;
 
-  /// 轨迹相册图片（详情页提取），用于图片展示区。
+  /// 轨迹相册图片（轨迹详情页提取），用于图片展示区。
   final List<String> images;
 
   /// 标注点 / 相册是否已成功加载：失败或尚未加载时为 false，
@@ -461,6 +461,7 @@ class NearbyTrack {
     this.paths = const [],
     this.publishDate,
     this.downloads,
+    this.summary,
   });
 
   final String id;
@@ -473,8 +474,11 @@ class NearbyTrack {
   final String? publishDate;
   final int? downloads;
 
-  /// 复用详情页：两步路的附近列表使用 track_detail.htm?trackId=... 形式的链接。
-  TrackSummary toSummary() => TrackSummary(
+  /// 本地收藏 / 缓存轨迹自带原始 summary（含正确 href），优先使用。
+  final TrackSummary? summary;
+
+  /// 复用轨迹详情页：两步路的附近列表使用 track_detail.htm?trackId=... 形式的链接。
+  TrackSummary toSummary() => summary ?? TrackSummary(
         href: '/track/track_detail.htm?trackId=$id',
         title: title,
         typeLabel: '轨迹',

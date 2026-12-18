@@ -135,7 +135,7 @@ class UpdateService {
     }
   }
 
-  /// 设置页手动检查更新：始终联网检查，并给出明确结果提示。
+  /// 手动检查更新：始终联网检查，并给出明确结果提示。
   static Future<void> checkManual(BuildContext context) async {
     if (_checking) return;
     _checking = true;
@@ -148,14 +148,16 @@ class UpdateService {
       }
       await _promptUpdate(context, info);
     } catch (_) {
-      if (context.mounted) showIosToast(context, '检查更新失败，请检查网络');
+      if (context.mounted) {
+        showIosToast(context, '检查更新失败，请检查网络');
+      }
     } finally {
       _checking = false;
     }
   }
 
   static Future<void> _promptUpdate(BuildContext context, UpdateInfo info) async {
-    final go = await showCupertinoDialog<bool>(
+    final go = await showCupertinoDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => CupertinoAlertDialog(
@@ -171,18 +173,18 @@ class UpdateService {
         ),
         actions: [
           CupertinoDialogAction(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx, 'later'),
             child: const Text('稍后'),
           ),
           CupertinoDialogAction(
             isDefaultAction: true,
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.pop(ctx, 'now'),
             child: const Text('立即更新'),
           ),
         ],
       ),
     );
-    if (go != true || !context.mounted) return;
+    if (go != 'now' || !context.mounted) return;
     await _downloadAndInstall(context, info);
   }
 
@@ -247,7 +249,7 @@ class UpdateService {
       final reusable = await file.exists() &&
           (info.apkSize <= 0 || await file.length() == info.apkSize);
       if (!reusable) {
-        await _downloadWithFallback(info.apkUrl, file, info.apkSize, progress);
+        await _download(info.apkUrl, file, info.apkSize, progress);
       }
       progress.value = 1.0;
       if (nav.canPop()) nav.pop();
@@ -264,34 +266,7 @@ class UpdateService {
     }
   }
 
-  /// 优先直连 GitHub，失败后尝试 ghproxy 镜像。
-  static Future<void> _downloadWithFallback(
-    String url,
-    File file,
-    int expectedSize,
-    ValueNotifier<double?> progress,
-  ) async {
-    final candidates = <String>[url];
-    if (url.startsWith('https://github.com/')) {
-      candidates.add('https://ghproxy.net/$url');
-    }
-    Object? lastError;
-    for (final u in candidates) {
-      try {
-        progress.value = null;
-        await _downloadOne(u, file, expectedSize, progress);
-        return;
-      } catch (e) {
-        lastError = e;
-        try {
-          if (await file.exists()) await file.delete();
-        } catch (_) {}
-      }
-    }
-    throw lastError ?? Exception('download failed');
-  }
-
-  static Future<void> _downloadOne(
+  static Future<void> _download(
     String url,
     File file,
     int expectedSize,
@@ -302,21 +277,24 @@ class UpdateService {
       final req = http.Request('GET', Uri.parse(url));
       req.headers['User-Agent'] = 'RoadBook-Android';
       final resp = await client.send(req).timeout(const Duration(seconds: 20));
-      if (resp.statusCode != 200) throw HttpException('HTTP ${resp.statusCode}');
-      final total = resp.contentLength ?? expectedSize;
+      if (resp.statusCode != 200) {
+        throw HttpException('HTTP ${resp.statusCode}');
+      }
+      final total = expectedSize > 0 ? expectedSize : (resp.contentLength ?? 0);
       final sink = file.openWrite();
       var received = 0;
       try {
         await for (final chunk in resp.stream.timeout(const Duration(seconds: 30))) {
           sink.add(chunk);
           received += chunk.length;
-          if (total > 0) {
-            progress.value = (received / total).clamp(0.0, 1.0);
-          }
+          if (total > 0) progress.value = (received / total).clamp(0.0, 1.0);
         }
       } finally {
         await sink.flush();
         await sink.close();
+      }
+      if (expectedSize > 0 && received != expectedSize) {
+        throw Exception('size mismatch');
       }
       if (received <= 0) throw Exception('empty file');
     } finally {

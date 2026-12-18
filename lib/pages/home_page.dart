@@ -29,6 +29,7 @@ import '../widgets/outdoor_icons.dart';
 import '../widgets/outdoor_states.dart';
 import '../widgets/track_card.dart';
 import '../widgets/ui_kit.dart';
+import '../widgets/weather_widgets.dart';
 import 'cache_page.dart';
 import 'favorites_page.dart';
 import 'login_page.dart';
@@ -62,7 +63,7 @@ class _HomePageState extends State<HomePage> {
   bool _loadingMore = false;
   ApiErrorInfo? _loadMoreError;
 
-  // 城市热门
+  // 城市热门（自动定位当前城市）
   String _city = '武汉';
   bool _cityConfirmed = false;
   bool _loadingCity = true;
@@ -284,8 +285,9 @@ class _HomePageState extends State<HomePage> {
     var showedCached = false;
     final saved = await SearchCache.lastCityInfo();
     if (!mounted) return;
-    if (saved != null && saved.city.isNotEmpty) {
-      startCity = saved.city;
+    final savedCity = _normalizeCityName(saved?.city);
+    if (saved != null && savedCity != null) {
+      startCity = savedCity;
       _city = startCity;
       // 12 小时内的定位结果视为已确认；过期的先当临时兜底，等重新定位成功再确认
       _cityConfirmed = DateTime.now().difference(saved.at) < SearchCache.cityFreshAge;
@@ -386,6 +388,14 @@ class _HomePageState extends State<HomePage> {
     return c;
   }
 
+  /// 回到列表顶部；首帧布局尚未完成时忽略，避免滚动位置未就绪报错。
+  void _jumpTop() {
+    if (!_scroll.hasClients) return;
+    try {
+      _scroll.jumpTo(0);
+    } catch (_) {}
+  }
+
   // ---------------------------------------------------------------- 搜索
 
   Future<void> _runSearch({
@@ -454,7 +464,7 @@ class _HomePageState extends State<HomePage> {
           _loading = false;
           _loadingCity = false;
         });
-        if (!silent && _scroll.hasClients) _scroll.jumpTo(0);
+        if (!silent) _jumpTop();
       }
       // 45 秒内的内存缓存直接命中，不再发网络请求
       if (cacheFresh) return;
@@ -474,7 +484,7 @@ class _HomePageState extends State<HomePage> {
       _loadMoreError = null;
       if (!silent || !hasContent) _loadingCity = false;
     });
-    if (!silent && _scroll.hasClients) _scroll.jumpTo(0);
+    if (!silent) _jumpTop();
 
     final outcome = await engine.search(kw, page: 1);
     if (!mounted || seq != _searchSeq) return; // 过期响应直接丢弃
@@ -884,7 +894,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildCacheButton() {
     return Semantics(
-      label: '离线缓存',
+      label: '设置',
       button: true,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
@@ -1089,7 +1099,45 @@ class _HomePageState extends State<HomePage> {
 
     final list = _items;
     if (list.isEmpty) {
+      final isHot = _lastKeyword == '$_city$_defaultKeyword';
       return [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
+            child: Row(
+              children: [
+                const AlpineRidgeGlyph(size: 18),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    '搜索结果',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.2,
+                      color: AppColors.textMain,
+                    ),
+                  ),
+                ),
+                if (!isHot)
+                  AppPressable(
+                    onTap: () => _runSearch(keyword: '$_city$_defaultKeyword'),
+                    semanticLabel: '返回热门',
+                    borderRadius: BorderRadius.circular(8),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: Text(
+                        '返回热门',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.tint),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        // 没搜到轨迹也能先看目的地未来 7 天天气
+        if (!isHot) SliverToBoxAdapter(child: DestinationWeatherCard(keyword: _lastKeyword)),
         SliverFillRemaining(
           hasScrollBody: false,
           child: IosStateView(
@@ -1169,6 +1217,10 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ),
+      if (!isHot)
+        SliverToBoxAdapter(
+          child: DestinationWeatherCard(keyword: _lastKeyword),
+        ),
       SliverPadding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         sliver: SliverList.separated(

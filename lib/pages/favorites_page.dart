@@ -12,7 +12,7 @@ import '../widgets/track_card.dart';
 import '../widgets/ui_kit.dart';
 import 'track_detail_page.dart';
 
-/// 我的收藏：纯本地保存，离线可用；左滑取消收藏。
+/// 收藏页：纯本地保存，离线可用；左滑取消收藏。
 class FavoritesPage extends StatelessWidget {
   const FavoritesPage({super.key});
 
@@ -29,7 +29,7 @@ class FavoritesPage extends StatelessWidget {
       backgroundColor: AppColors.background,
       appBar: AppBar(
         leading: const IosBackButton(),
-        title: const Text('我的收藏'),
+        title: const Text('收藏'),
       ),
       body: ValueListenableBuilder<List<TrackSummary>>(
         valueListenable: FavoritesStore.changes,
