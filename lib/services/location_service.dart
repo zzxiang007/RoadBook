@@ -127,6 +127,27 @@ class LocationService {
     }
   }
 
+  /// 只做服务开关与权限检查（必要时申请），不做耗时的单点定位。
+  /// 需要尽快开始持续定位时先调它，避免上千毫秒等一次 getCurrentPosition。
+  Future<({bool ok, LocationFailure? failure})> ensurePermission({bool ask = true}) async {
+    try {
+      if (!await _platform.isLocationServiceEnabled()) {
+        return (ok: false, failure: const LocationFailure('设备定位服务未开启，请在系统设置中打开 GPS。'));
+      }
+      var permission = await _platform.checkPermission();
+      if (permission == LocationPermission.denied && ask) {
+        permission = await _platform.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return (ok: false, failure: const LocationFailure('没有定位权限，请在系统设置中允许本应用获取位置。'));
+      }
+      return (ok: true, failure: null);
+    } catch (e) {
+      return (ok: false, failure: LocationFailure('定位失败：$e'));
+    }
+  }
+
   /// 仅在已授予定位权限时取一次当前位置，不弹权限请求；未授权返回 null。
   Future<MyLocation?> currentIfGranted() async {
     try {

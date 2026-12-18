@@ -71,7 +71,7 @@ class TrackSummary {
         typeLabel: (m['typeLabel'] ?? '轨迹').toString(),
         cleanTitle: (m['cleanTitle'] ?? m['title'] ?? '').toString(),
         official: m['official'] == true,
-        author: m['author']?.toString(),
+        author: cleanAuthor(m['author']?.toString()),
         region: m['region']?.toString(),
         thumb: m['thumb']?.toString(),
         distanceKm: (m['distanceKm'] as num?)?.toDouble(),
@@ -87,6 +87,14 @@ class TrackSummary {
   static final RegExp _reType = RegExp(r'^【(.+?)】');
   static final RegExp _reKm = RegExp(r'([\d.]+)\s*km', caseSensitive: false);
   static final RegExp _reAuthor = RegExp(r'by\s+(.+)');
+  static final RegExp _reAuthorTail = RegExp(r'\s*20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}.*$');
+
+  /// 作者名清洗：卡片文案里作者后常跟发布日期（如“徒步少年Lin 2026-05-24 发布”），去掉日期及之后内容。
+  static String? cleanAuthor(String? raw) {
+    if (raw == null) return null;
+    final a = raw.split('\n').first.replaceFirst(_reAuthorTail, '').trim();
+    return a.isEmpty ? null : a;
+  }
   static final RegExp _reMobileRegion = RegExp(r'^(.+?)\s+点赞\s+\d+\s+下载\s+\d+');
   static final RegExp _reLikes = RegExp(r'赞\((\d+)\)');
   static final RegExp _reDownloads = RegExp(r'下载\((\d+)\)');
@@ -122,7 +130,7 @@ class TrackSummary {
 
     String? author;
     final authorMatch = _reAuthor.firstMatch(text);
-    if (authorMatch != null) author = authorMatch.group(1)!.trim();
+    if (authorMatch != null) author = cleanAuthor(authorMatch.group(1));
 
     String? region;
     for (final line in text.split('\n')) {
