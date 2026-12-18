@@ -161,7 +161,7 @@ class WebViewBuluEngine implements BuluDataSource {
     }
   }
 
-  /// 从详情页 URL 提取轨迹编号：兼容 `/track/t-<id>.htm`、跳转后的
+  /// 从轨迹详情页 URL 提取轨迹编号：兼容 `/track/t-<id>.htm`、跳转后的
   /// `/share/share_track.htm?trackId=<id>`，以及附近列表的
   /// `/track/track_detail.htm?trackId=<id>`（编号经过多层 URL 编码）。
   static String _trackIdOf(Uri u) {
@@ -445,7 +445,7 @@ class WebViewBuluEngine implements BuluDataSource {
       return const TrackFetchResult.needLogin();
     }
 
-    // 直接调用接口取轨迹点/标注点/相册，不再加载整张详情页
+    // 直接调用接口取轨迹点/标注点/相册，不再加载整张轨迹详情页
     final js = kFetchTrackApiJs
         .replaceAll('__RB_TRACK_ID__', jsonEncode(idParam))
         .replaceAll('__RB_SHARE_URL__', jsonEncode(url));

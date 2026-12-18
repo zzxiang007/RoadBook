@@ -1,5 +1,5 @@
 // 注入到两步路页面上下文中的脚本常量。
-// 思路：不加载搜索页/详情页/附近地图页等完整页面，只在已通过安全检测的
+// 思路：不加载搜索页/轨迹详情页/路网页等完整页面，只在已通过安全检测的
 // 两步路页面里，用页面自带的签名请求组件（window.request：加签 + 响应解密）
 // 直接调用站点的数据接口，原生界面只负责展示。
 library;
@@ -157,7 +157,7 @@ const String kSearchApiJs = r'''
     // 注意：不在搜索时批量请求每条轨迹的轨迹点接口（get_track_positions_list）。
     // 那是详情接口，一页列表并发 4~5 次会直接耗尽站点频率配额，
     // 导致用户点开任意轨迹详情都提示“请求过于频繁”。列表只展示搜索页已有信息，
-    // 爬升/最高海拔在详情页展示，保证详情首开成功率。
+    // 爬升/最高海拔在轨迹详情页展示，保证详情首开成功率。
     var totalEl = doc.querySelector('input[name=totalPage]');
     var totalPage = totalEl ? parseInt(totalEl.getAttribute('value') || '0', 10) || 0 : 0;
     var hasMore = items.length > 0 && (totalPage <= 0 || page < totalPage);
@@ -326,7 +326,7 @@ const String kFetchNearbyApiJs = r'''
           }
           var segs = payload && payload.trackPositions;
           if (!Array.isArray(segs)) continue;
-          // 附近地图只需要轨迹折线；爬升/最高海拔不在列表展示，也不再顺带计算
+          // 路网页只需要轨迹折线；爬升/最高海拔不在列表展示，也不再顺带计算
           var paths = [];
           for (var s = 0; s < segs.length; s++) {
             var seg = segs[s];
@@ -365,12 +365,12 @@ const String kFetchNearbyApiJs = r'''
 })()
 ''';
 
-/// 直接调用轨迹详情相关接口，不再加载详情页：
+/// 直接调用轨迹详情相关接口，不再加载轨迹详情页：
 /// - /track/get_track_positions_list.htm（轨迹点，解密）
 /// - /track/get_track_marker_list_new.htm（地图标注点，解密）
 /// - /track/get_track_marks.htm（标注点/相册照片）
-/// - fetch 详情页 HTML 仅用于取完整标题
-/// 使用前替换 __RB_TRACK_ID__ 为轨迹编号 JSON 字符串、__RB_SHARE_URL__ 为详情页地址 JSON 字符串。
+/// - fetch 轨迹详情页 HTML 仅用于取完整标题
+/// 使用前替换 __RB_TRACK_ID__ 为轨迹编号 JSON 字符串、__RB_SHARE_URL__ 为轨迹详情页地址 JSON 字符串。
 /// 返回 { ok, trackId, title, segments, markers, images }
 const String kFetchTrackApiJs = r'''
 (async function () {

@@ -51,7 +51,7 @@ String cleanTrackTitle(String raw) {
       break;
     }
   }
-  // 详情页标题形如“轨迹名-步行-轨迹-两步路”，去掉后面的站点/类型后缀
+  // 轨迹详情页标题形如“轨迹名-步行-轨迹-两步路”，去掉后面的站点/类型后缀
   t = t.replaceFirst(RegExp(r'-(步行|驾车|骑行|水上|飞行|其他|轨迹|两步路|GPS).*$'), '').trim();
   t = t.replaceAll(RegExp(r'[-_|]\s*两步路.*$'), '').trim();
   return t;

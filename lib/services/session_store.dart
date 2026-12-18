@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/track_models.dart';
 
 /// 记录当前浏览的轨迹详情：应用在后台被系统回收后重新打开时，
-/// 可以回到原来的详情页，而不是掉回首页。
+/// 可以回到原来的轨迹详情页，而不是掉回首页。
 class SessionStore {
   static const String _detailKey = 'rb.session.detail';
 
