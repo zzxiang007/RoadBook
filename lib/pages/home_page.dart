@@ -843,7 +843,7 @@ class _HomePageState extends State<HomePage> {
                 child: FadeSlideIn(
                   child: _QuickAction(
                     icon: AppIcons.importTrack,
-                    gradient: AppGradients.forestSoft,
+                    color: AppColors.forest,
                     label: '导入',
                     subtitle: '支持GPX,KML',
                     semanticLabel: '导入 GPX,KML',
@@ -857,7 +857,7 @@ class _HomePageState extends State<HomePage> {
                   delay: const Duration(milliseconds: 55),
                   child: _QuickAction(
                     icon: AppIcons.favorite,
-                    gradient: AppGradients.sunrise,
+                    color: AppColors.sunrise,
                     label: '收藏',
                     subtitle: '离线也能秒开',
                     semanticLabel: '收藏',
@@ -871,7 +871,7 @@ class _HomePageState extends State<HomePage> {
                   delay: const Duration(milliseconds: 110),
                   child: _QuickAction(
                     icon: AppIcons.route,
-                    gradient: AppGradients.forest,
+                    color: AppColors.forestDeep,
                     label: '路网',
                     subtitle: '加载附近轨迹',
                     semanticLabel: '路网：加载附近轨迹',
@@ -914,14 +914,14 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.only(left: 2, right: 5),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.control),
         border: Border.all(
           color: _searchFocused
               ? AppColors.forest.withValues(alpha: 0.45)
               : AppColors.lineSoft,
           width: 1,
         ),
-        boxShadow: _searchFocused ? AppShadows.floating : AppShadows.card,
+        boxShadow: _searchFocused ? AppShadows.floating : null,
       ),
       child: Row(
         children: [
@@ -949,8 +949,8 @@ class _HomePageState extends State<HomePage> {
               padding: const EdgeInsets.symmetric(horizontal: 10),
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                gradient: AppGradients.forestSoft,
-                borderRadius: BorderRadius.circular(11),
+                color: AppColors.forest,
+                borderRadius: BorderRadius.circular(AppRadius.control),
               ),
               child: const Text(
                 '搜索',
@@ -1495,7 +1495,7 @@ class _OfflineBanner extends StatelessWidget {
 class _QuickAction extends StatelessWidget {
   const _QuickAction({
     required this.icon,
-    required this.gradient,
+    required this.color,
     required this.label,
     required this.subtitle,
     required this.semanticLabel,
@@ -1503,7 +1503,7 @@ class _QuickAction extends StatelessWidget {
   });
 
   final IconData icon;
-  final Gradient gradient;
+  final Color color;
   final String label;
   final String subtitle;
   final String semanticLabel;
@@ -1513,7 +1513,7 @@ class _QuickAction extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppPressable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(AppRadius.card),
       pressedScale: 0.97,
       semanticLabel: semanticLabel,
       child: Container(
@@ -1521,9 +1521,8 @@ class _QuickAction extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: AppColors.lineSoft, width: 1),
-          boxShadow: AppShadows.card,
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          border: Border.all(color: AppColors.lineSoft, width: 0.5),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -1532,11 +1531,8 @@ class _QuickAction extends StatelessWidget {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                gradient: gradient,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: const [
-                  BoxShadow(color: Color(0x220A3F31), blurRadius: 6, offset: Offset(0, 2)),
-                ],
+                color: color,
+                borderRadius: BorderRadius.circular(AppRadius.control),
               ),
               child: Icon(icon, size: 18, color: AppColors.snow),
             ),
@@ -1561,7 +1557,7 @@ class _QuickAction extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 11,
                   fontWeight: FontWeight.w500,
                   color: AppColors.textSub,
                   height: 1.15,

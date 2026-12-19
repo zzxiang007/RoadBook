@@ -51,7 +51,7 @@ class HourlyWeatherStrip extends StatelessWidget {
                   child: Text(
                     i == 0 ? '现在' : hours[i].hourLabel,
                     maxLines: 1,
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: sub),
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: sub),
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -180,13 +180,13 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: AppColors.textMain,
                       ),
                     ),
                   ),
-                  const Text('未来 7 天', style: AppText.footnote),
+                  const Text('未来 7 天', style: AppText.caption),
                 ],
               ),
               if (advice.isNotEmpty) ...[
@@ -263,7 +263,7 @@ class _DayCell extends StatelessWidget {
           height: 17,
           child: Text(
             '${d.maxTemp.round()}°',
-            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.textMain),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain),
           ),
         ),
         SizedBox(

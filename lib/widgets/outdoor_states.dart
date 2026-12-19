@@ -89,7 +89,7 @@ class _AlpineLoaderPainter extends CustomPainter {
       canvas.clipRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
       canvas.drawRect(
         rect,
-        Paint()..shader = AppGradients.forest.createShader(rect),
+        Paint()..color = AppColors.forest,
       );
     }
 
@@ -316,8 +316,7 @@ class _SkeletonCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
-        border: Border.all(color: AppColors.lineSoft, width: 1),
-        boxShadow: AppShadows.card,
+        border: Border.all(color: AppColors.lineSoft, width: 0.5),
       ),
       padding: const EdgeInsets.all(10),
       child: Row(
@@ -328,7 +327,7 @@ class _SkeletonCard extends StatelessWidget {
             height: 80,
             decoration: BoxDecoration(
               color: AppColors.surfaceAlt,
-              borderRadius: BorderRadius.circular(AppRadius.thumb),
+              borderRadius: BorderRadius.circular(AppRadius.control),
             ),
             child: Icon(
               AppIcons.landscape,

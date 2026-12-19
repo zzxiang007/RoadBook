@@ -262,14 +262,9 @@ class _CachePageState extends State<CachePage> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFEAF4EC), Color(0xFFFBF7EB)],
-        ),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color(0xFFD3E1D4), width: 1),
-        boxShadow: AppShadows.card,
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: AppColors.lineSoft, width: 0.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -280,11 +275,8 @@ class _CachePageState extends State<CachePage> {
                 width: 46,
                 height: 46,
                 decoration: BoxDecoration(
-                  gradient: AppGradients.forest,
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x330A3F31), blurRadius: 10, offset: Offset(0, 4)),
-                  ],
+                  color: AppColors.forest,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
                 ),
                 child: const Icon(AppIcons.offlineDone, size: 24, color: AppColors.snow),
               ),
@@ -342,13 +334,10 @@ class _CachePageState extends State<CachePage> {
             children: [
               Text(
                 totalText,
-                style: TextStyle(
+                style: AppText.metricHero.copyWith(
                   fontSize: _loading ? 26 : 34,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.6,
                   color: AppColors.forestDeep,
-                  height: 1.05,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                  letterSpacing: -0.6,
                 ),
               ),
               const SizedBox(width: 8),
@@ -467,7 +456,7 @@ class _CacheTile extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 16,
+              fontSize: 15,
               fontWeight: FontWeight.w700,
               color: AppColors.textMain,
               height: 1.2,
@@ -544,7 +533,7 @@ class _SettingActionRow extends StatelessWidget {
                 child: Text(
                   title,
                   style: TextStyle(
-                    fontSize: 15.5,
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
                     color: danger ? AppColors.danger : AppColors.textMain,
                   ),

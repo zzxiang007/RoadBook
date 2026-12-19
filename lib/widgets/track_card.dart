@@ -26,8 +26,7 @@ class TrackCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.surface,
           borderRadius: BorderRadius.circular(AppRadius.card),
-          border: Border.all(color: AppColors.lineSoft, width: 1),
-          boxShadow: AppShadows.card,
+          border: Border.all(color: AppColors.lineSoft, width: 0.5),
         ),
         padding: const EdgeInsets.all(10),
         child: Row(
@@ -62,11 +61,7 @@ class TrackCard extends StatelessWidget {
                       if (item.distanceKm != null) ...[
                         Text(
                           formatKm(item.distanceKm!),
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.forest,
-                          ),
+                          style: AppText.metricSmall.copyWith(color: AppColors.forest),
                         ),
                         const Padding(
                           padding: EdgeInsets.symmetric(horizontal: 5),
@@ -117,7 +112,7 @@ class _Thumb extends StatelessWidget {
     const double w = 92;
     const double h = 80;
     const fallback = ClipRRect(
-      borderRadius: BorderRadius.all(Radius.circular(AppRadius.thumb)),
+      borderRadius: BorderRadius.all(Radius.circular(AppRadius.control)),
       child: AlpineThumbFallback(width: w, height: h),
     );
 
@@ -130,7 +125,7 @@ class _Thumb extends StatelessWidget {
     final cacheH = (h * dpr).ceil();
 
     return ClipRRect(
-      borderRadius: const BorderRadius.all(Radius.circular(AppRadius.thumb)),
+      borderRadius: const BorderRadius.all(Radius.circular(AppRadius.control)),
       child: Image(
         // 磁盘缓存优先：看过的缩略图离线也能直接显示。
         image: ThumbImageProvider(thumb, decodeWidth: cacheW, decodeHeight: cacheH),
@@ -223,11 +218,10 @@ class _MiniStat extends StatelessWidget {
         const SizedBox(width: 3),
         Text(
           value,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
+          style: AppText.metricSmall.copyWith(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
             color: AppColors.textSub,
-            fontFeatures: [FontFeature.tabularFigures()],
           ),
         ),
       ],

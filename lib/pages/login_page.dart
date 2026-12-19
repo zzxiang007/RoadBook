@@ -350,7 +350,7 @@ class _LoginPageState extends State<LoginPage> {
           child: Container(
             decoration: const BoxDecoration(
               color: AppColors.background,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet)),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.card)),
             ),
             clipBehavior: Clip.antiAlias,
             child: Column(
@@ -474,7 +474,7 @@ class _LoginPageState extends State<LoginPage> {
                         const Text(
                           '使用两步路账号登录',
                           textAlign: TextAlign.center,
-                          style: AppText.footnote,
+                          style: AppText.caption,
                         ),
                         const SizedBox(height: 18),
                         Container(
@@ -524,9 +524,8 @@ class _LoginPageState extends State<LoginPage> {
                         Container(
                           decoration: BoxDecoration(
                             color: AppColors.surface,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: AppColors.lineSoft, width: 1),
-                            boxShadow: AppShadows.card,
+                            borderRadius: BorderRadius.circular(AppRadius.card),
+                            border: Border.all(color: AppColors.lineSoft, width: 0.5),
                           ),
                           child: Column(
                             children: _mode == _LoginMode.password

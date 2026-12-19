@@ -1,6 +1,5 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
@@ -108,7 +107,7 @@ class GlassSurface extends StatelessWidget {
         color: tint,
         borderRadius: borderRadius,
         border: Border.all(color: borderColor, width: 0.9),
-        boxShadow: shadow ? AppShadows.glass : null,
+        boxShadow: shadow ? AppShadows.floating : null,
       ),
       child: Padding(padding: padding, child: child),
     );
@@ -197,8 +196,7 @@ class SectionCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: AppColors.lineSoft, width: 1),
-        boxShadow: AppShadows.card,
+        border: Border.all(color: AppColors.lineSoft, width: 0.5),
       ),
       child: child,
     );
@@ -359,7 +357,7 @@ void showIosToast(BuildContext context, String text) {
   );
 }
 
-/// 主操作按钮：深林渐变胶囊，带轻微浮起阴影。
+/// 主操作按钮：松林绿实色胶囊（无渐变、无投影，靠色块本身成为页面唯一主行动）。
 class AlpinePrimaryButton extends StatelessWidget {
   const AlpinePrimaryButton({
     super.key,
@@ -388,9 +386,8 @@ class AlpinePrimaryButton extends StatelessWidget {
           height: 52,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            gradient: AppGradients.forest,
-            borderRadius: BorderRadius.circular(999),
-            boxShadow: enabled ? AppShadows.floating : null,
+            color: AppColors.forest,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
