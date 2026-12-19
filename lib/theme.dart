@@ -2,11 +2,14 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// 设计系统：「山野手记」——保留 iOS 式的克制与手感，
-/// 把品牌 logo 里的高山、森林、日出与等高线纸感延伸到整个应用。
-/// - 底色：等高线地图纸（暖米白），不再是系统冷灰
-/// - 主色：松林绿（来自 logo 山体），深松绿用于头图与核心数据卡
-/// - 点缀：日出橙（logo 太阳）、苔藓灰绿作为次级文字
+/// 设计系统：「山野手记」——纸、墨、松、日出（一本被太阳晒着的山野路书）。
+/// - 纸：暖米白等高线图纸，只做底与面；纸卡靠 0.5px 边线分层，不靠投影
+/// - 墨：松烟墨文字与线性图标，承载所有读数与说明
+/// - 松：主操作、选中态、未走轨迹
+/// - 日出橙：唯一信号色（当前状态 / 主 CTA / 关键读数），一屏只出现一处
+///
+/// 纪律：状态色（偏航琥珀 / 危险砖红 / 定位湖蓝）只表达状态，不做装饰；
+/// 海拔色阶只给海拔数据（轨迹着色、剖面曲线），不参与按钮与强调。
 class AppColors {
   // 森林色阶（来自 logo）
   static const Color forestDeep = Color(0xFF0A3F31);
@@ -28,12 +31,30 @@ class AppColors {
   static const Color inkSub = Color(0xFF405448);
   static const Color inkTertiary = Color(0xFF5C6E62);
 
-  // 日出橙（logo 太阳）
+  /// 日出橙（logo 太阳）：唯一信号色——当前状态、主 CTA、关键读数，一屏只出现一处。
   static const Color sunrise = Color(0xFFE9763A);
   static const Color sunriseSoft = Color(0xFFFBE4D4);
 
+  /// 日出橙在纸底上的文字版（对比度 ≥ 4.5:1）。
+  static const Color sunriseInk = Color(0xFFB5501A);
+
+  // 状态色：只表达状态，不做装饰
+  /// 偏航 / 定位过期 / 警示（纸底文字与图标）。
+  static const Color offRoute = Color(0xFFB25E00);
+  /// 偏航警示底色。
+  static const Color offRouteSoft = Color(0xFFFFF2DE);
+
+  // 轨迹与等高线语义色（与地图配色共用）
+  /// 已走轨迹：暖灰棕。
+  static const Color trackWalked = Color(0xFF7C6B55);
+  /// 等高线：计曲线 / 首曲线 / 海拔标注（棕墨）。
+  static const Color contourIndex = Color(0x998A5A36);
+  static const Color contourLine = Color(0x66A06B45);
+  static const Color contourInk = Color(0xFF7A4A28);
+
   // 天空与水域
   static const Color sky = Color(0xFF3D7696);
+  /// 定位湖蓝：只用于「我」/ 我的位置。
   static const Color blue = Color(0xFF1B6FBF);
   static const Color danger = Color(0xFFB23B2D);
 
@@ -55,8 +76,33 @@ class AppColors {
   static const Color textSub = inkSub;
   static const Color textTertiary = inkTertiary;
   static const Color mapCasing = surface;
+
+  /// 海拔色阶（低 → 高）：轨迹线与海拔剖面共用，低处松林绿、高处日出暖橙。
+  static const List<Color> elevationRamp = [
+    Color(0xFF2F9C7D),
+    Color(0xFF5C9E66),
+    Color(0xFFCBA046),
+    Color(0xFFE9763A),
+  ];
+
+  /// [elevationRamp] 对应的归一化海拔位置（0~1）。
+  static const List<double> elevationStops = [0.0, 0.38, 0.72, 1.0];
+
+  /// 归一化海拔（0~1）映射到色阶颜色。
+  static Color elevationColor(double t) {
+    final v = t.clamp(0.0, 1.0);
+    for (var i = 1; i < elevationStops.length; i++) {
+      if (v <= elevationStops[i]) {
+        final span = elevationStops[i] - elevationStops[i - 1];
+        final f = span <= 0 ? 0.0 : (v - elevationStops[i - 1]) / span;
+        return Color.lerp(elevationRamp[i - 1], elevationRamp[i], f)!;
+      }
+    }
+    return elevationRamp.last;
+  }
 }
 
+/// 渐变只保留一处：头图与详情核心数据卡共用的深林渐变。其余一律用实色。
 class AppGradients {
   /// 深林渐变：头图、核心数据卡
   static const LinearGradient forest = LinearGradient(
@@ -64,47 +110,26 @@ class AppGradients {
     end: Alignment.bottomRight,
     colors: [Color(0xFF093B2E), Color(0xFF0D6350), Color(0xFF168067)],
   );
-
-  /// 浅林渐变：图标底、小面积强调
-  static const LinearGradient forestSoft = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFF17745B), Color(0xFF2C967A)],
-  );
-
-  /// 日出橙渐变：热门入口
-  static const LinearGradient sunrise = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFFF08A4B), Color(0xFFE4652D)],
-  );
-
-  /// 纸张底纹：页面极浅的上下明暗过渡
-  static const LinearGradient paper = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [Color(0xFFF6F3EA), Color(0xFFF1EEE2)],
-  );
 }
 
+/// 浮层一档影：只给盖在内容之上的东西（地图浮件、底部面板、toast）。纸卡无影。
 class AppShadows {
-  static const List<BoxShadow> card = [
-    BoxShadow(color: Color(0x1A0A3F31), blurRadius: 18, offset: Offset(0, 6)),
-  ];
   static const List<BoxShadow> floating = [
     BoxShadow(color: Color(0x2B0A3F31), blurRadius: 26, offset: Offset(0, 9)),
   ];
-  static const List<BoxShadow> glass = [
-    BoxShadow(color: Color(0x2E0A3F31), blurRadius: 18, offset: Offset(0, 5)),
-  ];
 }
 
+/// 圆角只留三档：卡片 20、控件 14、胶囊全圆。
 class AppRadius {
   static const double card = 20;
   static const double control = 14;
-  static const double sheet = 26;
-  static const double thumb = 14;
   static const double pill = 999;
+}
+
+/// 字体：中文走系统黑体（由设备提供最佳字形），数字与拉丁读数用凝缩仪表体，
+/// 靠「凝缩体 + 等宽数字」与中文拉开强对比（Barlow Condensed，SIL OFL 1.1）。
+class AppFonts {
+  static const String numeric = 'BarlowCondensed';
 }
 
 /// iOS 风格动效：短促、可打断、带轻微弹性。
@@ -127,62 +152,72 @@ class AppHaptics {
   static void error() => HapticFeedback.heavyImpact();
 }
 
+/// 字号阶梯只取四档：34 / 22 / 15 / 11；字重取两端 400 / 700 / 800。
+/// 数字读数统一用 [metricHero] / [metric] / [metricSmall]（凝缩体 + 等宽数字）。
 class AppText {
   static const TextStyle largeTitle = TextStyle(
     fontSize: 34,
-    fontWeight: FontWeight.w700,
-    letterSpacing: -0.4,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -0.5,
     color: AppColors.textMain,
-    height: 1.15,
+    height: 1.12,
   );
   static const TextStyle title = TextStyle(
     fontSize: 22,
-    fontWeight: FontWeight.w700,
-    letterSpacing: -0.2,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -0.3,
     color: AppColors.textMain,
-    height: 1.25,
+    height: 1.2,
   );
   static const TextStyle headline = TextStyle(
-    fontSize: 17,
-    fontWeight: FontWeight.w600,
+    fontSize: 15,
+    fontWeight: FontWeight.w700,
     color: AppColors.textMain,
     height: 1.3,
   );
   static const TextStyle body = TextStyle(
-    fontSize: 17,
-    fontWeight: FontWeight.w400,
-    color: AppColors.textMain,
-    height: 1.35,
-  );
-  static const TextStyle callout = TextStyle(
-    fontSize: 16,
-    fontWeight: FontWeight.w400,
-    color: AppColors.textMain,
-    height: 1.35,
-  );
-  static const TextStyle subhead = TextStyle(
     fontSize: 15,
     fontWeight: FontWeight.w400,
     color: AppColors.textMain,
-    height: 1.35,
-  );
-  static const TextStyle footnote = TextStyle(
-    fontSize: 13,
-    fontWeight: FontWeight.w400,
-    color: AppColors.textSub,
-    height: 1.35,
+    height: 1.45,
   );
   static const TextStyle caption = TextStyle(
-    fontSize: 12,
-    fontWeight: FontWeight.w400,
-    color: AppColors.textSub,
+    fontSize: 11,
+    fontWeight: FontWeight.w500,
+    letterSpacing: 0.2,
+    color: AppColors.textTertiary,
     height: 1.3,
   );
-  static const TextStyle caption2 = TextStyle(
-    fontSize: 11,
-    fontWeight: FontWeight.w400,
-    color: AppColors.textSub,
-    height: 1.25,
+
+  /// 核心读数（详情主距离）：42 / 800。
+  static const TextStyle metricHero = TextStyle(
+    fontFamily: AppFonts.numeric,
+    fontSize: 42,
+    fontWeight: FontWeight.w800,
+    height: 1.0,
+    letterSpacing: -0.5,
+    color: AppColors.textMain,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// 次级读数（行进主指标、汇总数字）：22 / 800。
+  static const TextStyle metric = TextStyle(
+    fontFamily: AppFonts.numeric,
+    fontSize: 22,
+    fontWeight: FontWeight.w800,
+    height: 1.1,
+    color: AppColors.textMain,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// 行内读数（卡片距离、列表数值）：15 / 700。
+  static const TextStyle metricSmall = TextStyle(
+    fontFamily: AppFonts.numeric,
+    fontSize: 15,
+    fontWeight: FontWeight.w700,
+    height: 1.15,
+    color: AppColors.textMain,
+    fontFeatures: [FontFeature.tabularFigures()],
   );
 }
 
@@ -258,7 +293,7 @@ ThemeData buildAppTheme() {
       ),
     ),
     textTheme: const TextTheme(
-      bodyMedium: TextStyle(color: AppColors.ink, fontSize: 16, height: 1.35),
+      bodyMedium: TextStyle(color: AppColors.ink, fontSize: 15, height: 1.35),
       bodySmall: TextStyle(color: AppColors.inkSub, fontSize: 13, height: 1.35),
       titleMedium: TextStyle(color: AppColors.ink, fontSize: 17, fontWeight: FontWeight.w600),
       titleLarge: TextStyle(color: AppColors.ink, fontSize: 22, fontWeight: FontWeight.w700),
@@ -291,7 +326,7 @@ ThemeData buildAppTheme() {
       modalElevation: 0,
       showDragHandle: false,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.sheet)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.card)),
       ),
     ),
     cardTheme: CardThemeData(

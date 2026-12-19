@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../models/track_models.dart';
 import '../theme.dart';
+import 'alpine_motion.dart';
 import 'ui_kit.dart';
 
 /// 海拔剖面图：横轴为累计距离，纵轴为海拔。
@@ -39,8 +40,13 @@ class ElevationChart extends StatefulWidget {
   State<ElevationChart> createState() => _ElevationChartState();
 }
 
-class _ElevationChartState extends State<ElevationChart> {
+class _ElevationChartState extends State<ElevationChart>
+    with SingleTickerProviderStateMixin {
   final _key = GlobalKey();
+
+  /// 招牌动效「描线落墨」：首次展示时剖面线从左向右描出。
+  late final AnimationController _reveal;
+  bool _revealStarted = false;
 
   /// 抽样后的剖面点与统计量：只在轨迹点变化时重算一次，
   /// 拖动游标时不再重复采样/测距（原实现每次指针移动都全量重算）。
@@ -77,7 +83,38 @@ class _ElevationChartState extends State<ElevationChart> {
   @override
   void initState() {
     super.initState();
+    _reveal = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
     _prepare();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_revealStarted) return;
+    _revealStarted = true;
+    _startReveal();
+  }
+
+  /// 未开启动效时直接显示完整剖面；换轨迹（points 变化）才重播。
+  void _startReveal({bool restart = false}) {
+    if (!motionAllowed(context)) {
+      _reveal.value = 1;
+      return;
+    }
+    if (restart) {
+      _reveal.forward(from: 0);
+    } else {
+      _reveal.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _reveal.dispose();
+    super.dispose();
   }
 
   @override
@@ -88,6 +125,7 @@ class _ElevationChartState extends State<ElevationChart> {
       _zoom = 1.0;
       _viewStart = 0.0;
       _notifyZoomChanged();
+      if (_revealStarted) _startReveal(restart: true);
     }
   }
 
@@ -341,17 +379,31 @@ class _ElevationChartState extends State<ElevationChart> {
           children: [
             const Text(
               '海拔剖面',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textMain,
-                letterSpacing: -0.2,
-              ),
+              style: AppText.headline,
             ),
             const Spacer(),
-            Text(
-              '最低 ${minEle.round()} m · 最高 ${maxEle.round()} m',
-              style: const TextStyle(fontSize: 13, color: AppColors.textSub),
+            Text.rich(
+              TextSpan(
+                style: const TextStyle(fontSize: 12.5, color: AppColors.textSub),
+                children: [
+                  const TextSpan(text: '最低 '),
+                  TextSpan(
+                    text: '${minEle.round()} m',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.forest,
+                    ),
+                  ),
+                  const TextSpan(text: '  ·  最高 '),
+                  TextSpan(
+                    text: '${maxEle.round()} m',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.sunriseInk,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -378,6 +430,7 @@ class _ElevationChartState extends State<ElevationChart> {
                   selectedDist: widget.selectedDist,
                   zoom: _zoom,
                   viewStart: _viewStart,
+                  reveal: _reveal,
                 ),
               ),
             ),
@@ -432,7 +485,8 @@ class _ElevationPainter extends CustomPainter {
     this.selectedDist,
     this.zoom = 1.0,
     this.viewStart = 0.0,
-  }) : super(repaint: selectedDist);
+    this.reveal,
+  }) : super(repaint: Listenable.merge([selectedDist, reveal]));
 
   final List<_Sample> samples;
   final double minEle;
@@ -440,6 +494,9 @@ class _ElevationPainter extends CustomPainter {
   final double totalKm;
   final double? userDist;
   final ValueListenable<double?>? selectedDist;
+
+  /// 「描线落墨」进度（0→1），仅驱动重绘，不重建组件。
+  final Animation<double>? reveal;
 
   /// 横向缩放倍数（1 为全览）与可见窗口起点占比。
   final double zoom;
@@ -538,13 +595,22 @@ class _ElevationPainter extends CustomPainter {
     _tickXs.clear();
 
     const labelStyle = TextStyle(
-      fontSize: 11,
+      fontFamily: AppFonts.numeric,
+      fontSize: 12,
       fontWeight: FontWeight.w500,
       color: AppColors.textSub,
+      fontFeatures: [ui.FontFeature.tabularFigures()],
     );
-    TextPainter label(String text) {
+    const endStyle = TextStyle(
+      fontFamily: AppFonts.numeric,
+      fontSize: 13,
+      fontWeight: FontWeight.w700,
+      color: AppColors.forest,
+      fontFeatures: [ui.FontFeature.tabularFigures()],
+    );
+    TextPainter label(String text, {TextStyle style = labelStyle}) {
       return TextPainter(
-        text: TextSpan(text: text, style: labelStyle),
+        text: TextSpan(text: text, style: style),
         textDirection: TextDirection.ltr,
       )..layout();
     }
@@ -568,7 +634,7 @@ class _ElevationPainter extends CustomPainter {
     var guard = 0;
     while (km <= lastKm + 1e-9 && guard++ < 20) {
       final x = _xOf(km * 1000);
-      if (x >= leftPad - 0.5 && x < size.width - 36) {
+      if (x >= leftPad - 0.5 && x < size.width - 42) {
         _tickXs.add(x);
         final tp = label(_tickLabel(km, tickKm));
         _staticLabels.add(tp);
@@ -580,7 +646,7 @@ class _ElevationPainter extends CustomPainter {
     final endLabel = zoom > 1.01
         ? '${endKm.toStringAsFixed(endKm >= 10 ? 1 : 2)}km'
         : '${totalKm.toStringAsFixed(totalKm >= 10 ? 1 : 2)}km';
-    final endTp = label(endLabel);
+    final endTp = label(endLabel, style: endStyle);
     _staticLabels.add(endTp);
     _staticLabelPositions.add(Offset(size.width - endTp.width, size.height - 15));
 
@@ -620,52 +686,105 @@ class _ElevationPainter extends CustomPainter {
     final line = _linePath!;
     final area = _areaPath!;
 
-    // 水平参考线 + X 轴刻度短线
+    // 水平参考线（细虚线）+ 底部基线，降低网格存在感、突出剖面本身
     final gridPaint = Paint()
-      ..color = AppColors.line.withValues(alpha: 0.85)
-      ..strokeWidth = 0.8;
+      ..color = AppColors.line.withValues(alpha: 0.62)
+      ..strokeWidth = 0.8
+      ..style = PaintingStyle.stroke;
+    final basePaint = Paint()
+      ..color = AppColors.line.withValues(alpha: 0.95)
+      ..strokeWidth = 0.9;
     for (var i = 0; i <= 3; i++) {
       final y = topPad + _cacheChartH / 3 * i;
-      canvas.drawLine(Offset(leftPad, y), Offset(size.width, y), gridPaint);
+      if (i == 3) {
+        canvas.drawLine(Offset(leftPad, y), Offset(size.width, y), basePaint);
+      } else {
+        _drawDashedLine(canvas, Offset(leftPad, y), Offset(size.width, y), gridPaint);
+      }
     }
+    // 垂直参考线：对应距离刻度
+    final vGridPaint = Paint()
+      ..color = AppColors.line.withValues(alpha: 0.34)
+      ..strokeWidth = 0.7
+      ..style = PaintingStyle.stroke;
     for (final x in _tickXs) {
-      canvas.drawLine(
-        Offset(x, topPad + _cacheChartH),
-        Offset(x, topPad + _cacheChartH + 4),
-        gridPaint,
-      );
+      if (x > leftPad + 2 && x < size.width - 2) {
+        _drawDashedLine(
+          canvas,
+          Offset(x, topPad),
+          Offset(x, topPad + _cacheChartH),
+          vGridPaint,
+          dash: 2.5,
+          gap: 3.5,
+        );
+      }
     }
     for (var i = 0; i < _staticLabels.length; i++) {
       _staticLabels[i].paint(canvas, _staticLabelPositions[i]);
     }
 
-    // 山体渐变：山脊线往下像被晨光照亮的林线
+    // 等高线配色：低处松林绿、高处日出暖橙，竖向渐变与纵轴海拔一一对应
+    final ramp = AppColors.elevationRamp;
+    final stops = AppColors.elevationStops;
+    final yStops = <double>[
+      for (var i = stops.length - 1; i >= 0; i--) 1.0 - stops[i],
+    ];
+    const fillAlphas = [0.03, 0.15, 0.24, 0.32];
     final fillPaint = Paint()
       ..shader = ui.Gradient.linear(
         Offset(0, topPad),
         Offset(0, topPad + _cacheChartH),
         [
-          AppColors.forestLight.withValues(alpha: 0.34),
-          AppColors.forest.withValues(alpha: 0.16),
-          AppColors.forest.withValues(alpha: 0.02),
+          for (var i = ramp.length - 1; i >= 0; i--)
+            ramp[i].withValues(alpha: fillAlphas[i]),
         ],
-        [0.0, 0.55, 1.0],
+        yStops,
       );
     final linePaint = Paint()
-      ..color = AppColors.forest
+      ..shader = ui.Gradient.linear(
+        Offset(0, topPad),
+        Offset(0, topPad + _cacheChartH),
+        [for (var i = ramp.length - 1; i >= 0; i--) ramp[i]],
+        yStops,
+      )
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.4
+      ..strokeWidth = 2.6
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    final lineShadow = Paint()
+      ..color = AppColors.forestDeep.withValues(alpha: 0.09)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6.5
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round;
 
-    // 放大时把曲线裁剪在绘图区内，避免窗口外的线段画到坐标轴上
+    // 放大时把曲线裁剪在绘图区内，避免窗口外的线段画到坐标轴上；
+    // 入场时再叠加一层随进度推进的裁剪，形成从左到右的「描线落墨」。
+    final sweepT = reveal == null ? 1.0 : reveal!.value.clamp(0.0, 1.0);
+    final sweeping = sweepT < 1.0;
     canvas.save();
     canvas.clipRect(
       Rect.fromLTWH(leftPad, 0, _cacheChartW, topPad + _cacheChartH + 6),
     );
+    if (sweeping) {
+      canvas.clipRect(
+        Rect.fromLTWH(leftPad, 0, _cacheChartW * sweepT, topPad + _cacheChartH + 6),
+      );
+    }
     canvas.drawPath(area, fillPaint);
+    canvas.drawPath(line, lineShadow);
     canvas.drawPath(line, linePaint);
     canvas.restore();
+    if (sweeping && sweepT > 0.02) {
+      // 笔尖落墨：描线行进处的一滴日出橙，与地图游标同色
+      final frac = (_cacheViewStart + sweepT / _cacheZoom).clamp(0.0, 1.0);
+      final tip = Offset(
+        leftPad + _cacheChartW * sweepT,
+        _yOf(_eleAt(frac * _cacheTotalDist)),
+      );
+      canvas.drawCircle(tip, 7.5, Paint()..color = AppColors.sunrise.withValues(alpha: 0.22));
+      canvas.drawCircle(tip, 3.4, Paint()..color = AppColors.sunrise);
+    }
 
     // 我的位置：蓝色竖线 + 圆点（与地图上的定位蓝点一致）
     if (userDist != null && userDist! >= 0 && userDist! <= totalDist) {
@@ -741,6 +860,25 @@ class _ElevationPainter extends CustomPainter {
           size.width,
         );
       }
+    }
+  }
+
+  static void _drawDashedLine(
+    Canvas canvas,
+    Offset a,
+    Offset b,
+    Paint paint, {
+    double dash = 3.0,
+    double gap = 4.0,
+  }) {
+    final total = (b - a).distance;
+    if (total <= 0) return;
+    final dir = (b - a) / total;
+    var pos = 0.0;
+    while (pos < total) {
+      final end = math.min(pos + dash, total);
+      canvas.drawLine(a + dir * pos, a + dir * end, paint);
+      pos = end + gap;
     }
   }
 
@@ -829,6 +967,7 @@ class _ElevationPainter extends CustomPainter {
         oldDelegate.userDist != userDist ||
         oldDelegate.selectedDist != selectedDist ||
         oldDelegate.zoom != zoom ||
-        oldDelegate.viewStart != viewStart;
+        oldDelegate.viewStart != viewStart ||
+        oldDelegate.reveal != reveal;
   }
 }

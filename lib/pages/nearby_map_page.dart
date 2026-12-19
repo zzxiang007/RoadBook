@@ -120,7 +120,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     initialZoom: 12,
     minZoom: 3,
     maxZoom: 18,
-    backgroundColor: const Color(0xFFE8EEE7),
+    backgroundColor: AppColors.paper,
     // 用户拖动/点按地图后不再自动移动视角
     onPointerDown: (_, __) => _userMoved = true,
     onTap: _onMapTap,
@@ -132,10 +132,23 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   final _sheetController = DraggableScrollableController();
   ScrollController? _sheetScroll;
 
-  static List<List<LatLng>> _toLatPaths(NearbyTrack item) => [
-        for (final seg in item.paths)
-          [for (final p in seg) LatLng(p.lat, p.lng)],
-      ];
+  final Expando<List<List<LatLng>>> _latPathsMemo =
+      Expando<List<List<LatLng>>>('rb.nearbyLatPaths');
+  final Expando<({double minLat, double maxLat, double minLng, double maxLng})> _boundsMemo =
+      Expando<({double minLat, double maxLat, double minLng, double maxLng})>('rb.nearbyBounds');
+
+  /// 轨迹点 → 经纬度折线：按 paths 列表实例缓存，分阶段并线与重排序复用同一批 paths 时不再重转。
+  List<List<LatLng>> _toLatPaths(NearbyTrack item) {
+    final paths = item.paths;
+    if (paths.isEmpty) return const [];
+    final cached = _latPathsMemo[paths];
+    if (cached != null) return cached;
+    final out = [
+      for (final seg in paths) [for (final p in seg) LatLng(p.lat, p.lng)],
+    ];
+    _latPathsMemo[paths] = out;
+    return out;
+  }
 
   @override
   void initState() {
@@ -894,6 +907,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     final seq = _seq;
     final picked = _picked!;
     final next = _page + 1;
+    final engine = EngineScope.of(context);
     setState(() {
       _loadingMore = true;
       _loadMoreError = null;
@@ -906,7 +920,6 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       });
       return;
     }
-    final engine = EngineScope.of(context);
     final outcome = await engine.fetchNearby(
       picked.latitude,
       picked.longitude,
@@ -996,16 +1009,25 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   ) {
     final out = <({double minLat, double maxLat, double minLng, double maxLng})>[];
     for (final track in paths) {
-      var minLat = 90.0, maxLat = -90.0, minLng = 180.0, maxLng = -180.0;
-      for (final seg in track) {
-        for (final p in seg) {
-          if (p.latitude < minLat) minLat = p.latitude;
-          if (p.latitude > maxLat) maxLat = p.latitude;
-          if (p.longitude < minLng) minLng = p.longitude;
-          if (p.longitude > maxLng) maxLng = p.longitude;
-        }
+      if (track.isEmpty) {
+        out.add((minLat: 90.0, maxLat: -90.0, minLng: 180.0, maxLng: -180.0));
+        continue;
       }
-      out.add((minLat: minLat, maxLat: maxLat, minLng: minLng, maxLng: maxLng));
+      var b = _boundsMemo[track];
+      if (b == null) {
+        var minLat = 90.0, maxLat = -90.0, minLng = 180.0, maxLng = -180.0;
+        for (final seg in track) {
+          for (final p in seg) {
+            if (p.latitude < minLat) minLat = p.latitude;
+            if (p.latitude > maxLat) maxLat = p.latitude;
+            if (p.longitude < minLng) minLng = p.longitude;
+            if (p.longitude > maxLng) maxLng = p.longitude;
+          }
+        }
+        b = (minLat: minLat, maxLat: maxLat, minLng: minLng, maxLng: maxLng);
+        _boundsMemo[track] = b;
+      }
+      out.add(b);
     }
     return out;
   }
@@ -1724,11 +1746,9 @@ class _ListSheet extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.sheet)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.card)),
         border: const Border(top: BorderSide(color: AppColors.lineSoft, width: 1)),
-        boxShadow: const [
-          BoxShadow(color: Color(0x1A0A3F31), blurRadius: 22, offset: Offset(0, -4)),
-        ],
+        boxShadow: AppShadows.floating,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1919,7 +1939,7 @@ class _LayerChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 日出橙直接配白字对比不足，统一压深一档，激活与未激活都能看清
-    final base = color == AppColors.sunrise ? const Color(0xFFB4531F) : color;
+    final base = color == AppColors.sunrise ? AppColors.sunriseInk : color;
     final fg = active ? Colors.white : base;
     return AppPressable(
       onTap: onTap,
@@ -2039,16 +2059,10 @@ class _NearbyRow extends StatelessWidget {
                         const SizedBox(width: 12),
                         _NearbyStat(icon: AppIcons.date, value: date),
                         const SizedBox(width: 12),
-                        if (item.distanceFromPointKm != null)
-                          _NearbyStat(
-                            icon: AppIcons.myLocation,
-                            value: '距此点 ${formatKm(item.distanceFromPointKm!)}',
-                          )
-                        else
-                          _NearbyStat(
-                            icon: AppIcons.downloads,
-                            value: formatCount(item.downloads),
-                          ),
+                        _NearbyStat(
+                          icon: AppIcons.downloads,
+                          value: formatCount(item.downloads),
+                        ),
                         if (pathsPending) ...[
                           const SizedBox(width: 12),
                           const AlpineLoader(size: 13),
