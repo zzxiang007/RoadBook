@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roadbook/models/track_models.dart';
@@ -5,6 +7,8 @@ import 'package:roadbook/services/auth_store.dart';
 import 'package:roadbook/services/bulu_data_source.dart';
 import 'package:roadbook/services/cached_bulu_engine.dart';
 import 'package:roadbook/services/detail_cache.dart';
+import 'package:roadbook/services/file_json_store.dart';
+import 'package:roadbook/services/nearby_cache.dart';
 import 'package:roadbook/services/search_cache.dart';
 import 'package:roadbook/utils/error_sanitizer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -133,6 +137,11 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     DetailCache.clearMemory();
+    FileJsonStore.debugRootPath = Directory.systemTemp.createTempSync('rb_cache_test_').path;
+    DetailCache.debugRootPath = FileJsonStore.debugRootPath;
+    SearchCache.resetForTest();
+    NearbyCache.resetForTest();
+    DetailCache.resetForTest();
   });
 
   test('错误清洗：加密空壳/HTML/乱码转成可读中文，正常中文保留', () {

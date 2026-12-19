@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track_models.dart';
+import '../utils/app_log.dart';
 
 /// 解码本地缓存的详情 JSON（纯函数，可在后台 Isolate 运行）。
 TrackDetail? decodeTrackDetailCache(String raw) {
@@ -45,6 +46,15 @@ class DetailCache {
   static final Map<String, Future<TrackDetail?>> _inflight = <String, Future<TrackDetail?>>{};
   static final Map<String, Future<void>> _writeChains = <String, Future<void>>{};
   static Directory? _dir;
+  static Future<void>? _indexLoad;
+  static Future<void> _indexChain = Future<void>.value();
+  static bool _flushQueued = false;
+  static final Set<String> _pendingDrop = <String>{};
+  static bool _indexLoaded = false;
+
+  /// 测试用缓存根目录覆盖；为空时使用应用支持目录。
+  @visibleForTesting
+  static String? debugRootPath;
 
   /// 已落盘的 href 集合（启动时从索引恢复），供列表同步判断“已缓存”。
   static final Set<String> _known = <String>{};
@@ -59,39 +69,43 @@ class DetailCache {
   static bool isCached(String href) => _mem.containsKey(href) || _known.contains(href);
 
   /// 启动时载入缓存索引（只读 href 列表，不解析轨迹内容）。
-  static Future<void> warmIndex() async {
+  static Future<void> warmIndex() => _ensureIndexLoaded();
+
+  static Future<void> _ensureIndexLoaded() async {
+    if (_indexLoaded) return;
+    final running = _indexLoad;
+    if (running != null) return running;
+    final fut = _loadIndex();
+    _indexLoad = fut;
     try {
-      final dir = await _cacheDir();
-      final indexFile = File('${dir.path}${Platform.pathSeparator}index.json');
-      if (!await indexFile.exists()) return;
-      final decoded = jsonDecode(await indexFile.readAsString());
-      if (decoded is List) {
-        final before = _known.length;
-        for (final e in decoded) {
-          final href = e.toString();
-          if (href.isNotEmpty) _known.add(href);
-        }
-        if (_known.length != before) revision.value++;
-      }
-    } catch (_) {}
+      await fut;
+    } finally {
+      _indexLoad = null;
+    }
   }
 
-  /// 所有已缓存轨迹的 href（按最近使用从旧到新），用于离线加载全部本地轨迹。
-  static Future<List<String>> allCachedHrefs() async {
-    await warmIndex();
+  static Future<void> _loadIndex() async {
     try {
       final dir = await _cacheDir();
       final indexFile = File('${dir.path}${Platform.pathSeparator}index.json');
       if (await indexFile.exists()) {
         final decoded = jsonDecode(await indexFile.readAsString());
         if (decoded is List) {
-          return [
-            for (final e in decoded)
-              if (e.toString().isNotEmpty) e.toString(),
-          ];
+          final before = _known.length;
+          for (final e in decoded) {
+            final href = e.toString();
+            if (href.isNotEmpty) _known.add(href);
+          }
+          if (_known.length != before) revision.value++;
         }
       }
+      _indexLoaded = true;
     } catch (_) {}
+  }
+
+  /// 所有已缓存轨迹的 href（按最近使用从旧到新），用于离线加载全部本地轨迹。
+  static Future<List<String>> allCachedHrefs() async {
+    await _ensureIndexLoaded();
     return _known.toList();
   }
 
@@ -123,7 +137,8 @@ class DetailCache {
   static Future<Directory> _cacheDir() async {
     final cached = _dir;
     if (cached != null) return cached;
-    final base = await getApplicationSupportDirectory();
+    final root = debugRootPath;
+    final base = root != null ? Directory(root) : await getApplicationSupportDirectory();
     final dir = Directory('${base.path}${Platform.pathSeparator}track_cache');
     if (!await dir.exists()) await dir.create(recursive: true);
     return _dir = dir;
@@ -217,30 +232,58 @@ class DetailCache {
       }
       await file.writeAsString(raw, flush: true);
       await _touchIndex(dir, href);
-    } catch (_) {}
+    } catch (e) {
+      AppLog.w('DetailCache', 'persist $href failed', e);
+    }
   }
 
-  /// 维护最近使用顺序，超出上限时删除最旧文件。
+  /// 维护最近使用顺序（内存索引），超出上限时删除最旧文件；索引落盘串行合并。
   static Future<void> _touchIndex(Directory dir, String href) async {
-    try {
-      final indexFile = File('${dir.path}${Platform.pathSeparator}index.json');
-      var list = <String>[];
-      if (await indexFile.exists()) {
-        final decoded = jsonDecode(await indexFile.readAsString());
-        if (decoded is List) list = decoded.map((e) => e.toString()).toList();
+    await _ensureIndexLoaded();
+    _known.remove(href);
+    _known.add(href);
+    final drop = <String>[];
+    while (_known.length > _maxEntries) {
+      final oldest = _known.first;
+      _known.remove(oldest);
+      drop.add(oldest);
+    }
+    await _scheduleIndexFlush(dir, drop);
+  }
+
+  /// 索引写盘队列：并发保存各自只改内存索引，落盘永远是完整快照、不会互相覆盖丢条目；
+  /// 连续多次保存只保留一条排队中的 flush，开始写入时再拍当前快照，批量缓存时写盘次数大幅减少。
+  static Future<void> _scheduleIndexFlush(Directory dir, List<String> drop) {
+    _pendingDrop.addAll(drop);
+    if (_flushQueued) return _indexChain;
+    _flushQueued = true;
+    final next = _indexChain.then((_) async {
+      _flushQueued = false;
+      final drops = _pendingDrop.toList();
+      _pendingDrop.clear();
+      try {
+        final indexFile = File('${dir.path}${Platform.pathSeparator}index.json');
+        await _atomicWrite(indexFile, jsonEncode(_known.toList()));
+        for (final d in drops) {
+          _mem.remove(d);
+          if (_known.contains(d)) continue;
+          final f = File('${dir.path}${Platform.pathSeparator}${_fileName(d)}');
+          try {
+            if (await f.exists()) await f.delete();
+          } catch (_) {}
+        }
+      } catch (e) {
+        AppLog.w('DetailCache', 'flush index failed', e);
       }
-      list.remove(href);
-      list.add(href);
-      _known.add(href);
-      while (list.length > _maxEntries) {
-        final drop = list.removeAt(0);
-        final f = File('${dir.path}${Platform.pathSeparator}${_fileName(drop)}');
-        if (await f.exists()) await f.delete();
-        _mem.remove(drop);
-        _known.remove(drop);
-      }
-      await indexFile.writeAsString(jsonEncode(list), flush: true);
-    } catch (_) {}
+    });
+    _indexChain = next;
+    return next;
+  }
+
+  static Future<void> _atomicWrite(File target, String content) async {
+    final tmp = File('${target.path}.tmp');
+    await tmp.writeAsString(content, flush: true);
+    await tmp.rename(target.path);
   }
 
   static void clearMemory() => _mem.clear();
@@ -264,17 +307,14 @@ class DetailCache {
       final pending = _writeChains[href];
       if (pending != null) await pending.catchError((_) {});
       final dir = await _cacheDir();
+      await _ensureIndexLoaded();
+      _known.remove(href);
       final f = File('${dir.path}${Platform.pathSeparator}${_fileName(href)}');
       if (await f.exists()) await f.delete();
-      final indexFile = File('${dir.path}${Platform.pathSeparator}index.json');
-      if (await indexFile.exists()) {
-        final decoded = jsonDecode(await indexFile.readAsString());
-        if (decoded is List) {
-          final list = decoded.map((e) => e.toString()).toList()..remove(href);
-          await indexFile.writeAsString(jsonEncode(list), flush: true);
-        }
-      }
-    } catch (_) {}
+      await _scheduleIndexFlush(dir, const []);
+    } catch (e) {
+      AppLog.w('DetailCache', 'remove $href failed', e);
+    }
   }
 
   /// 已缓存轨迹数量与占用字节数。
@@ -306,6 +346,7 @@ class DetailCache {
       await Future.wait(
         _writeChains.values.map((f) => f.catchError((_) {})),
       );
+      await _indexChain.catchError((_) {});
       final dir = await _cacheDir();
       await for (final e in dir.list()) {
         if (e is File) {
@@ -314,6 +355,25 @@ class DetailCache {
           } catch (_) {}
         }
       }
-    } catch (_) {}
+      _indexLoaded = true;
+      await _scheduleIndexFlush(dir, const []);
+    } catch (e) {
+      AppLog.w('DetailCache', 'clear failed', e);
+    }
+  }
+
+  @visibleForTesting
+  static void resetForTest() {
+    _mem.clear();
+    _known.clear();
+    _inflight.clear();
+    _writeChains.clear();
+    _indexChain = Future<void>.value();
+    _flushQueued = false;
+    _pendingDrop.clear();
+    _indexLoad = null;
+    _indexLoaded = false;
+    _dir = null;
+    revision.value++;
   }
 }

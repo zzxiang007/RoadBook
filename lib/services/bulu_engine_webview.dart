@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../models/track_models.dart';
+import '../utils/app_log.dart';
 import '../utils/error_sanitizer.dart';
 import '../utils/geo.dart';
 import 'bulu_data_source.dart';
@@ -1376,7 +1377,8 @@ class WebViewBuluEngine implements BuluDataSource {
       final v = jsonDecode(raw);
       if (v is Map) return Map<String, dynamic>.from(v);
       return null;
-    } catch (_) {
+    } catch (e) {
+      AppLog.w('WebViewEngine', 'async js result decode failed', e);
       return null;
     }
   }
@@ -1407,7 +1409,8 @@ class WebViewBuluEngine implements BuluDataSource {
 ''';
     try {
       await c.runJavaScript(wrapped);
-    } catch (_) {
+    } catch (e) {
+      AppLog.w('WebViewEngine', 'async js inject failed', e);
       return null;
     }
 

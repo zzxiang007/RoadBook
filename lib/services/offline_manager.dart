@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/track_models.dart';
+import '../utils/app_log.dart';
 import 'bulu_data_source.dart';
 import 'contour_service.dart';
 import 'detail_cache.dart';
@@ -376,6 +377,7 @@ class OfflineManager {
         try {
           result = await _run(job);
         } catch (e) {
+          AppLog.e('OfflineManager', 'job ${job.href} failed', e);
           result = const OfflineRunResult(error: '离线缓存失败，请稍后重试');
         }
         _jobs.remove(job.href);

@@ -228,6 +228,70 @@ class OffTrackAlertGate {
   void reset() => _alerted = false;
 }
 
+/// 拐弯预告缓存：定位每秒刷新时避免重复全量采样。
+/// 同一轨迹列表上按 5 米桶复用 [nextTurnHint]、2 米桶复用 [turnAlertKey]，
+/// 预告距离按当前位置相对桶锚点的位移修正。
+class TurnHintCache {
+  static const double _hintBucketMeters = 5.0;
+  static const double _alertBucketMeters = 2.0;
+
+  List<TrackPoint>? _hintPoints;
+  double _hintAnchor = 0;
+  int _hintBucket = 0;
+  TurnHint? _hint;
+  bool _hintValid = false;
+
+  List<TrackPoint>? _alertPoints;
+  int _alertBucket = 0;
+  int? _alertKey;
+  bool _alertValid = false;
+
+  /// 实际计算次数（测试验证缓存命中用）。
+  int hintComputations = 0;
+
+  /// 实际计算次数（测试验证缓存命中用）。
+  int alertComputations = 0;
+
+  TurnHint? hintAt(List<TrackPoint> points, double fromDistance) {
+    if (fromDistance.isNaN || fromDistance.isInfinite) return null;
+    if (!identical(points, _hintPoints)) {
+      _hintPoints = points;
+      _hintValid = false;
+    }
+    final bucket = (fromDistance / _hintBucketMeters).floor();
+    if (!_hintValid || bucket != _hintBucket) {
+      _hintAnchor = bucket * _hintBucketMeters;
+      _hint = nextTurnHint(points, _hintAnchor);
+      _hintBucket = bucket;
+      _hintValid = true;
+      hintComputations++;
+    }
+    final base = _hint;
+    if (base == null) return null;
+    final delta = fromDistance - _hintAnchor;
+    return TurnHint(
+      distanceMeters: math.max(0, base.distanceMeters - delta),
+      left: base.left,
+    );
+  }
+
+  int? alertKeyAt(List<TrackPoint> points, double fromDistance) {
+    if (fromDistance.isNaN || fromDistance.isInfinite) return null;
+    if (!identical(points, _alertPoints)) {
+      _alertPoints = points;
+      _alertValid = false;
+    }
+    final bucket = (fromDistance / _alertBucketMeters).floor();
+    if (!_alertValid || bucket != _alertBucket) {
+      _alertKey = turnAlertKey(points, bucket * _alertBucketMeters);
+      _alertBucket = bucket;
+      _alertValid = true;
+      alertComputations++;
+    }
+    return _alertKey;
+  }
+}
+
 /// 按最小间距贪心抽稀标记点，避免低缩放下挤成一团。
 List<TrackMarker> thinMarkers(
   List<TrackMarker> markers,

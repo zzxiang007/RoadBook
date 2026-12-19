@@ -1,8 +1,10 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track_models.dart';
+import 'file_json_store.dart';
 
 /// 一条搜索结果页缓存。
 class CachedSearch {
@@ -20,13 +22,15 @@ class CachedSearch {
   bool get isFresh => age >= Duration.zero && age < SearchCache.freshAge;
 }
 
-/// 搜索结果本地缓存（内存 + SharedPreferences 持久化）。
+/// 搜索结果本地缓存（内存 LRU + 文件持久化）。
 ///
 /// 内存层同步可读（`peek`），用于搜索时零等待展示上次结果；
 /// 持久化层在冷启动时秒开首页城市热门。按“关键词 + 页码”分开缓存。
 class SearchCache {
-  // v2：旧缓存缺少发布日期/下载量字段，升级前缀让旧缓存自然失效
+  // 旧版把结果 JSON 直接写进 SharedPreferences，冷启动会整包解析拖慢启动；
+  // 现改为每页一个文件，前缀仅用于迁移旧数据。
   static const _prefix = 'rb.search.v2.';
+  static const _maxEntries = 24;
   static const _maxAge = Duration(days: 3);
   static const _cityKey = 'rb.last_city';
   static const _cityTimeKey = 'rb.last_city.time';
@@ -37,13 +41,11 @@ class SearchCache {
   /// 城市定位结果的有效时长；有效期内启动不再联网定位。
   static const Duration cityFreshAge = Duration(hours: 12);
 
+  static final FileJsonStore _store = FileJsonStore('search_cache', maxEntries: _maxEntries);
   static final Map<String, CachedSearch> _mem = {};
 
   static String _cacheKey(String keyword, int page) =>
       page <= 1 ? keyword : '$keyword#$page';
-
-  static String _shareKey(String keyword, int page) =>
-      '$_prefix${page <= 1 ? keyword : '$keyword#$page'}';
 
   // ---------------------------------------------------------------- 内存层
 
@@ -54,10 +56,16 @@ class SearchCache {
   /// 清空内存层（测试模拟冷启动用；不影响持久化缓存）。
   static void clearMemory() => _mem.clear();
 
+  @visibleForTesting
+  static void resetForTest() {
+    _mem.clear();
+    _store.resetForTest();
+  }
+
   static void _putMem(String keyword, int page, CachedSearch entry) {
     _mem[_cacheKey(keyword, page)] = entry;
     // 控制内存占用：只保留最近 24 页结果
-    if (_mem.length > 24) {
+    if (_mem.length > _maxEntries) {
       final oldest = _mem.entries.reduce((a, b) => a.value.savedAt.isBefore(b.value.savedAt) ? a : b);
       _mem.remove(oldest.key);
     }
@@ -75,14 +83,23 @@ class SearchCache {
     final mem = _mem[_cacheKey(keyword, page)];
     if (mem != null && (allowExpired || mem.age <= _maxAge)) return mem;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = _shareKey(keyword, page);
-      final raw = prefs.getString(key);
+      final key = _cacheKey(keyword, page);
+      String? raw;
+      int? savedMs;
+      final disk = await _store.read(key);
+      if (disk != null) {
+        raw = disk.value;
+        savedMs = disk.at;
+      } else {
+        final legacy = await _readLegacy(key);
+        if (legacy != null) {
+          raw = legacy.$1;
+          savedMs = legacy.$2;
+          await _store.write(key, raw, at: savedMs);
+        }
+      }
       if (raw == null) return null;
-      final ts = prefs.getInt('$key.time');
-      final savedAt = ts == null
-          ? DateTime.now()
-          : DateTime.fromMillisecondsSinceEpoch(ts);
+      final savedAt = DateTime.fromMillisecondsSinceEpoch(savedMs ?? DateTime.now().millisecondsSinceEpoch);
       final age = DateTime.now().difference(savedAt);
       if (!allowExpired && (age > _maxAge || age.inSeconds < -60)) return null;
 
@@ -132,15 +149,49 @@ class SearchCache {
       CachedSearch(items: List.unmodifiable(items), hasMore: hasMore, savedAt: now),
     );
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = _shareKey(keyword, page);
       final raw = jsonEncode({
         'hasMore': hasMore,
         'items': [for (final e in items) e.toJson()],
       });
-      await prefs.setString(key, raw);
-      await prefs.setInt('$key.time', now.millisecondsSinceEpoch);
+      await _store.write(_cacheKey(keyword, page), raw, at: now.millisecondsSinceEpoch);
     } catch (_) {}
+  }
+
+  /// 一次性把旧版 SharedPreferences 里的搜索缓存迁入文件并清理，缩小 prefs 体积。
+  static Future<void> migrateLegacyPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final legacyKeys = prefs
+          .getKeys()
+          .where((k) => k.startsWith(_prefix) && !k.endsWith('.time'))
+          .toList();
+      for (final shareKey in legacyKeys) {
+        final raw = prefs.getString(shareKey);
+        final ts = prefs.getInt('$shareKey.time') ?? DateTime.now().millisecondsSinceEpoch;
+        final key = shareKey.substring(_prefix.length);
+        if (raw != null && key.isNotEmpty) {
+          await _store.write(key, raw, at: ts);
+        }
+        await prefs.remove(shareKey);
+        await prefs.remove('$shareKey.time');
+      }
+    } catch (_) {}
+  }
+
+  /// 旧版存在 SharedPreferences 里的单页结果：读出后迁移并释放旧 key。
+  static Future<(String, int)?> _readLegacy(String key) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final shareKey = '$_prefix$key';
+      final raw = prefs.getString(shareKey);
+      if (raw == null) return null;
+      final ts = prefs.getInt('$shareKey.time') ?? DateTime.now().millisecondsSinceEpoch;
+      await prefs.remove(shareKey);
+      await prefs.remove('$shareKey.time');
+      return (raw, ts);
+    } catch (_) {
+      return null;
+    }
   }
 
   // ---------------------------------------------------------------- 兼容旧 API

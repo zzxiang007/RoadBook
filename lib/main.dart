@@ -19,7 +19,9 @@ import 'services/favorites_store.dart';
 import 'services/local_track_import.dart';
 import 'services/map_tile_cache.dart';
 import 'services/native_bridge.dart';
+import 'services/nearby_cache.dart';
 import 'services/offline_manager.dart';
+import 'services/search_cache.dart';
 import 'services/session_store.dart';
 import 'services/track_link_parser.dart';
 import 'theme.dart';
@@ -65,6 +67,8 @@ Future<void> main() async {
   // 保证任何时候点开应用都能立刻看到首屏。
   unawaited(MapTileCache.init());
   unawaited(DetailCache.warmIndex().then((_) => OfflineManager.init()));
+  // 旧版搜索/附近缓存存在 SharedPreferences 里，首帧后迁入文件缓存并清理，缩小 prefs 体积
+  unawaited(SearchCache.migrateLegacyPrefs().then((_) => NearbyCache.migrateLegacyPrefs()));
   final restoreDetail = await restoreFuture;
   await authFuture;
   await favoritesFuture;

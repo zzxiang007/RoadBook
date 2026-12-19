@@ -1,9 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roadbook/models/track_models.dart';
-import 'package:roadbook/services/bulu_data_source.dart';
 import 'package:roadbook/services/bulu_engine_demo.dart';
 import 'package:roadbook/services/cached_bulu_engine.dart';
 import 'package:roadbook/services/engine_parsers.dart';
+import 'package:roadbook/services/file_json_store.dart';
 import 'package:roadbook/services/nearby_cache.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -59,6 +61,8 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    FileJsonStore.debugRootPath = Directory.systemTemp.createTempSync('rb_nearby_test_').path;
+    NearbyCache.resetForTest();
   });
 
   test('parseNearbyPathsPayload：解析分段折线并丢弃无效点', () {
