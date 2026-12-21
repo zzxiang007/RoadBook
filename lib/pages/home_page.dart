@@ -63,8 +63,8 @@ class _HomePageState extends State<HomePage> {
   bool _loadingMore = false;
   ApiErrorInfo? _loadMoreError;
 
-  // 城市热门（自动定位当前城市）
-  String _city = '武汉';
+  // 城市热门（自动定位当前城市）；定位未完成时不预设城市，先展示通用热门
+  String _city = '';
   bool _cityConfirmed = false;
   bool _loadingCity = true;
 
@@ -210,7 +210,7 @@ class _HomePageState extends State<HomePage> {
           padding: const EdgeInsets.only(top: 8),
           child: Text(
             '${launch.message ?? ''}\n\n登录成功后自动刷新。',
-            style: const TextStyle(fontSize: 13),
+            style: AppText.bodySmall,
           ),
         ),
         actions: [
@@ -715,15 +715,9 @@ class _HomePageState extends State<HomePage> {
               centerTitle: false,
               expandedTitleScale: 1.45,
               titlePadding: const EdgeInsetsDirectional.only(start: 20, bottom: 14, end: 96),
-              title: const Text(
+              title: Text(
                 '找轨迹',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.6,
-                  color: AppColors.snow,
-                  height: 1.1,
-                ),
+                style: AppText.title.copyWith(letterSpacing: 1.6, color: AppColors.snow, height: 1.1),
               ),
               background: Stack(
                 fit: StackFit.expand,
@@ -747,24 +741,22 @@ class _HomePageState extends State<HomePage> {
                               child: Container(
                                 width: 5,
                                 height: 5,
-                                decoration: const BoxDecoration(
+                                decoration: BoxDecoration(
                                   color: AppColors.sunrise,
                                   shape: BoxShape.circle,
                                   boxShadow: [
-                                    BoxShadow(color: Color(0x99F59B52), blurRadius: 6),
+                                    BoxShadow(
+                                      color: AppArt.sunGlow.withValues(alpha: 0.6),
+                                      blurRadius: 6,
+                                    ),
                                   ],
                                 ),
                               ),
                             ),
                             const SizedBox(width: 7),
-                            const Text(
+                            Text(
                               '高山 · 森林 · 旷野',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 2.4,
-                                color: AppColors.mossSoft,
-                              ),
+                              style: AppText.label.copyWith(letterSpacing: 2.4, color: AppColors.mossSoft),
                             ),
                           ],
                         ),
@@ -845,8 +837,8 @@ class _HomePageState extends State<HomePage> {
                     icon: AppIcons.importTrack,
                     color: AppColors.forest,
                     label: '导入',
-                    subtitle: '支持GPX,KML',
-                    semanticLabel: '导入 GPX,KML',
+                    subtitle: '支持 GPX / KML',
+                    semanticLabel: '导入 GPX / KML',
                     onTap: _importLocalTrack,
                   ),
                 ),
@@ -952,14 +944,9 @@ class _HomePageState extends State<HomePage> {
                 color: AppColors.forest,
                 borderRadius: BorderRadius.circular(AppRadius.control),
               ),
-              child: const Text(
+              child: Text(
                 '搜索',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
-                  color: AppColors.snow,
-                ),
+                style: AppText.label.copyWith(letterSpacing: 0.3, color: AppColors.snow),
               ),
             ),
           ),
@@ -991,7 +978,7 @@ class _HomePageState extends State<HomePage> {
         onPressed: _handleLogin,
         child: Text(
           _authKnown ? '未登录' : '登录',
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.snow),
+          style: AppText.headline.copyWith(color: AppColors.snow),
         ),
       );
     }
@@ -1045,12 +1032,7 @@ class _HomePageState extends State<HomePage> {
                   name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.1,
-                    color: AppColors.snow,
-                  ),
+                  style: AppText.headline.copyWith(letterSpacing: -0.1, color: AppColors.snow),
                 ),
               ),
             ],
@@ -1108,15 +1090,10 @@ class _HomePageState extends State<HomePage> {
               children: [
                 const AlpineRidgeGlyph(size: 18),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text(
                     '搜索结果',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.2,
-                      color: AppColors.textMain,
-                    ),
+                    style: AppText.title.copyWith(letterSpacing: 0.2, color: AppColors.ink),
                   ),
                 ),
                 if (!isHot)
@@ -1124,11 +1101,11 @@ class _HomePageState extends State<HomePage> {
                     onTap: () => _runSearch(keyword: '$_city$_defaultKeyword'),
                     semanticLabel: '返回热门',
                     borderRadius: BorderRadius.circular(8),
-                    child: const Padding(
+                    child: Padding(
                       padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                       child: Text(
                         '返回热门',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.tint),
+                        style: AppText.headline.copyWith(color: AppColors.forest),
                       ),
                     ),
                   ),
@@ -1174,12 +1151,7 @@ class _HomePageState extends State<HomePage> {
                   note,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.2,
-                    color: AppColors.textMain,
-                  ),
+                  style: AppText.title.copyWith(letterSpacing: 0.2, color: AppColors.ink),
                 ),
               ),
               if (!isHot)
@@ -1187,11 +1159,11 @@ class _HomePageState extends State<HomePage> {
                   onTap: () => _runSearch(keyword: '$_city$_defaultKeyword'),
                   semanticLabel: '返回热门',
                   borderRadius: BorderRadius.circular(8),
-                  child: const Padding(
+                  child: Padding(
                     padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                     child: Text(
                       '返回热门',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.tint),
+                      style: AppText.headline.copyWith(color: AppColors.forest),
                     ),
                   ),
                 )
@@ -1205,12 +1177,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   child: Text(
                     '共 ${list.length}${_hasMore ? '+' : ''} 条',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.forest,
-                      letterSpacing: 0.1,
-                    ),
+                    style: AppText.label.copyWith(color: AppColors.forest, letterSpacing: 0.1),
                   ),
                 ),
             ],
@@ -1261,20 +1228,20 @@ class _HomePageState extends State<HomePage> {
                               Text(
                                 _loadMoreError!.message,
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 12.5, color: AppColors.danger),
+                                style: AppText.bodySmall.copyWith(color: AppColors.danger),
                               ),
                               if (_loadMoreError!.canRetry) ...[
                                 const SizedBox(height: 4),
                                 TextButton(
                                   onPressed: _loadMore,
-                                  child: const Text('重试', style: TextStyle(fontSize: 15)),
+                                  child: const Text('重试', style: AppText.body),
                                 ),
                               ],
                             ],
                           )
                         : TextButton(
                             onPressed: _loadMore,
-                            child: const Text('加载更多', style: TextStyle(fontSize: 15)),
+                            child: const Text('加载更多', style: AppText.body),
                           ))),
           ),
         ),
@@ -1323,12 +1290,7 @@ class _HomePageState extends State<HomePage> {
                     '离线可用 · ${items.length} 条',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.2,
-                      color: AppColors.textMain,
-                    ),
+                    style: AppText.title.copyWith(letterSpacing: 0.2, color: AppColors.ink),
                   ),
                 ),
               ],
@@ -1383,11 +1345,7 @@ class _HomeSearchField extends StatelessWidget {
       focusNode: focusNode,
       textInputAction: TextInputAction.search,
       onSubmitted: onSubmitted,
-      style: const TextStyle(
-        fontSize: 15,
-        color: AppColors.textMain,
-        letterSpacing: -0.2,
-      ),
+      style: AppText.body.copyWith(color: AppColors.ink, letterSpacing: -0.2),
       cursorColor: AppColors.forest,
       cursorWidth: 1.6,
       decoration: InputDecoration(
@@ -1397,7 +1355,7 @@ class _HomeSearchField extends StatelessWidget {
         focusedBorder: InputBorder.none,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         hintText: hint,
-        hintStyle: const TextStyle(fontSize: 15, color: AppColors.textTertiary),
+        hintStyle: AppText.body.copyWith(color: AppColors.inkTertiary),
         prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 38),
         prefixIcon: const Padding(
           padding: EdgeInsets.only(left: 10, right: 6),
@@ -1419,7 +1377,7 @@ class _HomeSearchField extends StatelessWidget {
                   semanticLabel: '清空搜索',
                   child: const Padding(
                     padding: EdgeInsets.all(7),
-                    child: Icon(AppIcons.close, size: 16, color: AppColors.textTertiary),
+                    child: Icon(AppIcons.close, size: 16, color: AppColors.inkTertiary),
                   ),
                 ),
               ),
@@ -1449,16 +1407,12 @@ class _OfflineBanner extends StatelessWidget {
         children: [
           const Icon(AppIcons.wifiOff, size: 15, color: AppColors.forest),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
               '山里没信号，先看离线轨迹',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppColors.forest,
-              ),
+              style: AppText.label.copyWith(color: AppColors.forest),
             ),
           ),
           AppPressable(
@@ -1466,20 +1420,16 @@ class _OfflineBanner extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
             pressedScale: 0.95,
             semanticLabel: '重试联网',
-            child: const Padding(
+            child: Padding(
               padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(AppIcons.refresh, size: 13, color: AppColors.tint),
+                  Icon(AppIcons.refresh, size: 13, color: AppColors.forest),
                   SizedBox(width: 3),
                   Text(
                     '重试',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.tint,
-                    ),
+                    style: AppText.label.copyWith(color: AppColors.forest),
                   ),
                 ],
               ),
@@ -1541,13 +1491,7 @@ class _QuickAction extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textMain,
-                letterSpacing: 0.1,
-                height: 1.15,
-              ),
+              style: AppText.headline.copyWith(color: AppColors.ink, letterSpacing: 0.1, height: 1.15),
             ),
             const SizedBox(height: 3),
             FittedBox(
@@ -1556,12 +1500,7 @@ class _QuickAction extends StatelessWidget {
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.textSub,
-                  height: 1.15,
-                ),
+                style: AppText.caption.copyWith(color: AppColors.inkSub, height: 1.15),
               ),
             ),
           ],

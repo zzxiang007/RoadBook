@@ -8,7 +8,12 @@ String formatMeters(double meters) => '${meters.round()} m';
 
 String formatDuration(Duration? d) {
   if (d == null) return '--';
-  return '${d.inHours}:${two(d.inMinutes % 60)}';
+  final minutes = d.inMinutes;
+  if (minutes < 1) return '不足 1 分';
+  if (minutes < 60) return '$minutes 分';
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  return m == 0 ? '$h 小时' : '$h 小时 $m 分';
 }
 
 String two(int n) => n.toString().padLeft(2, '0');

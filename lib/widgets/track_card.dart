@@ -18,6 +18,8 @@ class TrackCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 标题固定两行高度：单行标题也占满两行，列表卡片高度保持一致
+    final titleHeight = MediaQuery.textScalerOf(context).scale(15) * 1.32 * 2 + 1;
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.card),
@@ -40,19 +42,13 @@ class TrackCard extends StatelessWidget {
                 children: [
                   // 固定两行高度：单行标题也占满两行，列表卡片高度保持一致
                   SizedBox(
-                    height: 41,
+                    height: titleHeight,
                     child: Text(
-                      item.cleanTitle,
+                      item.displayTitle,
                       maxLines: 2,
                       softWrap: true,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textMain,
-                        height: 1.32,
-                        letterSpacing: -0.1,
-                      ),
+                      style: AppText.headline.copyWith(color: AppColors.ink, height: 1.32, letterSpacing: -0.1),
                     ),
                   ),
                   const SizedBox(height: 5),
@@ -63,9 +59,9 @@ class TrackCard extends StatelessWidget {
                           formatKm(item.distanceKm!),
                           style: AppText.metricSmall.copyWith(color: AppColors.forest),
                         ),
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.symmetric(horizontal: 5),
-                          child: Text('·', style: TextStyle(color: AppColors.textTertiary, fontSize: 13)),
+                          child: Text('·', style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary)),
                         ),
                       ],
                       Expanded(
@@ -75,7 +71,7 @@ class TrackCard extends StatelessWidget {
                               : item.typeLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.textSub),
+                          style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
                         ),
                       ),
                     ],
@@ -218,11 +214,7 @@ class _MiniStat extends StatelessWidget {
         const SizedBox(width: 3),
         Text(
           value,
-          style: AppText.metricSmall.copyWith(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: AppColors.textSub,
-          ),
+          style: AppText.metricSmall.copyWith(color: AppColors.inkSub),
         ),
       ],
     );

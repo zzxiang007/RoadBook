@@ -58,7 +58,7 @@ class _ActionButton extends StatelessWidget {
     final Color border;
     if (disabled) {
       bg = AppColors.surfaceAlt;
-      fg = AppColors.textTertiary;
+      fg = AppColors.inkTertiary;
       border = AppColors.line;
     } else {
       bg = AppColors.surface;
@@ -88,52 +88,39 @@ class _ActionButton extends StatelessWidget {
   }
 }
 
-/// 导出结果弹层里的操作按钮：分享文件 / 复制路径。
+/// 导出结果弹层里的主操作按钮（分享文件）。
 class _ExportActionButton extends StatelessWidget {
   const _ExportActionButton({
     required this.icon,
     required this.label,
     required this.onTap,
-    this.primary = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  final bool primary;
 
   @override
   Widget build(BuildContext context) {
-    final fg = primary ? AppColors.snow : AppColors.forest;
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       pressedScale: 0.97,
       child: Container(
-        height: 46,
+        height: 48,
         decoration: BoxDecoration(
-          color: primary
-              ? AppColors.forest
-              : AppColors.forest.withValues(alpha: 0.10),
+          color: AppColors.forest,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: primary
-                ? AppColors.forest
-                : AppColors.forest.withValues(alpha: 0.16),
-          ),
+          border: Border.all(color: AppColors.forest),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 17, color: fg),
+            Icon(icon, size: 17, color: AppColors.snow),
             const SizedBox(width: 6),
             Text(
               label,
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w600,
-                color: fg,
-              ),
+              style: AppText.headline.copyWith(color: AppColors.snow),
             ),
           ],
         ),
@@ -169,14 +156,9 @@ class _PhotoStrip extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              const Text(
+              Text(
                 '照片',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textMain,
-                  letterSpacing: -0.2,
-                ),
+                style: AppText.headline,
               ),
               const Spacer(),
               Text('${images.length} 张', style: AppText.caption),
@@ -200,7 +182,7 @@ class _PhotoStrip extends StatelessWidget {
                   child: Container(
                     width: 160,
                     height: 124,
-                    color: AppColors.fill,
+                    color: AppColors.surfaceAlt,
                     child: Image(
                       image: PhotoImageProvider(images[i], decodeWidth: 480),
                       fit: BoxFit.cover,
@@ -334,25 +316,21 @@ class _GalleryPageState extends State<_GalleryPage> {
                     iconSize: 22,
                     iconColor: Colors.white,
                     tooltip: '返回',
-                    tint: const Color(0x33FFFFFF),
-                    borderColor: const Color(0x33FFFFFF),
+                    tint: AppColors.snow.withValues(alpha: 0.2),
+                    borderColor: AppColors.snow.withValues(alpha: 0.2),
                     shadow: false,
                     onTap: () => Navigator.of(context).pop(),
                   ),
                   const Spacer(),
                   GlassSurface(
                     borderRadius: BorderRadius.circular(16),
-                    tint: const Color(0x33FFFFFF),
-                    borderColor: const Color(0x2EFFFFFF),
+                    tint: AppColors.snow.withValues(alpha: 0.2),
+                    borderColor: AppColors.snow.withValues(alpha: 0.18),
                     shadow: false,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                     child: Text(
                       '${_current + 1} / ${widget.images.length}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
+                      style: AppText.body.copyWith(color: Colors.white),
                     ),
                   ),
                 ],
@@ -384,15 +362,9 @@ class _WeatherCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 2),
             child: Row(
               children: [
-                const Icon(AppIcons.partlyCloudy, size: 14, color: AppColors.sunrise),
-                const SizedBox(width: 5),
-                const Text(
+                Text(
                   '起点天气',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textSub,
-                  ),
+                  style: AppText.headline,
                 ),
                 const Spacer(),
                 const Text('未来 7 天', style: AppText.caption),
@@ -422,69 +394,48 @@ class _WeatherCard extends StatelessWidget {
   }
 }
 
-/// 单日天气：固定各元素高度，保证 7 列逐行对齐。
+/// 单日天气：按文字缩放计算各元素高度，保证 7 列逐行对齐。
 class _WeatherDay extends StatelessWidget {
   const _WeatherDay({required this.d});
 
   final DayWeather d;
 
-  ({IconData icon, Color color}) get _glyph {
-    final c = d.code;
-    if (c == 0 || c == 1) return (icon: AppIcons.sunny, color: const Color(0xFFF5A623));
-    if (c == 2) return (icon: AppIcons.partlyCloudy, color: const Color(0xFFF5A623));
-    if (c == 3) return (icon: AppIcons.cloudy, color: AppColors.textSub);
-    if (c == 45 || c == 48) return (icon: AppIcons.cloudy, color: AppColors.textTertiary);
-    if (c >= 51 && c <= 57) return (icon: AppIcons.drizzle, color: AppColors.blue);
-    if (c >= 61 && c <= 67) return (icon: AppIcons.rain, color: AppColors.blue);
-    if (c >= 71 && c <= 77) return (icon: AppIcons.snow, color: AppColors.blue);
-    if (c >= 80 && c <= 82) return (icon: AppIcons.drizzle, color: AppColors.blue);
-    if (c >= 85 && c <= 86) return (icon: AppIcons.snow, color: AppColors.blue);
-    if (c >= 95) return (icon: AppIcons.thunder, color: const Color(0xFFF5A623));
-    return (icon: AppIcons.partlyCloudy, color: AppColors.textSub);
-  }
-
   @override
   Widget build(BuildContext context) {
-    final g = _glyph;
+    final g = weatherGlyph(d.code);
+    final scaler = MediaQuery.textScalerOf(context);
+    double lineH(double size, double height) => scaler.scale(size) * height;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: 16,
-          child: Text(d.weekday, style: const TextStyle(fontSize: 12, color: AppColors.textSub)),
+          height: lineH(13, 1.4),
+          child: Text(d.weekday, style: AppText.bodySmall.copyWith(color: AppColors.inkSub)),
         ),
         SizedBox(
           height: 28,
           child: Center(child: Icon(g.icon, size: 21, color: g.color)),
         ),
         SizedBox(
-          height: 19,
+          height: lineH(15, 1.3),
           child: Text(
             '${d.maxTemp.round()}°',
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textMain,
-            ),
+            style: AppText.headline.copyWith(color: AppColors.ink),
           ),
         ),
         SizedBox(
-          height: 17,
+          height: lineH(13, 1.4),
           child: Text(
             '${d.minTemp.round()}°',
-            style: const TextStyle(fontSize: 13, color: AppColors.textSub),
+            style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
           ),
         ),
         SizedBox(
-          height: 14,
+          height: lineH(11, 1.3),
           child: d.precipProb >= 30
               ? Text(
                   '${d.precipProb}%',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.blue,
-                  ),
+                  style: AppText.caption.copyWith(color: AppColors.blue),
                 )
               : const SizedBox.shrink(),
         ),
@@ -526,9 +477,7 @@ class _MyLocationBadge extends StatelessWidget {
               color: AppColors.blue,
               shape: BoxShape.circle,
               border: Border.all(color: Colors.white, width: 3),
-              boxShadow: const [
-                BoxShadow(color: Color(0x66000000), blurRadius: 5, offset: Offset(0, 1)),
-              ],
+              boxShadow: AppShadows.marker,
             ),
           ),
         ],
@@ -541,12 +490,10 @@ class _EndpointBadge extends StatelessWidget {
   const _EndpointBadge({
     required this.label,
     required this.color,
-    this.fontSize = 12,
   });
 
   final String label;
   final Color color;
-  final double fontSize;
 
   @override
   Widget build(BuildContext context) {
@@ -555,19 +502,16 @@ class _EndpointBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: color,
         shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 2),
-        boxShadow: const [
-          BoxShadow(color: Color(0x40000000), blurRadius: 4, offset: Offset(0, 1)),
-        ],
+        border: Border.all(color: AppColors.snow, width: 2),
+        boxShadow: AppShadows.marker,
       ),
       child: Text(
         label,
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: fontSize,
-          fontWeight: FontWeight.w700,
-          height: 1.0,
-        ),
+        maxLines: 1,
+        softWrap: false,
+        // 地图徽标是固定像素尺寸的标注，不随系统字号放大
+        textScaler: TextScaler.noScaling,
+        style: AppText.captionStrong.copyWith(color: AppColors.snow, height: 1.0),
       ),
     );
   }
@@ -630,11 +574,7 @@ class _KeyFactsCard extends StatelessWidget {
                 children: [
                   Text(
                     '${detail.distanceKm.toStringAsFixed(distDecimals)} km',
-                    style: AppText.metricSmall.copyWith(
-                      fontSize: 18,
-                      color: AppColors.snow,
-                      letterSpacing: -0.2,
-                    ),
+                    style: AppText.metricMid.copyWith(color: AppColors.snow),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -642,11 +582,7 @@ class _KeyFactsCard extends StatelessWidget {
                       '爬升 ${detail.ascentMeters.round()} m · 最高 $maxEle · ${formatDuration(detail.duration)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.mossSoft,
-                      ),
+                      style: AppText.label.copyWith(color: AppColors.mossSoft),
                     ),
                   ),
                 ],
@@ -669,7 +605,7 @@ class _KeyFactsCard extends StatelessWidget {
       (
         '最高海拔',
         detail.maxEle == null
-            ? const Text('--', style: _factValueStyle)
+            ? Text('--', style: _factValueStyle)
             : CountUpText(
                 value: detail.maxEle!,
                 format: (v) => '${v.round()} m',
@@ -698,33 +634,18 @@ class _KeyFactsCard extends StatelessWidget {
             author!.trim(),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: AppColors.snow,
-              height: 1.2,
-            ),
+            style: AppText.headline.copyWith(color: AppColors.snow, height: 1.2),
           ),
         ),
       if (downloads != null)
         Text(
           '${formatCount(downloads)} 人下载',
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: AppColors.mossSoft,
-            height: 1.2,
-          ),
+          style: AppText.bodySmall.copyWith(color: AppColors.mossSoft, height: 1.2),
         ),
       if (date != '--')
         Text(
           '$date 发布',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            color: AppColors.mossSoft.withValues(alpha: 0.85),
-            height: 1.2,
-          ),
+          style: AppText.caption.copyWith(color: AppColors.mossSoft.withValues(alpha: 0.85), height: 1.2),
         ),
     ];
     return Container(
@@ -764,13 +685,9 @@ class _KeyFactsCard extends StatelessWidget {
                           style: AppText.metricHero.copyWith(color: AppColors.snow),
                         ),
                         const SizedBox(width: 5),
-                        const Text(
+                        Text(
                           'km',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.mossSoft,
-                          ),
+                          style: AppText.headline.copyWith(color: AppColors.mossSoft),
                         ),
                       ],
                     ),
@@ -788,14 +705,9 @@ class _KeyFactsCard extends StatelessWidget {
                               width: 0.8,
                             ),
                           ),
-                          child: const Text(
+                          child: Text(
                             '环线',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.snow,
-                              height: 1.2,
-                            ),
+                            style: AppText.captionStrong.copyWith(color: AppColors.snow, height: 1.2),
                           ),
                         ),
                       ),
@@ -845,14 +757,7 @@ class _KeyFactsCard extends StatelessWidget {
   }
 }
 
-const _factValueStyle = TextStyle(
-  fontFamily: AppFonts.numeric,
-  fontSize: 18,
-  fontWeight: FontWeight.w700,
-  color: AppColors.snow,
-  letterSpacing: -0.2,
-  fontFeatures: [FontFeature.tabularFigures()],
-);
+TextStyle get _factValueStyle => AppText.metricMid.copyWith(color: AppColors.snow);
 
 class _FactCell extends StatelessWidget {
   const _FactCell({required this.label, required this.value});
@@ -870,7 +775,7 @@ class _FactCell extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.mossSoft),
+          style: AppText.bodySmall.copyWith(color: AppColors.mossSoft),
         ),
       ],
     );

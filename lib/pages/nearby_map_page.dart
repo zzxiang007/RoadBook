@@ -384,7 +384,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       if (_favActive) ..._favItems,
     ];
     final colors = <Color>[
-      for (final _ in _nearbyItems) AppColors.tint,
+      for (final _ in _nearbyItems) AppColors.forest,
       if (_favActive) for (final _ in _favItems) AppColors.sunrise,
     ];
     final paths = [for (final it in items) _toLatPaths(it)];
@@ -979,7 +979,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
             Polyline(
               points: seg,
               strokeWidth: 2.6,
-              color: (colors != null && i < colors.length ? colors[i] : AppColors.tint)
+              color: (colors != null && i < colors.length ? colors[i] : AppColors.forest)
                   .withValues(alpha: 0.82),
             ),
       ],
@@ -996,7 +996,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
           Polyline(
             points: seg,
             strokeWidth: 5.5,
-            color: AppColors.accent,
+            color: AppColors.sunrise,
             borderStrokeWidth: 1.5,
             borderColor: Colors.white.withValues(alpha: 0.9),
           ),
@@ -1258,7 +1258,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         systemNavigationBarIconBrightness: Brightness.dark,
       ),
       child: Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AppColors.paper,
       body: Stack(
         children: [
           FlutterMap(
@@ -1284,12 +1284,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                         height: 30,
                         child: Container(
                           decoration: BoxDecoration(
-                            color: AppColors.accent,
+                            color: AppColors.sunrise,
                             shape: BoxShape.circle,
                             border: Border.all(color: Colors.white, width: 2.5),
-                            boxShadow: const [
-                              BoxShadow(color: Color(0x44000000), blurRadius: 6, offset: Offset(0, 2)),
-                            ],
+                            boxShadow: AppShadows.pill,
                           ),
                           child: const Icon(AppIcons.location, size: 14, color: Colors.white),
                         ),
@@ -1356,11 +1354,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.textMain,
-                          ),
+                          style: AppText.body.copyWith(color: AppColors.ink),
                         ),
                       ),
                     ),
@@ -1381,7 +1375,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                     icon: AppIcons.myLocation,
                     iconSize: 20,
                     tooltip: '我附近的轨迹',
-                    iconColor: AppColors.textMain,
+                    iconColor: AppColors.ink,
                     onTap: _goToMyLocation,
                   ),
                   const SizedBox(width: 8),
@@ -1418,26 +1412,26 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                           : AppIcons.warning,
                       size: 18,
                       color: _error!.kind == ApiErrorKind.needLogin
-                          ? AppColors.tint
+                          ? AppColors.forest
                           : AppColors.danger,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         _error!.message,
-                        style: const TextStyle(fontSize: 14, color: AppColors.textMain),
+                        style: AppText.body.copyWith(color: AppColors.ink),
                       ),
                     ),
                     const SizedBox(width: 6),
                     if (_error!.kind == ApiErrorKind.needLogin)
                       TextButton(
                         onPressed: _login,
-                        child: const Text('去登录', style: TextStyle(fontSize: 15)),
+                        child: const Text('去登录', style: AppText.body),
                       )
                     else
                       TextButton(
                         onPressed: _picked == null ? null : _retry,
-                        child: const Text('重试', style: TextStyle(fontSize: 15)),
+                        child: const Text('重试', style: AppText.body),
                       ),
                   ],
                 ),
@@ -1454,7 +1448,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
                   child: const Text(
                     '这一带还没收录轨迹，换个位置试试',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                    style: AppText.body,
                   ),
                 ),
               ),
@@ -1524,7 +1518,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                                 SizedBox(width: 9),
                                 Text(
                                   '正在寻找附近轨迹…',
-                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                                  style: AppText.body,
                                 ),
                               ],
                             ),
@@ -1540,18 +1534,14 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                           child: GlassSurface(
                             borderRadius: BorderRadius.circular(22),
                             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            child: const Row(
+                            child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(AppIcons.wifiOff, size: 15, color: AppColors.forest),
                                 SizedBox(width: 6),
                                 Text(
                                   '无网络 · 显示上次缓存的轨迹',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.forest,
-                                  ),
+                                  style: AppText.label.copyWith(color: AppColors.forest),
                                 ),
                               ],
                             ),
@@ -1598,11 +1588,7 @@ class _PointInfoCard extends StatelessWidget {
           const SizedBox(width: 4),
           Text(
             '海拔 ${elevation.round()} m',
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textMain,
-            ),
+            style: AppText.label.copyWith(color: AppColors.ink),
           ),
         ],
       ),
@@ -1628,7 +1614,7 @@ class _LocalMapButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? AppColors.forest : AppColors.textMain;
+    final color = active ? AppColors.forest : AppColors.ink;
     return AppPressable(
       onTap: loading ? null : onTap,
       borderRadius: BorderRadius.circular(18),
@@ -1685,9 +1671,7 @@ class _MyLocationBadge extends StatelessWidget {
               color: AppColors.blue,
               shape: BoxShape.circle,
               border: Border.all(color: Colors.white, width: 2.5),
-              boxShadow: const [
-                BoxShadow(color: Color(0x55000000), blurRadius: 4, offset: Offset(0, 1)),
-              ],
+              boxShadow: AppShadows.marker,
             ),
           ),
         ],
@@ -1763,7 +1747,7 @@ class _ListSheet extends StatelessWidget {
                   width: 36,
                   height: 5,
                   decoration: BoxDecoration(
-                    color: AppColors.textTertiary.withValues(alpha: 0.55),
+                    color: AppColors.inkTertiary.withValues(alpha: 0.55),
                     borderRadius: BorderRadius.circular(2.5),
                   ),
                 ),
@@ -1777,11 +1761,7 @@ class _ListSheet extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textMain,
-                  ),
+                  style: AppText.nav.copyWith(color: AppColors.ink),
                 ),
                 const Spacer(),
                 AnimatedSwitcher(
@@ -1790,18 +1770,14 @@ class _ListSheet extends StatelessWidget {
                   switchOutCurve: Curves.easeIn,
                   child: Text(
                     pathsLoading
-                        ? '共${items.length}条 · 轨迹线 $pathsDone/$pathsTotal'
-                        : '共${items.length}条轨迹',
+                        ? '共 ${items.length} 条 · 轨迹线 $pathsDone/$pathsTotal'
+                        : '共 ${items.length} 条轨迹',
                     key: ValueKey(
                       pathsLoading
                           ? 'p${items.length}-$pathsDone-$pathsTotal'
                           : 'c${items.length}',
                     ),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w400,
-                      color: AppColors.textSub,
-                    ),
+                    style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
                   ),
                 ),
               ],
@@ -1817,7 +1793,7 @@ class _ListSheet extends StatelessWidget {
                     _LayerChip(
                       icon: AppIcons.explore,
                       label: '附近',
-                      color: AppColors.tint,
+                      color: AppColors.forest,
                       active: activeTab == _LayerTab.nearby,
                       onTap: () => onSwitchTab(_LayerTab.nearby),
                       onClose: onCloseNearby,
@@ -1839,10 +1815,10 @@ class _ListSheet extends StatelessWidget {
             ),
           Expanded(
             child: items.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
                       '这个图层还没有轨迹',
-                      style: TextStyle(fontSize: 13, color: AppColors.textSub),
+                      style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
                     ),
                   )
                 : ListView.separated(
@@ -1875,7 +1851,7 @@ class _ListSheet extends StatelessWidget {
                                   Text(
                                     loadMoreError!.message,
                                     textAlign: TextAlign.center,
-                                    style: const TextStyle(fontSize: 12.5, color: AppColors.danger),
+                                    style: AppText.bodySmall.copyWith(color: AppColors.danger),
                                   ),
                                   const SizedBox(height: 2),
                                 ],
@@ -1884,7 +1860,7 @@ class _ListSheet extends StatelessWidget {
                                     onPressed: onLoadMore,
                                     child: Text(
                                       loadMoreError != null ? '重试' : '加载更多',
-                                      style: const TextStyle(fontSize: 15),
+                                      style: AppText.body,
                                     ),
                                   ),
                               ],
@@ -1965,12 +1941,7 @@ class _LayerChip extends StatelessWidget {
             const SizedBox(width: 4),
             Text(
               label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                color: fg,
-                height: 1.1,
-              ),
+              style: AppText.bodySmall.copyWith(color: fg, height: 1.1),
             ),
             if (onClose != null) ...[
               const SizedBox(width: 2),
@@ -2022,7 +1993,7 @@ class _NearbyRow extends StatelessWidget {
         curve: AppMotion.easeOut,
         padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
         decoration: BoxDecoration(
-          color: selected ? AppColors.tint.withValues(alpha: 0.10) : Colors.transparent,
+          color: selected ? AppColors.forest.withValues(alpha: 0.10) : Colors.transparent,
           borderRadius: BorderRadius.circular(AppRadius.control),
         ),
         child: Row(
@@ -2033,16 +2004,10 @@ class _NearbyRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    item.title,
+                    TrackSummary.displayTitleOf(item.title),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textMain,
-                      height: 1.3,
-                      letterSpacing: -0.1,
-                    ),
+                    style: AppText.headline.copyWith(color: AppColors.ink, height: 1.3, letterSpacing: -0.1),
                   ),
                   const SizedBox(height: 6),
                   FittedBox(
@@ -2067,14 +2032,9 @@ class _NearbyRow extends StatelessWidget {
                           const SizedBox(width: 12),
                           const AlpineLoader(size: 13),
                           const SizedBox(width: 4),
-                          const Text(
+                          Text(
                             '轨迹线加载中',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.textSub,
-                              height: 1.2,
-                            ),
+                            style: AppText.bodySmall.copyWith(color: AppColors.inkSub, height: 1.2),
                           ),
                         ] else if (pathsMissing) ...[
                           const SizedBox(width: 12),
@@ -2104,13 +2064,13 @@ class _NearbyRow extends StatelessWidget {
                     width: 30,
                     height: 30,
                     decoration: BoxDecoration(
-                      color: selected ? AppColors.tint : AppColors.fill,
+                      color: selected ? AppColors.forest : AppColors.surfaceAlt,
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
                       AppIcons.forward,
                       size: 16,
-                      color: selected ? Colors.white : AppColors.textSub,
+                      color: selected ? Colors.white : AppColors.inkSub,
                     ),
                   ),
                 ),
@@ -2146,20 +2106,12 @@ class _NearbyStat extends StatelessWidget {
           size: 14,
           color: warning
               ? AppColors.danger
-              : (emphasized ? AppColors.tint : AppColors.moss),
+              : (emphasized ? AppColors.forest : AppColors.moss),
         ),
         const SizedBox(width: 3),
         Text(
           value,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: emphasized ? FontWeight.w700 : FontWeight.w500,
-            color: warning
-                ? AppColors.danger
-                : (emphasized ? AppColors.tint : AppColors.textSub),
-            height: 1.2,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
+          style: AppText.bodySmall.copyWith(color: warning ? AppColors.danger : (emphasized ? AppColors.forest : AppColors.inkSub), height: 1.2, fontFeatures: const [FontFeature.tabularFigures()]),
         ),
       ],
     );

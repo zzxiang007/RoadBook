@@ -265,21 +265,12 @@ class PhotoCache {
     } catch (_) {}
   }
 
-  /// 照片缓存数量与占用字节数。
+  /// 照片缓存数量与占用字节数（读取维护中的近似计数，不再逐文件扫目录）。
   static Future<({int files, int bytes})> stats() async {
     try {
-      final dir = _dir ?? await _ensureDir();
-      if (dir == null || !await dir.exists()) return (files: 0, bytes: 0);
-      var files = 0;
-      var bytes = 0;
-      await for (final e in dir.list()) {
-        if (e is! File || !e.path.endsWith('.img')) continue;
-        try {
-          bytes += await e.length();
-          files++;
-        } catch (_) {}
-      }
-      return (files: files, bytes: bytes);
+      final dir = await _ensureDir();
+      if (dir == null) return (files: 0, bytes: 0);
+      return (files: _approxFiles, bytes: _approxBytes);
     } catch (_) {
       return (files: 0, bytes: 0);
     }

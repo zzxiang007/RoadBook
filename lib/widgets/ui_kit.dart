@@ -131,7 +131,7 @@ class GlassIconButton extends StatelessWidget {
     required this.onTap,
     this.tooltip,
     this.iconSize = 20,
-    this.iconColor = AppColors.textMain,
+    this.iconColor = AppColors.ink,
     this.size = 44,
     this.tint = AppColors.glassTint,
     this.borderColor = AppColors.glassBorder,
@@ -221,12 +221,7 @@ class SectionHeader extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: AppColors.forestDeep,
-                letterSpacing: 0.2,
-              ),
+              style: AppText.headline.copyWith(color: AppColors.forestDeep, letterSpacing: 0.2),
             ),
           ),
           if (trailing != null) trailing!,
@@ -238,7 +233,7 @@ class SectionHeader extends StatelessWidget {
 
 /// iOS 导航栏返回按钮（chevron.left，44×44 点击区）。
 class IosBackButton extends StatelessWidget {
-  const IosBackButton({super.key, this.onTap, this.color = AppColors.tint, this.glass = false});
+  const IosBackButton({super.key, this.onTap, this.color = AppColors.forest, this.glass = false});
 
   final VoidCallback? onTap;
   final Color color;
@@ -272,7 +267,7 @@ class IosStateView extends StatelessWidget {
     super.key,
     this.loading = false,
     this.icon,
-    this.iconColor = AppColors.textSub,
+    this.iconColor = AppColors.inkSub,
     required this.title,
     this.message,
     this.actions = const [],
@@ -302,18 +297,14 @@ class IosStateView extends StatelessWidget {
           Text(
             title,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textMain,
-            ),
+            style: AppText.nav.copyWith(color: AppColors.ink),
           ),
           if (message != null) ...[
             const SizedBox(height: 6),
             Text(
               message!,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 14, color: AppColors.textSub, height: 1.45),
+              style: AppText.body.copyWith(color: AppColors.inkSub, height: 1.45),
             ),
           ],
           if (actions.isNotEmpty) ...[
@@ -398,12 +389,7 @@ class AlpinePrimaryButton extends StatelessWidget {
               ],
               Text(
                 busy ? (busyLabel ?? label) : label,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
-                  color: AppColors.snow,
-                ),
+                style: AppText.nav.copyWith(letterSpacing: 0.6, color: AppColors.snow),
               ),
             ],
           ),

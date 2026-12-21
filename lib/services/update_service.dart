@@ -168,7 +168,8 @@ class UpdateService {
             _notesText(info),
             maxLines: 10,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13),
+            textAlign: TextAlign.left,
+            style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
           ),
         ),
         actions: [
@@ -189,11 +190,48 @@ class UpdateService {
   }
 
   static String _notesText(UpdateInfo info) {
-    final raw = info.notes.trim();
-    if (raw.isEmpty) return '修复问题并优化使用体验。';
-    final text = raw.replaceAll(RegExp(r'\r'), '').replaceAll(RegExp(r'\n{3,}'), '\n\n');
-    if (text.length > 260) return '${text.substring(0, 260)}…';
-    return text;
+    final text = formatNotes(info.notes);
+    return text.isEmpty ? '修复问题并优化使用体验。' : text;
+  }
+
+  /// 把 GitHub Release 的 Markdown 正文清洗成弹窗可读的纯文本（最多 6 行 / 180 字）。
+  static String formatNotes(String raw, {int maxLines = 6, int maxChars = 180}) {
+    final cleaned = raw
+        .replaceAll('\r', '')
+        .replaceAll(RegExp(r'<!--[\s\S]*?-->'), '')
+        .replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), '');
+    final lines = <String>[];
+    for (final line in cleaned.split('\n')) {
+      var t = line.trim();
+      if (t.isEmpty) continue;
+      if (RegExp(r'^([-*_])\1{2,}$').hasMatch(t)) continue;
+      t = t.replaceFirst(RegExp(r'^#{1,6}\s*'), '');
+      t = t.replaceFirst(RegExp(r'^>\s*'), '');
+      t = t.replaceFirstMapped(RegExp(r'^[-*+]\s+'), (_) => '· ');
+      t = t.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]*\)'), (m) => m.group(1)!);
+      t = t.replaceAllMapped(RegExp(r'\*\*(.+?)\*\*'), (m) => m.group(1)!);
+      t = t.replaceAllMapped(RegExp(r'__(.+?)__'), (m) => m.group(1)!);
+      t = t.replaceAll('`', '');
+      t = t.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+      if (t.isNotEmpty) lines.add(t);
+    }
+    final kept = <String>[];
+    var chars = 0;
+    var truncated = false;
+    for (final line in lines) {
+      final extra = line.length + (kept.isEmpty ? 0 : 1);
+      if (kept.length >= maxLines || chars + extra > maxChars) {
+        truncated = true;
+        if (kept.isEmpty) {
+          kept.add('${String.fromCharCodes(line.runes.take(maxChars))}…');
+        }
+        break;
+      }
+      kept.add(line);
+      chars += extra;
+    }
+    final text = kept.join('\n');
+    return truncated && !text.endsWith('…') ? '$text…' : text;
   }
 
   static Future<void> _downloadAndInstall(BuildContext context, UpdateInfo info) async {
@@ -218,7 +256,7 @@ class UpdateService {
                     p == null
                         ? '正在连接 GitHub…'
                         : '${(p * 100).clamp(0, 100).toStringAsFixed(0)}% · ${_fmtSize(info.apkSize)}',
-                    style: const TextStyle(fontSize: 13),
+                    style: AppText.bodySmall,
                   ),
                   const SizedBox(height: 8),
                   ClipRRect(

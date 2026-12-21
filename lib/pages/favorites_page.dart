@@ -26,7 +26,7 @@ class FavoritesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AppColors.paper,
       appBar: AppBar(
         leading: const IosBackButton(),
         title: const Text('收藏'),
@@ -37,7 +37,7 @@ class FavoritesPage extends StatelessWidget {
           if (items.isEmpty) {
             return const IosStateView(
               icon: AppIcons.favorite,
-              iconColor: AppColors.accent,
+              iconColor: AppColors.sunrise,
               title: '收藏夹还是空的',
               message: '遇到想走的轨迹点个心\n离线也能随时出发',
               scrollable: false,
@@ -65,16 +65,12 @@ class FavoritesPage extends StatelessWidget {
                     color: AppColors.danger,
                     borderRadius: BorderRadius.circular(18),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
                         '取消收藏',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: AppText.headline.copyWith(color: Colors.white),
                       ),
                       SizedBox(width: 6),
                       Icon(AppIcons.favoriteBroken, size: 18, color: Colors.white),

@@ -323,17 +323,26 @@ class DetailCache {
       final dir = await _cacheDir();
       var count = 0;
       var bytes = 0;
-      await for (final e in dir.list()) {
+      for (final e in dir.listSync()) {
         if (e is! File || !e.path.endsWith('.json')) continue;
         if (e.path.endsWith('index.json')) continue;
         try {
-          bytes += await e.length();
+          bytes += e.statSync().size;
           count++;
         } catch (_) {}
       }
       return (count: count, bytes: bytes);
     } catch (_) {
       return (count: 0, bytes: 0);
+    }
+  }
+
+  /// 统计扫描用目录路径（设置页在后台 Isolate 中统一扫描）。
+  static Future<String?> statsDirPath() async {
+    try {
+      return (await _cacheDir()).path;
+    } catch (_) {
+      return null;
     }
   }
 

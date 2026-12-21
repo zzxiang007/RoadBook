@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -65,17 +67,17 @@ class AppColors {
   static const Color glassTint = Color(0xF5FCFAF4);
   static const Color glassBorder = Color(0xFFD8CFBB);
 
-  // 兼容旧命名
-  static const Color tint = forest;
-  static const Color tintDark = forestDeep;
-  static const Color accent = sunrise;
-  static const Color background = paper;
-  static const Color fill = surfaceAlt;
-  static const Color fillStrong = paperDeep;
-  static const Color textMain = ink;
-  static const Color textSub = inkSub;
-  static const Color textTertiary = inkTertiary;
-  static const Color mapCasing = surface;
+  /// 天气图标（晴 / 多云 / 雷雨）的暖阳黄，只用于天气图标。
+  static const Color sun = Color(0xFFF5A623);
+
+  /// 降水雷达回波色阶（弱 → 强）。
+  static const List<Color> radarRamp = [
+    Color(0xFFB9F2FF),
+    Color(0xFF7FD3F2),
+    Color(0xFF3FA9D9),
+    Color(0xFF0E7FB0),
+    Color(0xFF005588),
+  ];
 
   /// 海拔色阶（低 → 高）：轨迹线与海拔剖面共用，低处松林绿、高处日出暖橙。
   static const List<Color> elevationRamp = [
@@ -102,6 +104,70 @@ class AppColors {
   }
 }
 
+/// 海拔剖面统一画法：轨迹详情页完整剖面与徒步详情页紧凑剖面共用同一色阶与线型。
+/// 渐变沿纵向与海拔一一对应：顶部高处日出暖橙、底部低处松林绿。
+class AppElevationPaint {
+  static const List<double> _fillAlphas = [0.03, 0.15, 0.24, 0.32];
+
+  static List<double> get _yStops => [
+        for (var i = AppColors.elevationStops.length - 1; i >= 0; i--)
+          1.0 - AppColors.elevationStops[i],
+      ];
+
+  static List<Color> get _colors => [
+        for (var i = AppColors.elevationRamp.length - 1; i >= 0; i--)
+          AppColors.elevationRamp[i],
+      ];
+
+  /// 剖面折线描边。
+  static Paint line(Rect area, {double strokeWidth = 2.6}) => Paint()
+    ..shader = ui.Gradient.linear(
+      area.topCenter,
+      area.bottomCenter,
+      _colors,
+      _yStops,
+    )
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeWidth
+    ..strokeJoin = StrokeJoin.round
+    ..strokeCap = StrokeCap.round;
+
+  /// 剖面下方填充（同色阶、低不透明度）。
+  static Paint fill(Rect area) => Paint()
+    ..shader = ui.Gradient.linear(
+      area.topCenter,
+      area.bottomCenter,
+      [
+        for (var i = AppColors.elevationRamp.length - 1; i >= 0; i--)
+          AppColors.elevationRamp[i].withValues(alpha: _fillAlphas[i]),
+      ],
+      _yStops,
+    );
+
+  /// 剖面线软阴影。
+  static Paint shadow({double strokeWidth = 6.5}) => Paint()
+    ..color = AppColors.forestDeep.withValues(alpha: 0.09)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeWidth
+    ..strokeJoin = StrokeJoin.round
+    ..strokeCap = StrokeCap.round;
+}
+
+/// 插画色板：只给山野装饰画（头图山脊、空状态、登录页）使用，不参与界面语义。
+class AppArt {
+  static const Color mist = Color(0xFFDCEBE1);
+  static const Color mistDeep = Color(0xFFBEDBCE);
+  static const Color ridgeFar = Color(0xFF93BFA8);
+  static const Color ridgeNear = Color(0xFF5F927A);
+  static const Color ridgeShade = Color(0x6B3A9A7F);
+  static const Color ridgeMid = Color(0xD10A5544);
+  static const Color ridgeDark = Color(0xF2062F26);
+  static const Color sunCore = Color(0xFFFFE3BC);
+  static const Color sunGlow = Color(0xFFF59B52);
+  static const Color sunHalo = Color(0xFFFFB877);
+  static const Color dust = Color(0xFFFFD9A8);
+}
+
 /// 渐变只保留一处：头图与详情核心数据卡共用的深林渐变。其余一律用实色。
 class AppGradients {
   /// 深林渐变：头图、核心数据卡
@@ -114,9 +180,33 @@ class AppGradients {
 
 /// 浮层一档影：只给盖在内容之上的东西（地图浮件、底部面板、toast）。纸卡无影。
 class AppShadows {
+  /// 浮层一档影：只给盖在内容之上的东西（地图浮件、底部面板、toast）。纸卡无影。
   static const List<BoxShadow> floating = [
     BoxShadow(color: Color(0x2B0A3F31), blurRadius: 26, offset: Offset(0, 9)),
   ];
+
+  /// 小浮件（胶囊按钮、选中态分段控件）。
+  static const List<BoxShadow> pill = [
+    BoxShadow(color: Color(0x55000000), blurRadius: 6, offset: Offset(0, 2)),
+  ];
+
+  /// 地图标记与徽标：小半径贴地影。
+  static const List<BoxShadow> marker = [
+    BoxShadow(color: Color(0x40000000), blurRadius: 4, offset: Offset(0, 1)),
+  ];
+
+  /// 轻影（小圆点、浮钮、角标）。
+  static const List<BoxShadow> tiny = [
+    BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1)),
+  ];
+
+  /// 柔和品牌影（圆形图标底座）。
+  static const List<BoxShadow> soft = [
+    BoxShadow(color: Color(0x330A3F31), blurRadius: 10, offset: Offset(0, 3)),
+  ];
+
+  /// 画布路径硬影（折线抬升）。
+  static const Color canvasCasing = Color(0x40000000);
 }
 
 /// 圆角只留三档：卡片 20、控件 14、胶囊全圆。
@@ -152,40 +242,83 @@ class AppHaptics {
   static void error() => HapticFeedback.heavyImpact();
 }
 
-/// 字号阶梯只取四档：34 / 22 / 15 / 11；字重取两端 400 / 700 / 800。
-/// 数字读数统一用 [metricHero] / [metric] / [metricSmall]（凝缩体 + 等宽数字）。
+/// 字号阶梯六档：34 / 22 / 17 / 15 / 13 / 11；字重只取 400 / 500 / 700 / 800。
+/// 页面与组件不手写 fontSize，一律引用这里的令牌（换色、换行高用 copyWith）。
+/// 数字读数统一用 [metricHero] / [metric] / [metricMid] / [metricSmall] / [metricLabel] / [metricCaption]（凝缩体 + 等宽数字）。
 class AppText {
   static const TextStyle largeTitle = TextStyle(
     fontSize: 34,
     fontWeight: FontWeight.w800,
     letterSpacing: -0.5,
-    color: AppColors.textMain,
+    color: AppColors.ink,
     height: 1.12,
   );
   static const TextStyle title = TextStyle(
     fontSize: 22,
     fontWeight: FontWeight.w800,
     letterSpacing: -0.3,
-    color: AppColors.textMain,
+    color: AppColors.ink,
     height: 1.2,
+  );
+
+  /// 导航栏标题、弹窗标题、按钮文字：17 / 700。
+  static const TextStyle nav = TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -0.2,
+    color: AppColors.ink,
+    height: 1.25,
+  );
+
+  /// 大号正文（输入框、强调说明）：17 / 400。
+  static const TextStyle bodyLarge = TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.w400,
+    color: AppColors.ink,
+    height: 1.4,
   );
   static const TextStyle headline = TextStyle(
     fontSize: 15,
     fontWeight: FontWeight.w700,
-    color: AppColors.textMain,
+    color: AppColors.ink,
     height: 1.3,
   );
   static const TextStyle body = TextStyle(
     fontSize: 15,
     fontWeight: FontWeight.w400,
-    color: AppColors.textMain,
+    color: AppColors.ink,
     height: 1.45,
+  );
+
+  /// 小号强调（小按钮、标签文字）：13 / 700。
+  static const TextStyle label = TextStyle(
+    fontSize: 13,
+    fontWeight: FontWeight.w700,
+    color: AppColors.ink,
+    height: 1.3,
+  );
+
+  /// 次级说明：13 / 400，默认用次级墨色。
+  static const TextStyle bodySmall = TextStyle(
+    fontSize: 13,
+    fontWeight: FontWeight.w400,
+    color: AppColors.inkSub,
+    height: 1.4,
+  );
+
+  /// 徽标 / 角标：11 / 700。
+  static const TextStyle captionStrong = TextStyle(
+    fontSize: 11,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 0.2,
+    color: AppColors.ink,
+    height: 1.3,
   );
   static const TextStyle caption = TextStyle(
     fontSize: 11,
     fontWeight: FontWeight.w500,
     letterSpacing: 0.2,
-    color: AppColors.textTertiary,
+    color: AppColors.inkTertiary,
     height: 1.3,
   );
 
@@ -196,7 +329,7 @@ class AppText {
     fontWeight: FontWeight.w800,
     height: 1.0,
     letterSpacing: -0.5,
-    color: AppColors.textMain,
+    color: AppColors.ink,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
@@ -206,7 +339,18 @@ class AppText {
     fontSize: 22,
     fontWeight: FontWeight.w800,
     height: 1.1,
-    color: AppColors.textMain,
+    color: AppColors.ink,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// 紧凑读数（行进指标、收起态关键数据）：18 / 800。
+  static const TextStyle metricMid = TextStyle(
+    fontFamily: AppFonts.numeric,
+    fontSize: 18,
+    fontWeight: FontWeight.w800,
+    height: 1.15,
+    letterSpacing: -0.2,
+    color: AppColors.ink,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
@@ -216,7 +360,25 @@ class AppText {
     fontSize: 15,
     fontWeight: FontWeight.w700,
     height: 1.15,
-    color: AppColors.textMain,
+    color: AppColors.ink,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// 图表刻度与单位（凝缩体）：12 / 500。
+  static const TextStyle metricLabel = TextStyle(
+    fontFamily: AppFonts.numeric,
+    fontSize: 12,
+    fontWeight: FontWeight.w500,
+    color: AppColors.inkSub,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// 图表强调读数（凝缩体）：13 / 700。
+  static const TextStyle metricCaption = TextStyle(
+    fontFamily: AppFonts.numeric,
+    fontSize: 13,
+    fontWeight: FontWeight.w700,
+    color: AppColors.forest,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 }
@@ -230,7 +392,7 @@ CupertinoThemeData buildCupertinoTheme() {
     barBackgroundColor: AppColors.paper,
     textTheme: CupertinoTextThemeData(
       primaryColor: AppColors.forest,
-      textStyle: TextStyle(fontSize: 17, color: AppColors.textMain, height: 1.35),
+      textStyle: TextStyle(fontSize: 17, color: AppColors.ink, height: 1.35),
     ),
   );
 }
@@ -252,10 +414,6 @@ ThemeData buildAppTheme() {
     builders: {
       TargetPlatform.android: const CupertinoPageTransitionsBuilder(),
       TargetPlatform.iOS: const CupertinoPageTransitionsBuilder(),
-      TargetPlatform.macOS: const CupertinoPageTransitionsBuilder(),
-      TargetPlatform.windows: const CupertinoPageTransitionsBuilder(),
-      TargetPlatform.linux: const CupertinoPageTransitionsBuilder(),
-      TargetPlatform.fuchsia: const CupertinoPageTransitionsBuilder(),
     },
   );
 
@@ -268,7 +426,7 @@ ThemeData buildAppTheme() {
     splashFactory: NoSplash.splashFactory,
     highlightColor: Colors.transparent,
     hoverColor: Colors.transparent,
-    appBarTheme: const AppBarTheme(
+    appBarTheme: AppBarTheme(
       backgroundColor: AppColors.paper,
       foregroundColor: AppColors.ink,
       surfaceTintColor: Colors.transparent,
@@ -276,15 +434,10 @@ ThemeData buildAppTheme() {
       scrolledUnderElevation: 0,
       centerTitle: true,
       toolbarHeight: 44,
-      titleTextStyle: TextStyle(
-        color: AppColors.ink,
-        fontSize: 17,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.2,
-      ),
-      iconTheme: IconThemeData(color: AppColors.ink, size: 22),
-      actionsIconTheme: IconThemeData(color: AppColors.ink, size: 22),
-      systemOverlayStyle: SystemUiOverlayStyle(
+      titleTextStyle: AppText.nav,
+      iconTheme: const IconThemeData(color: AppColors.ink, size: 22),
+      actionsIconTheme: const IconThemeData(color: AppColors.ink, size: 22),
+      systemOverlayStyle: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.dark,
         statusBarBrightness: Brightness.light,
@@ -293,10 +446,10 @@ ThemeData buildAppTheme() {
       ),
     ),
     textTheme: const TextTheme(
-      bodyMedium: TextStyle(color: AppColors.ink, fontSize: 15, height: 1.35),
-      bodySmall: TextStyle(color: AppColors.inkSub, fontSize: 13, height: 1.35),
-      titleMedium: TextStyle(color: AppColors.ink, fontSize: 17, fontWeight: FontWeight.w600),
-      titleLarge: TextStyle(color: AppColors.ink, fontSize: 22, fontWeight: FontWeight.w700),
+      bodyMedium: AppText.body,
+      bodySmall: AppText.bodySmall,
+      titleMedium: AppText.nav,
+      titleLarge: AppText.title,
     ),
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: AppColors.forest,
@@ -312,12 +465,8 @@ ThemeData buildAppTheme() {
         borderRadius: BorderRadius.circular(20),
         side: const BorderSide(color: AppColors.lineSoft, width: 1),
       ),
-      titleTextStyle: const TextStyle(
-        fontSize: 17,
-        fontWeight: FontWeight.w700,
-        color: AppColors.ink,
-      ),
-      contentTextStyle: const TextStyle(fontSize: 13, color: AppColors.inkSub, height: 1.4),
+      titleTextStyle: AppText.nav,
+      contentTextStyle: AppText.bodySmall,
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: AppColors.paper,
@@ -346,7 +495,7 @@ ThemeData buildAppTheme() {
         disabledBackgroundColor: AppColors.forest.withValues(alpha: 0.35),
         disabledForegroundColor: AppColors.snow.withValues(alpha: 0.85),
         shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: 0.3),
+        textStyle: AppText.nav,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -356,7 +505,7 @@ ThemeData buildAppTheme() {
         foregroundColor: AppColors.forest,
         backgroundColor: AppColors.surface,
         shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        textStyle: AppText.headline,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -364,13 +513,13 @@ ThemeData buildAppTheme() {
         foregroundColor: AppColors.forest,
         minimumSize: const Size(44, 44),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
+        textStyle: AppText.headline,
       ),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: AppColors.forestDeep.withValues(alpha: 0.94),
-      contentTextStyle: const TextStyle(fontSize: 14, color: AppColors.snow),
+      contentTextStyle: AppText.bodySmall.copyWith(color: AppColors.snow),
       elevation: 0,
       shape: const StadiumBorder(),
       insetPadding: const EdgeInsets.fromLTRB(24, 0, 24, 20),

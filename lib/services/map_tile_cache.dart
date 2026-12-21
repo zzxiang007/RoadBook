@@ -80,17 +80,26 @@ class MapTileCache {
       if (dir == null || !await dir.exists()) return (files: 0, bytes: 0);
       var files = 0;
       var bytes = 0;
-      await for (final e in dir.list()) {
+      for (final e in dir.listSync()) {
         if (e is! File) continue;
         if (e.path.endsWith('.bin')) continue; // 跳过 sizeMonitor.bin
         try {
-          bytes += await e.length();
+          bytes += e.statSync().size;
           files++;
         } catch (_) {}
       }
       return (files: files, bytes: bytes);
     } catch (_) {
       return (files: 0, bytes: 0);
+    }
+  }
+
+  /// 统计扫描用目录路径。
+  static Future<String?> statsDirPath() async {
+    try {
+      return (await _fmCacheDir())?.path;
+    } catch (_) {
+      return null;
     }
   }
 

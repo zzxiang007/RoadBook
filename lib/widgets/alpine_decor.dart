@@ -129,9 +129,9 @@ class _HeaderLifePainter extends CustomPainter {
       Paint()
         ..shader = RadialGradient(
           colors: [
-            const Color(0xFFF59B52).withValues(alpha: 0.08 + 0.10 * pulse),
-            const Color(0xFFF59B52).withValues(alpha: 0.04 * pulse),
-            const Color(0x00F59B52),
+            AppArt.sunGlow.withValues(alpha: 0.08 + 0.10 * pulse),
+            AppArt.sunGlow.withValues(alpha: 0.04 * pulse),
+            AppArt.sunGlow.withValues(alpha: 0),
           ],
           stops: const [0.0, 0.42, 1.0],
         ).createShader(Rect.fromCircle(center: sun, radius: glowR)),
@@ -192,7 +192,7 @@ class _HeaderLifePainter extends CustomPainter {
       final y = h * (0.92 - 0.62 * cyc);
       final alpha = math.sin(cyc * math.pi).clamp(0.0, 1.0) * 0.42;
       if (alpha <= 0.01) continue;
-      dustPaint.color = const Color(0xFFFFD9A8).withValues(alpha: alpha);
+      dustPaint.color = AppArt.dust.withValues(alpha: alpha);
       canvas.drawCircle(Offset(x, y), 1.2 + (i % 3) * 0.45, dustPaint);
     }
   }
@@ -264,9 +264,9 @@ class AlpineScenePainter extends CustomPainter {
   ];
 
   static const List<Color> _ridgeColors = [
-    Color(0x6B3A9A7F),
-    Color(0xD10A5544),
-    Color(0xF2062F26),
+    AppArt.ridgeShade,
+    AppArt.ridgeMid,
+    AppArt.ridgeDark,
   ];
 
   @override
@@ -313,9 +313,13 @@ class AlpineScenePainter extends CustomPainter {
         center,
         glowR,
         Paint()
-          ..shader = const RadialGradient(
-            colors: [Color(0x66FFB877), Color(0x1FFF9A55), Color(0x00FF9A55)],
-            stops: [0.0, 0.45, 1.0],
+          ..shader = RadialGradient(
+            colors: [
+              AppArt.sunHalo.withValues(alpha: 0.4),
+              AppColors.sunrise.withValues(alpha: 0.12),
+              AppColors.sunrise.withValues(alpha: 0),
+            ],
+            stops: const [0.0, 0.45, 1.0],
           ).createShader(glowRect),
       );
       final sunR = math.max(12.0, w * 0.042);
@@ -325,7 +329,7 @@ class AlpineScenePainter extends CustomPainter {
         sunR,
         Paint()
           ..shader = const RadialGradient(
-            colors: [Color(0xFFFFE3BC), Color(0xFFF59B52), Color(0xFFE9763A)],
+            colors: [AppArt.sunCore, AppArt.sunGlow, AppColors.sunrise],
             stops: [0.0, 0.58, 1.0],
           ).createShader(sunRect),
       );
@@ -333,7 +337,7 @@ class AlpineScenePainter extends CustomPainter {
         center,
         sunR + 4,
         Paint()
-          ..color = const Color(0x33FFD3A1)
+          ..color = AppArt.sunCore.withValues(alpha: 0.2)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2,
       );
@@ -434,13 +438,7 @@ class AlpineEmblem extends StatelessWidget {
                 decoration: const BoxDecoration(
                   color: AppColors.surface,
                   shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Color(0x330A3F31),
-                      blurRadius: 10,
-                      offset: Offset(0, 3),
-                    ),
-                  ],
+                  boxShadow: AppShadows.soft,
                 ),
                 child: Icon(icon, size: 24, color: iconColor),
               ),
@@ -539,7 +537,7 @@ class _ThumbScenePainter extends CustomPainter {
         ..shader = const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFFDCEBE1), Color(0xFFBEDBCE)],
+          colors: [AppArt.mist, AppArt.mistDeep],
         ).createShader(rect),
     );
     // 小太阳
@@ -547,12 +545,12 @@ class _ThumbScenePainter extends CustomPainter {
     canvas.drawCircle(
       sun,
       9,
-      Paint()..color = const Color(0x33F59B52),
+      Paint()..color = AppArt.sunGlow.withValues(alpha: 0.2),
     );
     canvas.drawCircle(
       sun,
       4.2,
-      Paint()..color = const Color(0xFFE9763A),
+      Paint()..color = AppColors.sunrise,
     );
     // 远山：柔和山脊
     final far = buildSoftRidgePath(
@@ -570,7 +568,7 @@ class _ThumbScenePainter extends CustomPainter {
       ..lineTo(w, h)
       ..lineTo(0, h)
       ..close();
-    canvas.drawPath(far, Paint()..color = const Color(0xFF93BFA8));
+    canvas.drawPath(far, Paint()..color = AppArt.ridgeFar);
     // 近山：柔和山脊
     final near = buildSoftRidgePath(
       const [
@@ -586,7 +584,7 @@ class _ThumbScenePainter extends CustomPainter {
       ..lineTo(w, h)
       ..lineTo(0, h)
       ..close();
-    canvas.drawPath(near, Paint()..color = const Color(0xFF5F927A));
+    canvas.drawPath(near, Paint()..color = AppArt.ridgeNear);
     // 白色小径
     final trail = Path()
       ..moveTo(w * 0.28, h * 1.02)

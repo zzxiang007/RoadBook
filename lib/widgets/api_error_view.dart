@@ -90,7 +90,7 @@ class _ApiErrorViewState extends State<ApiErrorView> {
       case ApiErrorKind.needLogin:
         return IosStateView(
           icon: AppIcons.lock,
-          iconColor: AppColors.tint,
+          iconColor: AppColors.forest,
           title: '未登录',
           message: '请先登录两步路账号',
           scrollable: widget.scrollable,

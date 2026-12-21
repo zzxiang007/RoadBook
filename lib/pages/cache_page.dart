@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../services/cache_stats.dart';
 import '../services/contour_service.dart';
 import '../services/detail_cache.dart';
 import '../services/engine_scope.dart';
@@ -26,7 +27,32 @@ class CachePage extends StatefulWidget {
   State<CachePage> createState() => _CachePageState();
 }
 
+class _CacheSnapshot {
+  const _CacheSnapshot({
+    required this.trackCount,
+    required this.trackBytes,
+    required this.tileFiles,
+    required this.tileBytes,
+    required this.thumbFiles,
+    required this.thumbBytes,
+    required this.photoFiles,
+    required this.photoBytes,
+  });
+
+  final int trackCount;
+  final int trackBytes;
+  final int tileFiles;
+  final int tileBytes;
+  final int thumbFiles;
+  final int thumbBytes;
+  final int photoFiles;
+  final int photoBytes;
+}
+
 class _CachePageState extends State<CachePage> {
+  // 上次统计结果：再次进入设置页时先直接展示，不再每次都闪「统计中…」
+  static _CacheSnapshot? _lastSnapshot;
+
   bool _loading = true;
   bool _busy = false;
   bool _autoRetryStarted = false;
@@ -41,11 +67,25 @@ class _CachePageState extends State<CachePage> {
   @override
   void initState() {
     super.initState();
+    final snap = _lastSnapshot;
+    if (snap != null) _apply(snap);
     OfflineManager.packs.addListener(_onPacksChanged);
     _load();
     NativeBridge.appVersion().then((v) {
       if (mounted && v != null) setState(() => _version = v);
     });
+  }
+
+  void _apply(_CacheSnapshot s) {
+    _trackCount = s.trackCount;
+    _trackBytes = s.trackBytes;
+    _tileFiles = s.tileFiles;
+    _tileBytes = s.tileBytes;
+    _thumbFiles = s.thumbFiles;
+    _thumbBytes = s.thumbBytes;
+    _photoFiles = s.photoFiles;
+    _photoBytes = s.photoBytes;
+    _loading = false;
   }
 
   Future<void> _checkUpdate() async {
@@ -67,29 +107,31 @@ class _CachePageState extends State<CachePage> {
   void _onPacksChanged() => _load();
 
   Future<void> _load() async {
-    // 四类缓存并行统计，避免目录较大时串行等待
-    final df = DetailCache.stats();
-    final mf = MapTileCache.stats();
+    // 大目录在后台 Isolate 一次扫完；缩略图/照片读维护中的计数，秒出结果
+    final dirs = CacheDirs(
+      detail: await DetailCache.statsDirPath(),
+      tiles: await MapTileCache.statsDirPath(),
+      contours: await ContourService.statsDirPath(),
+    );
+    final usageF = measureCacheUsage(dirs);
     final tf = ThumbCache.stats();
     final pf = PhotoCache.stats();
-    final cf = ContourService.stats();
-    final d = await df;
-    final m = await mf;
+    final usage = await usageF;
     final t = await tf;
     final p = await pf;
-    final c = await cf;
     if (!mounted) return;
-    setState(() {
-      _trackCount = OfflineManager.packs.value.length;
-      _trackBytes = d.bytes;
-      _tileFiles = m.files + c.files;
-      _tileBytes = m.bytes + c.bytes;
-      _thumbFiles = t.files;
-      _thumbBytes = t.bytes;
-      _photoFiles = p.files;
-      _photoBytes = p.bytes;
-      _loading = false;
-    });
+    final snap = _CacheSnapshot(
+      trackCount: OfflineManager.packs.value.length,
+      trackBytes: usage.trackBytes,
+      tileFiles: usage.tileFiles,
+      tileBytes: usage.tileBytes,
+      thumbFiles: t.files,
+      thumbBytes: t.bytes,
+      photoFiles: p.files,
+      photoBytes: p.bytes,
+    );
+    _lastSnapshot = snap;
+    setState(() => _apply(snap));
   }
 
   static String _fmt(int bytes) {
@@ -105,7 +147,7 @@ class _CachePageState extends State<CachePage> {
         title: Text(title),
         content: Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: Text(message, style: const TextStyle(fontSize: 13)),
+          child: Text(message, style: AppText.bodySmall),
         ),
         actions: [
           CupertinoDialogAction(
@@ -156,14 +198,14 @@ class _CachePageState extends State<CachePage> {
     await _load();
     if (!mounted) return;
     setState(() => _busy = false);
-    showIosToast(context, '已清理地图、等高线、照片与缩略图');
+    showIosToast(context, '已清理底图、等高线、照片与缩略图');
   }
 
   Future<void> _clearAll() async {
     if (_busy) return;
     final ok = await _confirm(
       '清空全部缓存',
-      '将删除已缓存轨迹、照片、地图与等高线，收藏保留。',
+      '将删除已缓存轨迹、照片、底图与等高线，收藏保留。',
     );
     if (ok != true || !mounted) return;
     AppHaptics.medium();
@@ -195,7 +237,7 @@ class _CachePageState extends State<CachePage> {
   Widget build(BuildContext context) {
     final totalText = _loading ? '统计中…' : _fmt(_totalBytes);
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AppColors.paper,
       appBar: AppBar(
         leading: const IosBackButton(),
         title: const Text('设置'),
@@ -221,7 +263,7 @@ class _CachePageState extends State<CachePage> {
                   color: AppColors.forest,
                   title: _busy && _busyLabel == '清理中…'
                       ? '正在清理…'
-                      : '清理地图、等高线与照片',
+                      : '清理底图、等高线与照片',
                   busy: _busy && _busyLabel == '清理中…',
                   onTap: _busy ? null : _clearMapsAndThumbs,
                 ),
@@ -285,24 +327,14 @@ class _CachePageState extends State<CachePage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       '离线缓存',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textMain,
-                        height: 1.2,
-                      ),
+                      style: AppText.title.copyWith(color: AppColors.ink, height: 1.2),
                     ),
                     const SizedBox(height: 3),
-                    const Text(
+                    Text(
                       '收藏即自动缓存 · 最多保留 300 条',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.textSub,
-                        height: 1.3,
-                      ),
+                      style: AppText.bodySmall.copyWith(color: AppColors.inkSub, height: 1.3),
                     ),
                   ],
                 ),
@@ -317,12 +349,7 @@ class _CachePageState extends State<CachePage> {
                 ),
                 child: Text(
                   _countValue(_trackCount, '条'),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.forestDeep,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
+                  style: AppText.label.copyWith(color: AppColors.forestDeep, fontFeatures: [FontFeature.tabularFigures()]),
                 ),
               ),
             ],
@@ -334,20 +361,17 @@ class _CachePageState extends State<CachePage> {
             children: [
               Text(
                 totalText,
-                style: AppText.metricHero.copyWith(
-                  fontSize: _loading ? 26 : 34,
-                  color: AppColors.forestDeep,
-                  letterSpacing: -0.6,
-                ),
+                style: _loading
+                    ? AppText.metric.copyWith(color: AppColors.forestDeep)
+                    : AppText.metricHero.copyWith(
+                        color: AppColors.forestDeep,
+                        letterSpacing: -0.6,
+                      ),
               ),
               const SizedBox(width: 8),
-              const Text(
+              Text(
                 '已占用空间',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.textSub,
-                ),
+                style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
               ),
             ],
           ),
@@ -367,7 +391,7 @@ class _CachePageState extends State<CachePage> {
               Expanded(
                 child: _CacheTile(
                   icon: AppIcons.photo,
-                  color: const Color(0xFFB4531F),
+                  color: AppColors.sunriseInk,
                   title: '相册照片',
                   value: _countValue(_photoFiles, '张'),
                   sub: _bytesValue(_photoBytes),
@@ -441,11 +465,7 @@ class _CacheTile extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textSub,
-                  ),
+                  style: AppText.label.copyWith(color: AppColors.inkSub),
                 ),
               ),
             ],
@@ -455,25 +475,14 @@ class _CacheTile extends StatelessWidget {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textMain,
-              height: 1.2,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
+            style: AppText.headline.copyWith(color: AppColors.ink, height: 1.2, fontFeatures: [FontFeature.tabularFigures()]),
           ),
           const SizedBox(height: 2),
           Text(
             sub,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textTertiary,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
+            style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary, fontFeatures: [FontFeature.tabularFigures()]),
           ),
         ],
       ),
@@ -532,11 +541,7 @@ class _SettingActionRow extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: danger ? AppColors.danger : AppColors.textMain,
-                  ),
+                  style: AppText.headline.copyWith(color: danger ? AppColors.danger : AppColors.ink),
                 ),
               ),
               if (trailingText != null) ...[
@@ -550,18 +555,13 @@ class _SettingActionRow extends StatelessWidget {
                   ),
                   child: Text(
                     trailingText!,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textSub,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
+                    style: AppText.label.copyWith(color: AppColors.inkSub, fontFeatures: [FontFeature.tabularFigures()]),
                   ),
                 ),
               ],
               if (showChevron) ...[
                 const SizedBox(width: 4),
-                const Icon(Icons.chevron_right_rounded, size: 22, color: AppColors.textTertiary),
+                const Icon(Icons.chevron_right_rounded, size: 22, color: AppColors.inkTertiary),
               ],
             ],
           ),

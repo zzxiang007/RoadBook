@@ -1,7 +1,7 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../models/track_models.dart';
@@ -64,7 +64,7 @@ class _ElevationChartState extends State<ElevationChart>
   double _startViewStart = 0.0;
   double _startFocalFrac = 0.0;
   double _baseScale = 1.0;
-  bool _scrubbing = false;
+  double _lastDragX = 0.0;
   Offset _doubleTapPos = Offset.zero;
   bool _reportedZoomed = false;
 
@@ -228,14 +228,37 @@ class _ElevationChartState extends State<ElevationChart>
         ),
         child: Text(
           label,
-          style: const TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w600,
-            color: AppColors.forest,
-          ),
+          style: AppText.captionStrong.copyWith(color: AppColors.forest),
         ),
       ),
     );
+  }
+
+  /// 单指横向拖动：未放大时选点，放大后平移视野。纵向滑动不在此处理，交给页面滚动。
+  void _onHorizontalDragStart(DragStartDetails d) {
+    _lastDragX = d.localPosition.dx;
+    if (_zoom > 1.01) return;
+    AppHaptics.selection();
+    _selectAtX(d.localPosition.dx);
+  }
+
+  void _onHorizontalDragUpdate(DragUpdateDetails d) {
+    final w = _width;
+    if (w <= 0) return;
+    if (_zoom > 1.01) {
+      final plotW = w - _ElevationPainter.leftPad;
+      final dx = d.localPosition.dx - _lastDragX;
+      _lastDragX = d.localPosition.dx;
+      if (plotW <= 0) return;
+      final span = 1.0 / _zoom;
+      final maxStart = math.max(0.0, 1.0 - span);
+      final newStart = (_viewStart - dx / plotW * span).clamp(0.0, maxStart);
+      if ((newStart - _viewStart).abs() > 0.0001) {
+        setState(() => _viewStart = newStart);
+      }
+      return;
+    }
+    _selectAtX(d.localPosition.dx);
   }
 
   void _onScaleStart(ScaleStartDetails d) {
@@ -244,38 +267,15 @@ class _ElevationChartState extends State<ElevationChart>
     _startViewStart = _viewStart;
     _baseScale = 1.0;
     _startFocalFrac = w > 0 ? _fracAtX(d.localFocalPoint.dx, w) : 0;
-    // 未放大且单指：沿用按住拖动选点；放大后或双指：进入平移/缩放
-    _scrubbing = _startZoom <= 1.01 && d.pointerCount <= 1;
-    if (_scrubbing) {
-      AppHaptics.selection();
-      _selectAtX(d.localFocalPoint.dx);
-    }
   }
 
   void _onScaleUpdate(ScaleUpdateDetails d) {
     final w = _width;
-    if (w <= 0) return;
-    // 单指拖动选点过程中加入第二根手指：切换为双指缩放
-    if (_scrubbing && d.pointerCount > 1) {
-      _scrubbing = false;
-      _startZoom = _zoom;
-      _startViewStart = _viewStart;
-      _startFocalFrac = _fracAtX(d.localFocalPoint.dx, w);
-      _baseScale = d.scale;
-    }
-    if (_scrubbing) {
-      if (widget.onSelect != null) {
-        final frac = _fracAtX(d.localFocalPoint.dx, w);
-        final dist = ((_viewStart + frac / _zoom) * _totalDistMeters)
-            .clamp(0.0, _totalDistMeters);
-        widget.onSelect!(dist);
-      }
-      return;
-    }
+    if (w <= 0 || d.pointerCount < 2) return;
     final ratio = _baseScale > 0 ? d.scale / _baseScale : 1.0;
     final newZoom = (_startZoom * ratio).clamp(1.0, _maxZoom);
     final focalFrac = _fracAtX(d.localFocalPoint.dx, w);
-    // 保持按下时焦点下的距离不漂移，同时支持放大后单指横向拖动
+    // 保持按下时焦点下的距离不漂移，同时支持双指平移
     final anchor = _startViewStart + _startFocalFrac / _startZoom;
     var newStart = anchor - focalFrac / newZoom;
     final maxStart = math.max(0.0, 1.0 - 1.0 / newZoom);
@@ -384,7 +384,7 @@ class _ElevationChartState extends State<ElevationChart>
             const Spacer(),
             Text.rich(
               TextSpan(
-                style: const TextStyle(fontSize: 12.5, color: AppColors.textSub),
+                style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
                 children: [
                   const TextSpan(text: '最低 '),
                   TextSpan(
@@ -409,13 +409,38 @@ class _ElevationChartState extends State<ElevationChart>
         ),
         const SizedBox(height: 12),
         RepaintBoundary(
-          child: GestureDetector(
+          child: RawGestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: widget.onSelect != null ? _onTapUp : null,
-            onDoubleTapDown: _onDoubleTapDown,
-            onDoubleTap: _onDoubleTap,
-            onScaleStart: _onScaleStart,
-            onScaleUpdate: _onScaleUpdate,
+            gestures: <Type, GestureRecognizerFactory>{
+              TapGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                () => TapGestureRecognizer(),
+                (instance) {
+                  if (widget.onSelect != null) instance.onTapUp = _onTapUp;
+                },
+              ),
+              DoubleTapGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
+                () => DoubleTapGestureRecognizer(),
+                (instance) => instance
+                  ..onDoubleTapDown = _onDoubleTapDown
+                  ..onDoubleTap = _onDoubleTap,
+              ),
+              HorizontalDragGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+                  HorizontalDragGestureRecognizer>(
+                () => HorizontalDragGestureRecognizer(),
+                (instance) => instance
+                  ..onStart = _onHorizontalDragStart
+                  ..onUpdate = _onHorizontalDragUpdate,
+              ),
+              _TwoFingerScaleGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+                  _TwoFingerScaleGestureRecognizer>(
+                () => _TwoFingerScaleGestureRecognizer(debugOwner: this),
+                (instance) => instance
+                  ..onStart = _onScaleStart
+                  ..onUpdate = _onScaleUpdate,
+              ),
+            },
             child: SizedBox(
               key: _key,
               height: 200,
@@ -452,7 +477,7 @@ class _ElevationChartState extends State<ElevationChart>
                   textAlign: TextAlign.right,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11, color: AppColors.textTertiary),
+                  style: AppText.caption.copyWith(color: AppColors.inkTertiary),
                 ),
               ),
             ],
@@ -460,6 +485,24 @@ class _ElevationChartState extends State<ElevationChart>
         ],
       ],
     );
+  }
+}
+
+/// 只有双指按下才参与缩放识别；单指移动不喂给它，避免抢走页面纵向滚动与横向选点。
+class _TwoFingerScaleGestureRecognizer extends ScaleGestureRecognizer {
+  _TwoFingerScaleGestureRecognizer({super.debugOwner});
+
+  final Set<int> _active = <int>{};
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _active.add(event.pointer);
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _active.remove(event.pointer);
+    }
+    if (event is PointerMoveEvent && _active.length < 2) return;
+    super.handleEvent(event);
   }
 }
 
@@ -594,20 +637,8 @@ class _ElevationPainter extends CustomPainter {
     _staticLabelPositions.clear();
     _tickXs.clear();
 
-    const labelStyle = TextStyle(
-      fontFamily: AppFonts.numeric,
-      fontSize: 12,
-      fontWeight: FontWeight.w500,
-      color: AppColors.textSub,
-      fontFeatures: [ui.FontFeature.tabularFigures()],
-    );
-    const endStyle = TextStyle(
-      fontFamily: AppFonts.numeric,
-      fontSize: 13,
-      fontWeight: FontWeight.w700,
-      color: AppColors.forest,
-      fontFeatures: [ui.FontFeature.tabularFigures()],
-    );
+    const labelStyle = AppText.metricLabel;
+    const endStyle = AppText.metricCaption;
     TextPainter label(String text, {TextStyle style = labelStyle}) {
       return TextPainter(
         text: TextSpan(text: text, style: style),
@@ -619,7 +650,7 @@ class _ElevationPainter extends CustomPainter {
     for (var i = 0; i <= 3; i++) {
       final y = topPad + chartH / 3 * i;
       final ele = maxEle - (range * i / 3);
-      _staticLabels.add(label('${ele.round()}m'));
+      _staticLabels.add(label('${ele.round()} m'));
       _staticLabelPositions.add(Offset(0, y - 6));
     }
 
@@ -644,8 +675,8 @@ class _ElevationPainter extends CustomPainter {
     }
     final endKm = visEnd / 1000;
     final endLabel = zoom > 1.01
-        ? '${endKm.toStringAsFixed(endKm >= 10 ? 1 : 2)}km'
-        : '${totalKm.toStringAsFixed(totalKm >= 10 ? 1 : 2)}km';
+        ? '${endKm.toStringAsFixed(endKm >= 10 ? 1 : 2)} km'
+        : '${totalKm.toStringAsFixed(totalKm >= 10 ? 1 : 2)} km';
     final endTp = label(endLabel, style: endStyle);
     _staticLabels.add(endTp);
     _staticLabelPositions.add(Offset(size.width - endTp.width, size.height - 15));
@@ -724,39 +755,10 @@ class _ElevationPainter extends CustomPainter {
     }
 
     // 等高线配色：低处松林绿、高处日出暖橙，竖向渐变与纵轴海拔一一对应
-    final ramp = AppColors.elevationRamp;
-    final stops = AppColors.elevationStops;
-    final yStops = <double>[
-      for (var i = stops.length - 1; i >= 0; i--) 1.0 - stops[i],
-    ];
-    const fillAlphas = [0.03, 0.15, 0.24, 0.32];
-    final fillPaint = Paint()
-      ..shader = ui.Gradient.linear(
-        Offset(0, topPad),
-        Offset(0, topPad + _cacheChartH),
-        [
-          for (var i = ramp.length - 1; i >= 0; i--)
-            ramp[i].withValues(alpha: fillAlphas[i]),
-        ],
-        yStops,
-      );
-    final linePaint = Paint()
-      ..shader = ui.Gradient.linear(
-        Offset(0, topPad),
-        Offset(0, topPad + _cacheChartH),
-        [for (var i = ramp.length - 1; i >= 0; i--) ramp[i]],
-        yStops,
-      )
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round;
-    final lineShadow = Paint()
-      ..color = AppColors.forestDeep.withValues(alpha: 0.09)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 6.5
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round;
+    final plot = Rect.fromLTWH(leftPad, topPad, _cacheChartW, _cacheChartH);
+    final fillPaint = AppElevationPaint.fill(plot);
+    final linePaint = AppElevationPaint.line(plot);
+    final lineShadow = AppElevationPaint.shadow();
 
     // 放大时把曲线裁剪在绘图区内，避免窗口外的线段画到坐标轴上；
     // 入场时再叠加一层随进度推进的裁剪，形成从左到右的「描线落墨」。
@@ -893,22 +895,14 @@ class _ElevationPainter extends CustomPainter {
     final tp1 = TextPainter(
       text: TextSpan(
         text: line1,
-        style: const TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: Colors.white,
-        ),
+        style: AppText.captionStrong.copyWith(color: Colors.white),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
     final tp2 = TextPainter(
       text: TextSpan(
         text: line2,
-        style: const TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w500,
-          color: AppColors.mossSoft,
-        ),
+        style: AppText.caption.copyWith(color: AppColors.mossSoft),
       ),
       textDirection: TextDirection.ltr,
     )..layout();

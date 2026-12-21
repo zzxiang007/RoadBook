@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../services/weather_service.dart';
@@ -8,17 +10,17 @@ import 'ui_kit.dart';
 
 /// WMO 天气码 → 图标与颜色（与轨迹详情页天气卡片一致）。
 ({IconData icon, Color color}) weatherGlyph(int code) {
-  if (code == 0 || code == 1) return (icon: AppIcons.sunny, color: const Color(0xFFF5A623));
-  if (code == 2) return (icon: AppIcons.partlyCloudy, color: const Color(0xFFF5A623));
-  if (code == 3) return (icon: AppIcons.cloudy, color: AppColors.textSub);
-  if (code == 45 || code == 48) return (icon: AppIcons.cloudy, color: AppColors.textTertiary);
+  if (code == 0 || code == 1) return (icon: AppIcons.sunny, color: AppColors.sun);
+  if (code == 2) return (icon: AppIcons.partlyCloudy, color: AppColors.sun);
+  if (code == 3) return (icon: AppIcons.cloudy, color: AppColors.inkSub);
+  if (code == 45 || code == 48) return (icon: AppIcons.cloudy, color: AppColors.inkTertiary);
   if (code >= 51 && code <= 57) return (icon: AppIcons.drizzle, color: AppColors.blue);
   if (code >= 61 && code <= 67) return (icon: AppIcons.rain, color: AppColors.blue);
   if (code >= 71 && code <= 77) return (icon: AppIcons.snow, color: AppColors.blue);
   if (code >= 80 && code <= 82) return (icon: AppIcons.drizzle, color: AppColors.blue);
   if (code >= 85 && code <= 86) return (icon: AppIcons.snow, color: AppColors.blue);
-  if (code >= 95) return (icon: AppIcons.thunder, color: const Color(0xFFF5A623));
-  return (icon: AppIcons.partlyCloudy, color: AppColors.textSub);
+  if (code >= 95) return (icon: AppIcons.thunder, color: AppColors.sun);
+  return (icon: AppIcons.partlyCloudy, color: AppColors.inkSub);
 }
 
 /// 逐小时天气条：时间 / 图标 / 温度 / 降水概率（≥30% 才显示），等宽排列。
@@ -37,8 +39,12 @@ class HourlyWeatherStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (hours.isEmpty) return const SizedBox.shrink();
-    final fg = textColor ?? AppColors.textMain;
-    final sub = subColor ?? AppColors.textSub;
+    final fg = textColor ?? AppColors.ink;
+    final sub = subColor ?? AppColors.inkSub;
+    // 行高随系统字号放大，但默认字号下保持原尺寸不变
+    final scaler = MediaQuery.textScalerOf(context);
+    double lineH(double min, double size, double height) =>
+        math.max(min, scaler.scale(size) * height);
     return Row(
       children: [
         for (var i = 0; i < hours.length; i++)
@@ -47,11 +53,11 @@ class HourlyWeatherStrip extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
-                  height: 17,
+                  height: lineH(17, 11, 1.3),
                   child: Text(
                     i == 0 ? '现在' : hours[i].hourLabel,
                     maxLines: 1,
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: sub),
+                    style: AppText.caption.copyWith(color: sub),
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -65,26 +71,18 @@ class HourlyWeatherStrip extends StatelessWidget {
                 ),
                 const SizedBox(height: 1),
                 SizedBox(
-                  height: 17,
+                  height: lineH(17, 13, 1.3),
                   child: Text(
                     '${hours[i].temp.round()}°',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: fg,
-                    ),
+                    style: AppText.label.copyWith(color: fg),
                   ),
                 ),
                 SizedBox(
-                  height: 15,
+                  height: lineH(15, 11, 1.3),
                   child: hours[i].precipProb >= 30
                       ? Text(
                           '${hours[i].precipProb}%',
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.blue,
-                          ),
+                          style: AppText.captionStrong.copyWith(color: AppColors.blue),
                         )
                       : const SizedBox.shrink(),
                 ),
@@ -172,18 +170,12 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
             children: [
               Row(
                 children: [
-                  const Icon(AppIcons.location, size: 14, color: AppColors.forest),
-                  const SizedBox(width: 4),
                   Expanded(
                     child: Text(
                       place.displayName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textMain,
-                      ),
+                      style: AppText.label.copyWith(color: AppColors.ink),
                     ),
                   ),
                   const Text('未来 7 天', style: AppText.caption),
@@ -199,12 +191,7 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                     Expanded(
                       child: Text(
                         advice,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textMain,
-                          height: 1.35,
-                        ),
+                        style: AppText.label.copyWith(color: AppColors.ink, height: 1.35),
                       ),
                     ),
                   ],
@@ -221,7 +208,7 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                       if (i > 0)
                         Container(
                           width: 0.5,
-                          height: 78,
+                          height: 78 * MediaQuery.textScalerOf(context).scale(1),
                           color: AppColors.line,
                         ),
                       Expanded(child: _DayCell(d: days[i])),
@@ -245,14 +232,17 @@ class _DayCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = weatherGlyph(d.code);
+    final scaler = MediaQuery.textScalerOf(context);
+    double lineH(double min, double size, double height) =>
+        math.max(min, scaler.scale(size) * height);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: 17,
+          height: lineH(17, 13, 1.4),
           child: Text(
             d.weekday,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textSub),
+            style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
           ),
         ),
         SizedBox(
@@ -260,17 +250,17 @@ class _DayCell extends StatelessWidget {
           child: Center(child: Icon(g.icon, size: 18, color: g.color)),
         ),
         SizedBox(
-          height: 17,
+          height: lineH(17, 13, 1.3),
           child: Text(
             '${d.maxTemp.round()}°',
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain),
+            style: AppText.label.copyWith(color: AppColors.ink),
           ),
         ),
         SizedBox(
-          height: 17,
+          height: lineH(17, 13, 1.4),
           child: Text(
             '${d.minTemp.round()}°',
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: AppColors.textSub),
+            style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
           ),
         ),
       ],

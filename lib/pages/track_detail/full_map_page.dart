@@ -38,7 +38,7 @@ enum _DecisionSel { retreat, proceed }
 
 /// 徒步详情页路段与决策块共用的配色：已走暖灰、剩余松绿、选中日出橙（文字用加深版保证对比度 ≥4.5:1）。
 const Color _kWalkedColor = AppColors.trackWalked;
-const Color _kRemainColor = AppColors.tint;
+const Color _kRemainColor = AppColors.forest;
 const Color _kPickColor = AppColors.sunrise;
 const Color _kPickTextColor = AppColors.sunriseInk;
 /// 警示态（偏离 / 定位过期 / 撤回高亮）统一配色。
@@ -777,9 +777,7 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                   color: AppColors.sunrise,
                   shape: BoxShape.circle,
                   border: Border.all(color: Colors.white, width: 2.2),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1)),
-                  ],
+                  boxShadow: AppShadows.tiny,
                 ),
               ),
             ),
@@ -1536,19 +1534,12 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                               blur: 12,
                               child: Row(
                                 children: [
-                                  const Icon(AppIcons.route, size: 15, color: AppColors.forest),
-                                  const SizedBox(width: 7),
                                   Expanded(
                                     child: Text(
                                       widget.title,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.textMain,
-                                        letterSpacing: -0.1,
-                                      ),
+                                      style: AppText.headline.copyWith(color: AppColors.ink, letterSpacing: -0.1),
                                     ),
                                   ),
                                 ],
@@ -1596,11 +1587,7 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                                               : (_tileError
                                                   ? '底图未加载 · 仅显示轨迹与定位'
                                                   : '等高线未缓存 · 仅显示轨迹'),
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            color: AppColors.offRoute,
-                                          ),
+                                          style: AppText.label.copyWith(color: AppColors.offRoute),
                                         ),
                                       ],
                                     ),
@@ -1728,7 +1715,7 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                               builder: (_, fix, __) => GlassIconButton(
                                 icon: AppIcons.myLocation,
                                 iconSize: 18,
-                                iconColor: AppColors.textMain,
+                                iconColor: AppColors.ink,
                                 tooltip: fix.me == null ? '开始定位' : '我的位置',
                                 size: 44,
                                 onTap: _centerOnMe,

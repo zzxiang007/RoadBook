@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,6 +35,7 @@ import '../widgets/elevation_chart.dart';
 import '../widgets/outdoor_icons.dart';
 import '../widgets/outdoor_states.dart';
 import '../widgets/ui_kit.dart';
+import '../widgets/weather_widgets.dart';
 import 'login_page.dart';
 
 part 'track_detail/detail_cards.dart';
@@ -172,7 +173,7 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AppColors.paper,
       appBar: AppBar(
         leading: IosBackButton(
           onTap: () {
@@ -182,7 +183,9 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
         title: Text(
           () {
             final loaded = _result?.detail?.title.trim() ?? '';
-            return loaded.isNotEmpty ? loaded : widget.summary.cleanTitle;
+            return TrackSummary.displayTitleOf(
+              loaded.isNotEmpty ? loaded : widget.summary.cleanTitle,
+            );
           }(),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -207,7 +210,7 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
                     AppIcons.favorite,
                     key: ValueKey(fav),
                     size: 21,
-                    color: fav ? AppColors.sunrise : AppColors.textSub,
+                    color: fav ? AppColors.sunrise : AppColors.inkSub,
                   ),
                 ),
               );
@@ -603,7 +606,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
         Polyline(
           points: _latLngs,
           strokeWidth: 4.6,
-          color: AppColors.tint,
+          color: AppColors.forest,
           strokeCap: StrokeCap.round,
           strokeJoin: StrokeJoin.round,
         ),
@@ -679,9 +682,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                   color: AppColors.sunrise,
                   shape: BoxShape.circle,
                   border: Border.all(color: Colors.white, width: 2.2),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1)),
-                  ],
+                  boxShadow: AppShadows.tiny,
                 ),
               ),
             ),
@@ -696,7 +697,6 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
           child: const _EndpointBadge(
             label: '起终',
             color: AppColors.forestMid,
-            fontSize: 10.5,
           ),
         )
       else ...[
@@ -811,7 +811,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     final ok = await NativeBridge.openNavigation(
       lat: p.lat,
       lng: p.lng,
-      name: widget.summary.cleanTitle,
+      name: widget.summary.displayTitle,
     );
     if (!mounted) return;
     if (!ok) showIosToast(context, '未找到可用的地图应用');
@@ -824,7 +824,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
       showIosToast(context, '轨迹暂无坐标，无法导出');
       return;
     }
-    final gpx = buildGpx(title: widget.summary.cleanTitle, detail: widget.detail);
+    final gpx = buildGpx(title: widget.summary.displayTitle, detail: widget.detail);
     var safe = widget.summary.cleanTitle
         .replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')
         .replaceAll(RegExp(r'\.{2,}'), '')
@@ -847,12 +847,15 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     await _showExportDone(fileName: fileName, path: path, content: gpx);
   }
 
-  /// 导出成功后的精简弹层：只保留分享文件 / 复制路径。
+  /// 导出成功后的弹层：提示保存位置，并提供分享文件。
   Future<void> _showExportDone({
     required String fileName,
     required String path,
     required String content,
   }) async {
+    final savedHint = path.startsWith('下载/')
+        ? '已保存到 手机「下载 / 找轨迹」目录'
+        : '已保存到应用目录';
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -894,20 +897,21 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text(
+                        Text(
                           'GPX 已导出',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textMain,
-                          ),
+                          style: AppText.headline.copyWith(color: AppColors.ink),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           fileName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5, color: AppColors.textSub),
+                          style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          savedHint,
+                          style: AppText.caption.copyWith(color: AppColors.inkSub),
                         ),
                       ],
                     ),
@@ -915,41 +919,19 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                 ],
               ),
               const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: _ExportActionButton(
-                      icon: AppIcons.share,
-                      label: '分享文件',
-                      primary: true,
-                      onTap: () async {
-                        Navigator.of(ctx).pop();
-                        final ok = await NativeBridge.shareGpx(
-                          fileName: fileName,
-                          content: content,
-                          title: widget.summary.cleanTitle,
-                        );
-                        if (!mounted) return;
-                        if (!ok) showIosToast(context, '没有可用的分享应用');
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _ExportActionButton(
-                      icon: AppIcons.copy,
-                      label: '复制路径',
-                      onTap: () async {
-                        await Clipboard.setData(ClipboardData(text: path));
-                        if (!ctx.mounted) return;
-                        Navigator.of(ctx).pop();
-                        if (!mounted) return;
-                        AppHaptics.selection();
-                        showIosToast(context, '保存路径已复制');
-                      },
-                    ),
-                  ),
-                ],
+              _ExportActionButton(
+                icon: AppIcons.share,
+                label: '分享文件',
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  final ok = await NativeBridge.shareGpx(
+                    fileName: fileName,
+                    content: content,
+                    title: widget.summary.displayTitle,
+                  );
+                  if (!mounted) return;
+                  if (!ok) showIosToast(context, '没有可用的分享应用');
+                },
               ),
             ],
           ),
@@ -970,7 +952,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
         transitionDuration: const Duration(milliseconds: 260),
         reverseTransitionDuration: const Duration(milliseconds: 220),
         pageBuilder: (_, __, ___) => _FullMapPage(
-          title: widget.summary.cleanTitle,
+          title: widget.summary.displayTitle,
           polylines: _polylines,
           markers: markers,
           points: _flat,
@@ -999,9 +981,10 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
         ? (screenH * 0.54).clamp(340.0, 480.0)
         : (screenH * 0.44).clamp(290.0, 410.0);
 
-    return Stack(
+    return Column(
       children: [
-        CustomScrollView(
+        Expanded(
+          child: CustomScrollView(
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       slivers: [
         CupertinoSliverRefreshControl(
@@ -1076,7 +1059,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                     child: GlassIconButton(
                       icon: AppIcons.fullscreen,
                       iconSize: 19,
-                      iconColor: AppColors.textMain,
+                      iconColor: AppColors.ink,
                       tooltip: '徒步详情页',
                       size: 42,
                       onTap: _openFullMap,
@@ -1088,7 +1071,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                     child: GlassIconButton(
                       icon: AppIcons.myLocation,
                       iconSize: 18,
-                      iconColor: AppColors.textMain,
+                      iconColor: AppColors.ink,
                       tooltip: '我的位置',
                       size: 42,
                       onTap: _locating ? null : _centerOnMe,
@@ -1117,9 +1100,9 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(color: AppColors.line.withValues(alpha: 0.8), width: 0.6),
                       ),
-                      child: const Text(
+                      child: Text(
                         '© 高德地图',
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: Color(0xFF42524C)),
+                        style: AppText.caption.copyWith(color: AppColors.inkSub),
                       ),
                     ),
                   ),
@@ -1194,18 +1177,26 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
             ),
           ),
         ],
-            // 底部留白：恰好让最后一张卡片停在底部悬浮双钮上方，不再空出一大块
-            SizedBox(height: 84 + MediaQuery.paddingOf(context).bottom),
+            const SizedBox(height: 16),
           ],
         ),
       ],
         ),
-        Positioned(
-          right: 14,
-          bottom: 16 + MediaQuery.paddingOf(context).bottom,
-          child: _DetailActions(
-            onNavigate: _navigateToStart,
-            onExport: _exportGpx,
+        ),
+        // 操作栏固定在底部占位区，滚动内容不再从圆钮下方穿过（不会压住海拔图/卡片）
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            4,
+            16,
+            8 + MediaQuery.paddingOf(context).bottom,
+          ),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: _DetailActions(
+              onNavigate: _navigateToStart,
+              onExport: _exportGpx,
+            ),
           ),
         ),
       ],

@@ -39,7 +39,6 @@ class AppIcons {
   static const IconData downloads = Icons.download_rounded;
   static const IconData exportGpx = Icons.file_download_rounded;
   static const IconData share = Icons.share_rounded;
-  static const IconData copy = Icons.copy_rounded;
   static const IconData offline = Icons.cloud_download_rounded;
   static const IconData offlineDone = Icons.cloud_done_rounded;
   static const IconData delete = Icons.delete_rounded;

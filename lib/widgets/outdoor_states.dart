@@ -103,14 +103,14 @@ class _AlpineLoaderPainter extends CustomPainter {
       Paint()
         ..shader = RadialGradient(
           colors: [
-            const Color(0xFFFFB877).withValues(alpha: onDark ? 0.20 : 0.30),
-            const Color(0x00FF9A55),
+            AppArt.sunHalo.withValues(alpha: onDark ? 0.20 : 0.30),
+            AppColors.sunrise.withValues(alpha: 0),
           ],
         ).createShader(Rect.fromCircle(center: sun, radius: w * 0.24)),
     );
-    canvas.drawCircle(sun, sunR, Paint()..color = const Color(0xFFF59B52));
+    canvas.drawCircle(sun, sunR, Paint()..color = AppArt.sunGlow);
     if (onDark) {
-      canvas.drawCircle(sun, sunR, Paint()..color = const Color(0xFFFFE3BC));
+      canvas.drawCircle(sun, sunR, Paint()..color = AppArt.sunCore);
     }
 
     // 远山：柔和山脊
@@ -224,12 +224,7 @@ class AlpineLoadingHint extends StatelessWidget {
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textSub,
-              letterSpacing: 0.1,
-            ),
+            style: AppText.bodySmall.copyWith(color: AppColors.inkSub, letterSpacing: 0.1),
           ),
         ),
       ],

@@ -500,10 +500,10 @@ class ContourService {
       if (!await dir.exists()) return (files: 0, bytes: 0);
       var files = 0;
       var bytes = 0;
-      await for (final e in dir.list(recursive: true)) {
+      for (final e in dir.listSync(recursive: true)) {
         if (e is! File) continue;
         try {
-          bytes += await e.length();
+          bytes += e.statSync().size;
           files++;
         } catch (_) {}
       }
@@ -512,6 +512,9 @@ class ContourService {
       return (files: 0, bytes: 0);
     }
   }
+
+  /// 统计扫描用目录路径（设置页在后台 Isolate 中统一扫描）。
+  static Future<String?> statsDirPath() => _ensureRoot();
 
   /// 清空等高线瓦片缓存。
   static Future<void> clear() async {

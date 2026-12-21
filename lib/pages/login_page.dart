@@ -23,7 +23,7 @@ Future<bool?> presentLogin(BuildContext context) async {
     enableDrag: false,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    barrierColor: const Color(0x8C000000),
+    barrierColor: Colors.black54,
     builder: (_) => const LoginPage(),
   );
   // 统一在这里给出登录成功反馈，各入口都能看到明确结果
@@ -85,7 +85,7 @@ Future<AuthStatus?> runLoginFlow(BuildContext context) async {
           padding: const EdgeInsets.only(top: 8),
           child: Text(
             '${launch.message ?? ''}\n\n登录成功后自动刷新。',
-            style: const TextStyle(fontSize: 13),
+            style: AppText.bodySmall,
           ),
         ),
         actions: [
@@ -349,7 +349,7 @@ class _LoginPageState extends State<LoginPage> {
           constraints: BoxConstraints(maxHeight: media.size.height * 0.92),
           child: Container(
             decoration: const BoxDecoration(
-              color: AppColors.background,
+              color: AppColors.paper,
               borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.card)),
             ),
             clipBehavior: Clip.antiAlias,
@@ -363,7 +363,7 @@ class _LoginPageState extends State<LoginPage> {
                     width: 36,
                     height: 5,
                     decoration: BoxDecoration(
-                      color: AppColors.textTertiary.withValues(alpha: 0.6),
+                      color: AppColors.inkTertiary.withValues(alpha: 0.6),
                       borderRadius: BorderRadius.circular(2.5),
                     ),
                   ),
@@ -382,19 +382,15 @@ class _LoginPageState extends State<LoginPage> {
                             style: TextButton.styleFrom(
                               padding: const EdgeInsets.symmetric(horizontal: 16),
                             ),
-                            child: const Text('取消', style: TextStyle(fontSize: 17)),
+                            child: const Text('取消', style: AppText.bodyLarge),
                           ),
                         ),
                       ),
-                      const Expanded(
+                      Expanded(
                         child: Text(
                           '登录两步路',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textMain,
-                          ),
+                          style: AppText.nav.copyWith(color: AppColors.ink),
                         ),
                       ),
                       const SizedBox(width: 72),
@@ -437,11 +433,11 @@ class _LoginPageState extends State<LoginPage> {
                                       color: AppColors.snow.withValues(alpha: 0.5),
                                       width: 2,
                                     ),
-                                    boxShadow: const [
+                                    boxShadow: [
                                       BoxShadow(
-                                        color: Color(0x55052A20),
+                                        color: AppColors.forestDeep.withValues(alpha: 0.33),
                                         blurRadius: 18,
-                                        offset: Offset(0, 8),
+                                        offset: const Offset(0, 8),
                                       ),
                                     ],
                                   ),
@@ -460,15 +456,10 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                         ),
                         const SizedBox(height: 18),
-                        const Text(
+                        Text(
                           '欢迎使用找轨迹',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.4,
-                            color: AppColors.textMain,
-                          ),
+                          style: AppText.largeTitle.copyWith(letterSpacing: 0.4, color: AppColors.ink),
                         ),
                         const SizedBox(height: 6),
                         const Text(
@@ -572,11 +563,7 @@ class _LoginPageState extends State<LoginPage> {
                               Expanded(
                                 child: Text(
                                   _error!,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: AppColors.danger,
-                                    height: 1.35,
-                                  ),
+                                  style: AppText.bodySmall.copyWith(color: AppColors.danger, height: 1.35),
                                 ),
                               ),
                             ],
@@ -593,7 +580,7 @@ class _LoginPageState extends State<LoginPage> {
                         const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(AppIcons.lock, size: 13, color: AppColors.textTertiary),
+                            Icon(AppIcons.lock, size: 13, color: AppColors.inkTertiary),
                             SizedBox(width: 5),
                             Text('仅提交至两步路官方接口', style: AppText.caption),
                           ],
@@ -613,10 +600,10 @@ class _LoginPageState extends State<LoginPage> {
   InputDecoration _fieldDecoration({required String hint, required IconData icon}) {
     return InputDecoration(
       hintText: hint,
-      hintStyle: const TextStyle(fontSize: 17, color: AppColors.textTertiary),
+      hintStyle: AppText.bodyLarge.copyWith(color: AppColors.inkTertiary),
       prefixIcon: Padding(
         padding: const EdgeInsets.only(left: 4, right: 0),
-        child: Icon(icon, size: 20, color: AppColors.textSub),
+        child: Icon(icon, size: 20, color: AppColors.inkSub),
       ),
       prefixIconConstraints: const BoxConstraints(minWidth: 44, minHeight: 54),
       suffixIconConstraints: const BoxConstraints(minWidth: 44, minHeight: 44),
@@ -642,7 +629,7 @@ class _LoginPageState extends State<LoginPage> {
           inputFormatters: [
             FilteringTextInputFormatter.deny(RegExp(r'\s')),
           ],
-          style: const TextStyle(fontSize: 17, color: AppColors.textMain),
+          style: AppText.bodyLarge.copyWith(color: AppColors.ink),
           decoration: _fieldDecoration(
             hint: '手机号 / 用户名',
             icon: AppIcons.person,
@@ -673,7 +660,7 @@ class _LoginPageState extends State<LoginPage> {
             FilteringTextInputFormatter.digitsOnly,
             LengthLimitingTextInputFormatter(11),
           ],
-          style: const TextStyle(fontSize: 17, color: AppColors.textMain),
+          style: AppText.bodyLarge.copyWith(color: AppColors.ink),
           decoration: _fieldDecoration(
             hint: '手机号',
             icon: AppIcons.phone,
@@ -704,7 +691,7 @@ class _LoginPageState extends State<LoginPage> {
             FilteringTextInputFormatter.digitsOnly,
             LengthLimitingTextInputFormatter(6),
           ],
-          style: const TextStyle(fontSize: 17, color: AppColors.textMain),
+          style: AppText.bodyLarge.copyWith(color: AppColors.ink),
           decoration: _fieldDecoration(
             hint: '验证码',
             icon: AppIcons.shield,
@@ -738,17 +725,13 @@ class _LoginPageState extends State<LoginPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: disabled ? AppColors.fill : AppColors.forest.withValues(alpha: 0.10),
+          color: disabled ? AppColors.surfaceAlt : AppColors.forest.withValues(alpha: 0.10),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Text(
           label,
           maxLines: 1,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: disabled ? AppColors.textTertiary : AppColors.tint,
-          ),
+          style: AppText.label.copyWith(color: disabled ? AppColors.inkTertiary : AppColors.forest),
         ),
       ),
     );
@@ -767,7 +750,7 @@ class _LoginPageState extends State<LoginPage> {
           autocorrect: false,
           enableSuggestions: false,
           autofillHints: const [AutofillHints.password],
-          style: const TextStyle(fontSize: 17, color: AppColors.textMain),
+          style: AppText.bodyLarge.copyWith(color: AppColors.ink),
           decoration: _fieldDecoration(
             hint: '密码',
             icon: AppIcons.lock,
@@ -788,7 +771,7 @@ class _LoginPageState extends State<LoginPage> {
                     child: Icon(
                       _obscure ? AppIcons.eyeOff : AppIcons.eye,
                       size: 19,
-                      color: AppColors.textSub,
+                      color: AppColors.inkSub,
                     ),
                   ),
                 ),
@@ -830,22 +813,18 @@ class _ModeTab extends StatelessWidget {
           color: selected ? AppColors.surface : Colors.transparent,
           borderRadius: BorderRadius.circular(9),
           boxShadow: selected
-              ? const [
+              ? [
                   BoxShadow(
-                    color: Color(0x14000000),
+                    color: Colors.black.withValues(alpha: 0.08),
                     blurRadius: 6,
-                    offset: Offset(0, 1),
+                    offset: const Offset(0, 1),
                   ),
                 ]
               : null,
         ),
         child: Text(
           label,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? AppColors.textMain : AppColors.textSub,
-          ),
+          style: AppText.body.copyWith(color: selected ? AppColors.ink : AppColors.inkSub),
         ),
       ),
     );

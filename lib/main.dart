@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 
 import 'models/track_models.dart';
 import 'pages/home_page.dart';
@@ -36,25 +34,11 @@ Future<void> main() async {
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.dark,
       statusBarBrightness: Brightness.light,
-      systemNavigationBarColor: AppColors.background,
+      systemNavigationBarColor: AppColors.paper,
       systemNavigationBarIconBrightness: Brightness.dark,
       systemNavigationBarDividerColor: Colors.transparent,
     ),
   );
-  // 本次构建一次性清掉旧登录态、WebView Cookie 与上次停留页面，
-  // 方便重新验证短信验证码登录（只执行一次，之后正常保留登录状态）。
-  try {
-    const resetFlag = 'rb.auth.loginReset.v1';
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool(resetFlag) != true) {
-      await AuthStore.clearPersisted();
-      await SessionStore.clearDetail();
-      try {
-        await WebViewCookieManager().clearCookies();
-      } catch (_) {}
-      await prefs.setBool(resetFlag, true);
-    }
-  } catch (_) {}
   // 冷启动前只等首屏必需的轻量读取（SharedPreferences / 平台通道）：
   // 登录态直接按上次结果渲染，不再先闪一下“未登录”再确认；
   // 如果应用曾在轨迹详情页被系统回收，第一屏就直接是原轨迹详情页（数据走本地缓存）。
@@ -229,9 +213,12 @@ class _RoadBookAppState extends State<RoadBookApp> with WidgetsBindingObserver {
               debugShowCheckedModeBanner: false,
               theme: buildAppTheme(),
               themeMode: ThemeMode.light,
-              builder: (context, child) => CupertinoTheme(
-                data: buildCupertinoTheme(),
-                child: child ?? const SizedBox.shrink(),
+              builder: (context, child) => MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.3,
+                child: CupertinoTheme(
+                  data: buildCupertinoTheme(),
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
               home: restoring ? null : const HomePage(),
               initialRoute: restoring ? '/' : null,
@@ -259,8 +246,8 @@ class _RoadBookAppState extends State<RoadBookApp> with WidgetsBindingObserver {
                         children: [
                           ColoredBox(
                             color: active
-                                ? const Color(0x99000000)
-                                : const Color(0x00000000),
+                                ? Colors.black.withValues(alpha: 0.6)
+                                : Colors.transparent,
                           ),
                           Positioned(
                             left: active ? 0 : -10000,

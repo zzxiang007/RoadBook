@@ -161,11 +161,7 @@ class _BacktrackBanner extends StatelessWidget {
               '原路返回中 · $distText',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: _kPickTextColor,
-              ),
+              style: AppText.label.copyWith(color: _kPickTextColor),
             ),
           ),
           const SizedBox(width: 6),
@@ -179,13 +175,9 @@ class _BacktrackBanner extends StatelessWidget {
                 color: AppColors.forest.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Text(
+              child: Text(
                 '退出',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.forest,
-                ),
+                style: AppText.label.copyWith(color: AppColors.forest),
               ),
             ),
           ),
@@ -233,23 +225,15 @@ TextPainter _contourLabelPainter(String text, {required bool isIndex, bool strok
   final key = '$text|${isIndex ? 'i' : 'n'}|${stroke ? 's' : 'f'}';
   final cached = _contourLabelTextCache[key];
   if (cached != null) return cached;
+  final strokePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.4
+    ..strokeJoin = StrokeJoin.round
+    ..color = AppColors.snow.withValues(alpha: 0.92);
   final style = stroke
-      ? TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w600,
-          height: 1.05,
-          foreground: Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.4
-            ..strokeJoin = StrokeJoin.round
-            ..color = Colors.white.withValues(alpha: 0.92),
-        )
-      : TextStyle(
-          fontSize: isIndex ? 11 : 10.5,
-          fontWeight: isIndex ? FontWeight.w700 : FontWeight.w600,
-          height: 1.05,
-          color: AppColors.contourInk,
-        );
+      ? AppText.captionStrong.copyWith(height: 1.05, foreground: strokePaint)
+      : (isIndex ? AppText.captionStrong : AppText.caption)
+          .copyWith(height: 1.05, color: AppColors.contourInk);
   final tp = TextPainter(
     text: TextSpan(text: text, style: style),
     textDirection: TextDirection.ltr,
@@ -408,9 +392,7 @@ class _LiveLocationBadge extends StatelessWidget {
             decoration: BoxDecoration(
               color: stale ? Colors.white.withValues(alpha: 0.82) : Colors.white,
               shape: BoxShape.circle,
-              boxShadow: const [
-                BoxShadow(color: Color(0x55000000), blurRadius: 8, offset: Offset(0, 2)),
-              ],
+              boxShadow: AppShadows.pill,
             ),
           ),
           if (stale)
@@ -494,7 +476,7 @@ class _TrackPointerPainter extends CustomPainter {
       ..arcTo(Rect.fromCircle(center: Offset(cx, headY), radius: r), math.pi, math.pi, false)
       ..cubicTo(cx + r, headY + r * 0.78, cx + r * 0.50, tipY - 7.2, cx, tipY)
       ..close();
-    canvas.drawShadow(path, const Color(0x40000000), 2.0, false);
+    canvas.drawShadow(path, AppShadows.canvasCasing, 2.0, false);
     canvas.drawPath(path, Paint()..color = AppColors.sunrise);
     canvas.drawPath(
       path,

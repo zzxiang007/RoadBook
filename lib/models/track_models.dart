@@ -89,6 +89,34 @@ class TrackSummary {
   static final RegExp _reAuthor = RegExp(r'by\s+(.+)');
   static final RegExp _reAuthorTail = RegExp(r'\s*20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}.*$');
 
+  // 站点标题常把时间和名称粘在一起：“2025-11-09 10:46武汉之巅徒步”“2019-09-06 15:19:50Palo Alto到Los Altos”
+  static final RegExp _reTitleDateTime = RegExp(
+    r'^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s+(\d{1,2}:\d{2}(?::\d{2})?)\s*(.*)$',
+  );
+  static final RegExp _reTitleSep = RegExp(r'^[·\-—\s]+');
+
+  /// 规范化标题：时间与名称之间补分隔符，压缩多余空格。
+  static String formatTitle(String raw) {
+    final t = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final m = _reTitleDateTime.firstMatch(t);
+    if (m == null) return t;
+    final rest = (m.group(3) ?? '').trim();
+    if (rest.isEmpty || rest.startsWith('·')) return t;
+    return '${m.group(1)} ${m.group(2)} · $rest';
+  }
+
+  /// 展示标题：在 [formatTitle] 基础上去掉与旁边“发布日期”重复的日期时间前缀。
+  static String displayTitleOf(String raw) {
+    final t = formatTitle(raw);
+    final m = _reTitleDateTime.firstMatch(t);
+    if (m == null) return t;
+    final rest = (m.group(3) ?? '').replaceFirst(_reTitleSep, '').trim();
+    return rest.isEmpty ? t : rest;
+  }
+
+  /// 列表/详情展示用标题（不含重复的日期前缀）。
+  String get displayTitle => displayTitleOf(cleanTitle);
+
   /// 作者名清洗：卡片文案里作者后常跟发布日期（如“徒步少年Lin 2026-05-24 发布”），去掉日期及之后内容。
   static String? cleanAuthor(String? raw) {
     if (raw == null) return null;
@@ -123,6 +151,7 @@ class TrackSummary {
       clean = clean.substring(2).trim();
     }
     if (clean.isEmpty) clean = title.isEmpty ? '未命名轨迹' : title;
+    clean = formatTitle(clean);
 
     double? km;
     final kmMatch = _reKm.firstMatch(text);
@@ -322,15 +351,25 @@ class TrackDetail {
 
   double get distanceKm => distanceMeters / 1000;
 
+  // 与缓存序列化精度保持一致（坐标 6 位小数、海拔 0.1 m），
+  // 避免首次拉取与命中缓存时统计读数出现几米级跳变。
+  static double _qCoord(double v) => (v * 1000000).roundToDouble() / 1000000;
+  static double _qEle(double v) => (v * 10).roundToDouble() / 10;
+
   void _computeStats() {
     const earthRadius = 6371000.0;
     double rad(double d) => d * math.pi / 180.0;
 
     for (final seg in segments) {
       pointCount += seg.length;
+      double? prevLat;
+      double? prevLng;
+      double? prevEle;
       for (var i = 0; i < seg.length; i++) {
         final p = seg[i];
-        final ele = p.ele;
+        final lat = _qCoord(p.lat);
+        final lng = _qCoord(p.lng);
+        final ele = p.ele == null ? null : _qEle(p.ele!);
         if (ele != null) {
           if (minEle == null || ele < minEle!) minEle = ele;
           if (maxEle == null || ele > maxEle!) maxEle = ele;
@@ -339,25 +378,28 @@ class TrackDetail {
           if (startTimeMs == null || p.timeMs! < startTimeMs!) startTimeMs = p.timeMs;
           if (endTimeMs == null || p.timeMs! > endTimeMs!) endTimeMs = p.timeMs;
         }
-        if (i == 0) continue;
-        final q = seg[i - 1];
-        final dLat = rad(p.lat - q.lat);
-        final dLng = rad(p.lng - q.lng);
-        final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-            math.cos(rad(q.lat)) * math.cos(rad(p.lat)) * math.sin(dLng / 2) * math.sin(dLng / 2);
-        distanceMeters += 2 * earthRadius * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+        if (prevLat != null && prevLng != null) {
+          final dLat = rad(lat - prevLat);
+          final dLng = rad(lng - prevLng);
+          final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+              math.cos(rad(prevLat)) * math.cos(rad(lat)) * math.sin(dLng / 2) * math.sin(dLng / 2);
+          distanceMeters += 2 * earthRadius * math.atan2(math.sqrt(a), math.sqrt(1 - a));
 
-        if (ele != null && q.ele != null) {
-          final diff = ele - q.ele!;
-          // 过滤掉高程抖动
-          if (diff.abs() >= 0.5) {
-            if (diff > 0) {
-              ascentMeters += diff;
-            } else {
-              descentMeters += -diff;
+          if (ele != null && prevEle != null) {
+            final diff = ele - prevEle;
+            // 过滤掉高程抖动
+            if (diff.abs() >= 0.5) {
+              if (diff > 0) {
+                ascentMeters += diff;
+              } else {
+                descentMeters += -diff;
+              }
             }
           }
         }
+        prevLat = lat;
+        prevLng = lng;
+        prevEle = ele;
       }
     }
   }
