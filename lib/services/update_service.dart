@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -21,6 +22,7 @@ class UpdateInfo {
     required this.apkUrl,
     required this.apkName,
     required this.apkSize,
+    this.apkDigest = '',
   });
 
   final String version;
@@ -29,6 +31,20 @@ class UpdateInfo {
   final String apkUrl;
   final String apkName;
   final int apkSize;
+
+  /// APK 的 SHA-256（小写十六进制，无前缀）；为空时不校验摘要。
+  final String apkDigest;
+
+  /// 下载地址列表：GitHub 直链优先，失败后依次回退到国内可访问的镜像。
+  List<String> get downloadUrls {
+    if (apkUrl.isEmpty) return const [];
+    final urls = <String>[apkUrl];
+    if (apkUrl.startsWith('https://github.com/')) {
+      urls.add('https://gh-proxy.org/$apkUrl');
+      urls.add('https://gh.monlor.com/$apkUrl');
+    }
+    return urls;
+  }
 }
 
 /// 应用自动更新：检查 GitHub 最新 Release，下载 APK 并调起系统安装器。
@@ -79,6 +95,7 @@ class UpdateService {
       if (apk == null) return null;
       final url = (apk['browser_download_url'] ?? '').toString();
       if (url.isEmpty) return null;
+      final rawDigest = (apk['digest'] ?? '').toString().trim().toLowerCase();
       return UpdateInfo(
         version: version,
         tag: tag,
@@ -86,6 +103,9 @@ class UpdateService {
         apkUrl: url,
         apkName: (apk['name'] ?? '找轨迹-$tag.apk').toString(),
         apkSize: (apk['size'] as num?)?.toInt() ?? 0,
+        apkDigest: rawDigest.startsWith('sha256:')
+            ? rawDigest.substring(7)
+            : '',
       );
     } finally {
       client.close();
@@ -254,7 +274,7 @@ class UpdateService {
                   const SizedBox(height: 10),
                   Text(
                     p == null
-                        ? '正在连接 GitHub…'
+                        ? '正在连接下载源…'
                         : '${(p * 100).clamp(0, 100).toStringAsFixed(0)}% · ${_fmtSize(info.apkSize)}',
                     style: AppText.bodySmall,
                   ),
@@ -284,10 +304,9 @@ class UpdateService {
       final safeName = info.apkName.replaceAll(RegExp(r'[\\/:*?"<>|\s]'), '_');
       final file = File('${updateDir.path}/${safeName.isEmpty ? '找轨迹-update.apk' : safeName}');
       // 已经下载过同一个包（例如上次在系统权限页返回）直接复用，避免重复等待
-      final reusable = await file.exists() &&
-          (info.apkSize <= 0 || await file.length() == info.apkSize);
+      final reusable = await _isComplete(file, info.apkSize, info.apkDigest);
       if (!reusable) {
-        await _download(info.apkUrl, file, info.apkSize, progress);
+        await _downloadWithFallback(info, file, progress);
       }
       progress.value = 1.0;
       if (nav.canPop()) nav.pop();
@@ -304,10 +323,48 @@ class UpdateService {
     }
   }
 
+  static Future<bool> _isComplete(
+    File file,
+    int expectedSize,
+    String expectedSha,
+  ) async {
+    if (!await file.exists()) return false;
+    if (expectedSize > 0 && await file.length() != expectedSize) return false;
+    if (expectedSha.isEmpty) return true;
+    try {
+      final digest = sha256.convert(await file.readAsBytes()).toString();
+      return digest == expectedSha;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> _downloadWithFallback(
+    UpdateInfo info,
+    File file,
+    ValueNotifier<double?> progress,
+  ) async {
+    Object? lastError;
+    for (final url in info.downloadUrls) {
+      try {
+        progress.value = null;
+        await _download(url, file, info.apkSize, info.apkDigest, progress);
+        return;
+      } catch (e) {
+        lastError = e;
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
+      }
+    }
+    throw lastError ?? Exception('no download source');
+  }
+
   static Future<void> _download(
     String url,
     File file,
     int expectedSize,
+    String expectedSha,
     ValueNotifier<double?> progress,
   ) async {
     final client = http.Client();
@@ -320,10 +377,13 @@ class UpdateService {
       }
       final total = expectedSize > 0 ? expectedSize : (resp.contentLength ?? 0);
       final sink = file.openWrite();
+      final digestSink = _DigestSink();
+      final hasher = sha256.startChunkedConversion(digestSink);
       var received = 0;
       try {
         await for (final chunk in resp.stream.timeout(const Duration(seconds: 30))) {
           sink.add(chunk);
+          hasher.add(chunk);
           received += chunk.length;
           if (total > 0) progress.value = (received / total).clamp(0.0, 1.0);
         }
@@ -331,10 +391,14 @@ class UpdateService {
         await sink.flush();
         await sink.close();
       }
+      hasher.close();
       if (expectedSize > 0 && received != expectedSize) {
         throw Exception('size mismatch');
       }
       if (received <= 0) throw Exception('empty file');
+      if (expectedSha.isNotEmpty && digestSink.value.toString() != expectedSha) {
+        throw Exception('sha256 mismatch');
+      }
     } finally {
       client.close();
     }
@@ -345,4 +409,14 @@ class UpdateService {
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
     return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
   }
+}
+
+class _DigestSink implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest data) => value = data;
+
+  @override
+  void close() {}
 }

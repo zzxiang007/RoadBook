@@ -36,6 +36,37 @@ void main() {
     });
   });
 
+  group('UpdateInfo.downloadUrls', () {
+    test('GitHub 直链后追加镜像兜底', () {
+      const info = UpdateInfo(
+        version: '1.6.0',
+        tag: 'v1.6.0',
+        notes: '',
+        apkUrl:
+            'https://github.com/zzxiang007/RoadBook/releases/download/v1.6.0/app.apk',
+        apkName: 'app.apk',
+        apkSize: 100,
+      );
+      expect(info.downloadUrls, [
+        'https://github.com/zzxiang007/RoadBook/releases/download/v1.6.0/app.apk',
+        'https://gh-proxy.org/https://github.com/zzxiang007/RoadBook/releases/download/v1.6.0/app.apk',
+        'https://gh.monlor.com/https://github.com/zzxiang007/RoadBook/releases/download/v1.6.0/app.apk',
+      ]);
+    });
+
+    test('非 GitHub 地址不套镜像', () {
+      const info = UpdateInfo(
+        version: '1.6.0',
+        tag: 'v1.6.0',
+        notes: '',
+        apkUrl: 'https://example.com/app.apk',
+        apkName: 'app.apk',
+        apkSize: 100,
+      );
+      expect(info.downloadUrls, ['https://example.com/app.apk']);
+    });
+  });
+
   group('UpdateService.formatNotes', () {
     test('清洗 Markdown 标记', () {
       final out = UpdateService.formatNotes(
