@@ -386,6 +386,12 @@ class TrackSummary {
   /// 列表/详情展示用标题（不含重复的日期前缀）。
   String get displayTitle => displayTitleOf(cleanTitle);
 
+  /// 列表卡片展示用地区：空值统一兜底，不用轨迹类型顶替。
+  String get displayRegion {
+    final r = region?.trim() ?? '';
+    return r.isEmpty ? '地区未知' : r;
+  }
+
   /// 作者名清洗：卡片文案里作者后常跟发布日期（如“徒步少年Lin 2026-05-24 发布”），去掉日期及之后内容。
   static String? cleanAuthor(String? raw) {
     if (raw == null) return null;
@@ -646,6 +652,13 @@ class TrackDetail {
   }
 
   double get distanceKm => distanceMeters / 1000;
+
+  /// 展示口径：优先原生里程（与列表同源），缺失时回退轨迹点累计距离。
+  double get displayDistanceKm {
+    final nativeMeters = meta?.distanceMeters;
+    if (nativeMeters != null && nativeMeters > 0) return nativeMeters / 1000;
+    return distanceKm;
+  }
 
   // 与缓存序列化精度保持一致（坐标 6 位小数、海拔 0.1 m），
   // 避免首次拉取与命中缓存时统计读数出现几米级跳变。

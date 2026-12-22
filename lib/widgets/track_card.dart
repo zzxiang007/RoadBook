@@ -88,9 +88,7 @@ class TrackCard extends StatelessWidget {
                       ],
                       Expanded(
                         child: Text(
-                          (item.region != null && item.region!.isNotEmpty)
-                              ? item.region!
-                              : item.typeLabel,
+                          item.displayRegion,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppText.bodySmall.copyWith(

@@ -788,7 +788,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     return NearbyTrack(
       id: s.href,
       title: s.cleanTitle.isNotEmpty ? s.cleanTitle : d.title,
-      distanceKm: d.distanceKm,
+      distanceKm: d.displayDistanceKm,
       ascentMeters: d.ascentMeters,
       maxEle: d.maxEle,
       paths: paths,
@@ -1030,12 +1030,14 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
           for (final seg in paths[i])
             Polyline(
               points: seg,
-              strokeWidth: 2.6,
+              strokeWidth: 2.2,
+              strokeCap: StrokeCap.round,
+              strokeJoin: StrokeJoin.round,
               color:
                   (colors != null && i < colors.length
                           ? colors[i]
                           : AppColors.forest)
-                      .withValues(alpha: 0.82),
+                      .withValues(alpha: 0.72),
             ),
       ],
     );
@@ -1050,10 +1052,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         for (final seg in _latPaths[index])
           Polyline(
             points: seg,
-            strokeWidth: 5.5,
+            strokeWidth: 3.8,
+            strokeCap: StrokeCap.round,
+            strokeJoin: StrokeJoin.round,
             color: AppColors.sunrise,
-            borderStrokeWidth: 1.5,
-            borderColor: Colors.white.withValues(alpha: 0.9),
           ),
       ],
     );

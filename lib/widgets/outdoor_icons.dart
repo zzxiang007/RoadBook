@@ -11,6 +11,7 @@ class AppIcons {
   static const IconData contour = Icons.terrain_rounded;
   static const IconData elevation = Icons.terrain_rounded;
   static const IconData profile = Icons.show_chart_rounded;
+  static const IconData kilometer = Icons.straighten_rounded;
   static const IconData route = Icons.route_rounded;
   static const IconData explore = Icons.explore_rounded;
   static const IconData hiking = Icons.hiking_rounded;

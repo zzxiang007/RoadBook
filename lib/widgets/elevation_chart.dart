@@ -17,11 +17,15 @@ class ElevationChart extends StatefulWidget {
     required this.points,
     this.userDist,
     this.selectedDist,
+    this.totalKmOverride,
     this.onSelect,
     this.onZoomChanged,
   });
 
   final List<TrackPoint> points;
+
+  /// 横轴终点里程展示值（与列表/详情卡同源），缺省用轨迹点累计里程。
+  final double? totalKmOverride;
 
   /// 用户当前在轨迹上的累计距离（米），在剖面上标出“我的位置”。
   final double? userDist;
@@ -344,7 +348,10 @@ class _ElevationChartState extends State<ElevationChart>
 
     final minEle = _minEle;
     final maxEle = _maxEle;
-    final totalKm = _totalDistMeters / 1000;
+    final overrideKm = widget.totalKmOverride;
+    final totalKm = overrideKm != null && overrideKm > 0
+        ? overrideKm
+        : _totalDistMeters / 1000;
 
     // 放大后纵轴自动贴合当前可见路段的真实海拔范围，细节变化才看得出来
     var chartMin = minEle;
@@ -673,10 +680,8 @@ class _ElevationPainter extends CustomPainter {
       }
       km += tickKm;
     }
-    final endKm = visEnd / 1000;
-    final endLabel = zoom > 1.01
-        ? '${endKm.toStringAsFixed(endKm >= 10 ? 1 : 2)} km'
-        : '${totalKm.toStringAsFixed(totalKm >= 10 ? 1 : 2)} km';
+    final endKm = totalDist > 0 ? visEnd / totalDist * totalKm : totalKm;
+    final endLabel = '${endKm.toStringAsFixed(endKm >= 10 ? 1 : 2)} km';
     final endTp = label(endLabel, style: endStyle);
     _staticLabels.add(endTp);
     _staticLabelPositions.add(Offset(size.width - endTp.width, size.height - 15));

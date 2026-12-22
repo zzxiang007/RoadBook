@@ -651,32 +651,17 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     _markerDistCache = null;
   }
 
-  /// 轨迹线：深林软阴影 + 白色描边 + 按海拔色阶分段着色（与海拔剖面共用色阶）。
+  /// 轨迹线：单一细实线，按海拔色阶分段着色（与海拔剖面共用色阶）。
+  /// 不加白描边与投影：那是高德「正规道路」的画法，会让山野轨迹看起来像铺装路。
   List<Polyline> _buildTrackPolylines() {
     if (_latLngs.length < 2) return const [];
     final eas = _flat.map((p) => p.ele).whereType<double>().toList();
-    final base = <Polyline>[
-      Polyline(
-        points: _latLngs,
-        strokeWidth: 10.2,
-        color: AppColors.forestDeep.withValues(alpha: 0.15),
-        strokeCap: StrokeCap.round,
-        strokeJoin: StrokeJoin.round,
-      ),
-      Polyline(
-        points: _latLngs,
-        strokeWidth: 8.2,
-        color: Colors.white.withValues(alpha: 0.94),
-        strokeCap: StrokeCap.round,
-        strokeJoin: StrokeJoin.round,
-      ),
-    ];
+    const width = 3.2;
     if (eas.length < 2) {
       return [
-        ...base,
         Polyline(
           points: _latLngs,
-          strokeWidth: 4.6,
+          strokeWidth: width,
           color: AppColors.forest,
           strokeCap: StrokeCap.round,
           strokeJoin: StrokeJoin.round,
@@ -691,8 +676,9 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     }
     final range = math.max(maxE - minE, 1.0);
     final n = _latLngs.length;
-    // 按点序切成若干段、每段取平均海拔着色，避免逐点判定产生碎线
-    final chunks = math.min(40, math.max(1, n ~/ 4));
+    // 按点序切成若干段、每段取平均海拔着色；段数给足，色阶过渡更平顺
+    final chunks = math.min(64, math.max(1, n ~/ 4));
+    final out = <Polyline>[];
     for (var c = 0; c < chunks; c++) {
       final start = (n - 1) * c ~/ chunks;
       final end = (n - 1) * (c + 1) ~/ chunks;
@@ -710,17 +696,17 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
       // 前后各多带一个点，让相邻色段自然叠接、无接缝
       final from = math.max(0, start - 1);
       final to = math.min(n - 1, end + 1);
-      base.add(
+      out.add(
         Polyline(
           points: _latLngs.sublist(from, to + 1),
-          strokeWidth: 4.6,
+          strokeWidth: width,
           color: AppColors.elevationColor(t),
           strokeCap: StrokeCap.round,
           strokeJoin: StrokeJoin.round,
         ),
       );
     }
-    return base;
+    return out;
   }
 
   void _buildMarkerLayer({double zoom = 13}) {
@@ -752,12 +738,12 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
             onTap: () => _showMarker(m),
             child: Center(
               child: Container(
-                width: 14,
-                height: 14,
+                width: 12,
+                height: 12,
                 decoration: BoxDecoration(
                   color: AppColors.sunrise,
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2.2),
+                  border: Border.all(color: Colors.white, width: 2),
                   boxShadow: AppShadows.tiny,
                 ),
               ),
@@ -1445,6 +1431,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                       padding: const EdgeInsets.fromLTRB(16, 15, 16, 12),
                       child: ElevationChart(
                         points: flat,
+                        totalKmOverride: d.displayDistanceKm,
                         selectedDist: _selectedDist,
                         onSelect: _onSelectDistance,
                         onZoomChanged: (zoomed) {
@@ -1531,11 +1518,23 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
             ),
           ],
         ),
-        // 单个操作按钮悬浮在右下角，点开导航 / 反向轨迹 / 导出面板
+        // 底部操作区用纸色背景独立占位，滚动内容不会从按钮下方穿出遮挡卡片
         Positioned(
-          right: 14,
-          bottom: 14 + MediaQuery.paddingOf(context).bottom,
-          child: _DetailActionButton(onTap: _showDetailActions),
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Container(
+            color: AppColors.paper,
+            padding: EdgeInsets.only(
+              right: 14,
+              top: 4,
+              bottom: 4 + MediaQuery.paddingOf(context).bottom,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [_DetailActionButton(onTap: _showDetailActions)],
+            ),
+          ),
         ),
       ],
     );

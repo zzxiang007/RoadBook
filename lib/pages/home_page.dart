@@ -1458,7 +1458,9 @@ class _HomePageState extends State<HomePage> {
                     child: Text(
                       filter.hasFilter
                           ? '筛出 ${visible.length} 条'
-                          : '共 ${list.length}${_hasMore ? '+' : ''} 条',
+                          : (_hasMore
+                                ? '已加载 ${list.length} 条'
+                                : '共 ${list.length} 条'),
                       style: AppText.label.copyWith(
                         color: AppColors.forest,
                         letterSpacing: 0.1,

@@ -46,15 +46,18 @@ class _MapToolsButton extends StatelessWidget {
   }
 }
 
-/// 底部“图层与工具”面板：降水雷达（默认关，打开才运行）/ 海拔剖面 / 原路返回。
+/// 底部“图层与工具”面板：降水雷达（默认关，打开才运行）/ 海拔剖面 / 公里数 / 原路返回。
 class _MapToolsSheet extends StatefulWidget {
   const _MapToolsSheet({
     required this.radarOn,
     required this.radarLoading,
     required this.profileOn,
     required this.profileAvailable,
+    required this.kmOn,
+    required this.kmAvailable,
     required this.onToggleRadar,
     required this.onToggleProfile,
+    required this.onToggleKm,
     required this.onReturnBack,
   });
 
@@ -62,8 +65,11 @@ class _MapToolsSheet extends StatefulWidget {
   final bool radarLoading;
   final bool profileOn;
   final bool profileAvailable;
+  final bool kmOn;
+  final bool kmAvailable;
   final VoidCallback onToggleRadar;
   final VoidCallback onToggleProfile;
+  final VoidCallback onToggleKm;
   final VoidCallback onReturnBack;
 
   @override
@@ -73,6 +79,7 @@ class _MapToolsSheet extends StatefulWidget {
 class _MapToolsSheetState extends State<_MapToolsSheet> {
   late bool _radar = widget.radarOn;
   late bool _profile = widget.profileOn;
+  late bool _km = widget.kmOn;
 
   Widget _row({
     required IconData icon,
@@ -191,6 +198,24 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                 onTap: () {
                   setState(() => _profile = !_profile);
                   widget.onToggleProfile();
+                },
+              ),
+            if (widget.kmAvailable)
+              _row(
+                icon: AppIcons.kilometer,
+                title: '公里数',
+                subtitle: '在轨迹上标出每 1 公里的里程',
+                trailing: CupertinoSwitch(
+                  value: _km,
+                  activeTrackColor: AppColors.forest,
+                  onChanged: (_) {
+                    setState(() => _km = !_km);
+                    widget.onToggleKm();
+                  },
+                ),
+                onTap: () {
+                  setState(() => _km = !_km);
+                  widget.onToggleKm();
                 },
               ),
             Container(

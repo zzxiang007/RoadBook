@@ -722,8 +722,9 @@ class _KeyFactsCard extends StatelessWidget {
         : (pubDate.isNotEmpty ? '$pubDate 发布' : null);
     final grade = _gradeOf(detail, meta);
 
+    final displayKm = detail.displayDistanceKm;
     if (compact) {
-      final distDecimals = detail.distanceKm >= 10 ? 1 : 2;
+      final distDecimals = displayKm >= 10 ? 1 : 2;
       final maxEle = (meta?.maxEle ?? detail.maxEle) == null
           ? '--'
           : '${(meta?.maxEle ?? detail.maxEle)!.round()} m';
@@ -753,7 +754,7 @@ class _KeyFactsCard extends StatelessWidget {
               child: Row(
                 children: [
                   Text(
-                    '${detail.distanceKm.toStringAsFixed(distDecimals)} km',
+                    '${displayKm.toStringAsFixed(distDecimals)} km',
                     style: AppText.metricMid.copyWith(color: AppColors.snow),
                   ),
                   const SizedBox(width: 12),
@@ -807,7 +808,7 @@ class _KeyFactsCard extends StatelessWidget {
         (grade.label, Text(grade.value, style: _factValueStyle)),
     ];
 
-    final distDecimals = detail.distanceKm >= 10 ? 1 : 2;
+    final distDecimals = displayKm >= 10 ? 1 : 2;
     final hasAuthor = author != null && author!.trim().isNotEmpty;
     final rightInfo = <Widget>[
       if (hasAuthor)
@@ -874,7 +875,7 @@ class _KeyFactsCard extends StatelessWidget {
                       textBaseline: TextBaseline.alphabetic,
                       children: [
                         CountUpText(
-                          value: detail.distanceKm,
+                          value: displayKm,
                           format: (v) => v.toStringAsFixed(distDecimals),
                           style: AppText.metricHero.copyWith(
                             color: AppColors.snow,
@@ -1004,7 +1005,7 @@ class _TrackDataCard extends StatelessWidget {
     final durationSeconds = m?.durationSeconds ?? detail.duration?.inSeconds;
     double? avgSpeed = m?.avgSpeedKmh;
     if (avgSpeed == null && durationSeconds != null && durationSeconds > 0) {
-      avgSpeed = detail.distanceKm / (durationSeconds / 3600);
+      avgSpeed = detail.displayDistanceKm / (durationSeconds / 3600);
     }
     final cells = <_DataCellData>[];
     void add(

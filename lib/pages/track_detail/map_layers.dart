@@ -58,21 +58,21 @@ class _TrackDirectionPainter extends CustomPainter {
   final double bottomInset;
   final List<LatLng> avoidPoints;
 
-  static const double _spacingPx = 120;
+  static const double _spacingPx = 108;
   static final Paint _arrowFillPaint = Paint()
     ..color = Colors.white
     ..style = PaintingStyle.fill;
   static final Paint _arrowOutlinePaint = Paint()
-    ..color = AppColors.forestDeep.withValues(alpha: 0.9)
+    ..color = AppColors.forestDeep.withValues(alpha: 0.88)
     ..style = PaintingStyle.stroke
-    ..strokeWidth = 1.2
+    ..strokeWidth = 1.0
     ..strokeJoin = StrokeJoin.round
     ..strokeCap = StrokeCap.round;
   static final ui.Path _arrowPath = ui.Path()
-    ..moveTo(5.4, 0)
-    ..lineTo(-4.4, -4.5)
-    ..lineTo(-2.1, 0)
-    ..lineTo(-4.4, 4.5)
+    ..moveTo(4.6, 0)
+    ..lineTo(-3.8, -3.9)
+    ..lineTo(-1.8, 0)
+    ..lineTo(-3.8, 3.9)
     ..close();
 
   @override
@@ -122,7 +122,7 @@ class _TrackDirectionPainter extends CustomPainter {
         final dy = b.dy - a.dy;
         final hitMarker = avoid.any(
           (o) => (o.dx - c.dx) * (o.dx - c.dx) + (o.dy - c.dy) * (o.dy - c.dy) <
-              30 * 30,
+              20 * 20,
         );
         if (onScreen && !hitMarker && (dx.abs() + dy.abs()) > 0.01) {
           final ang = math.atan2(dy, dx);

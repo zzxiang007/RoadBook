@@ -169,6 +169,12 @@ class _FullMapPageState extends State<_FullMapPage>
   int _markerZoomBucket = -1;
   bool _markerRebuildPending = false;
 
+  // 公里牌开关：默认关闭；开启后在轨迹上按 1 km 步进标出具体里程，低倍自动加大步进防重叠
+  bool _kmOn = false;
+  late final double _trackTotalMeters;
+  late final bool _kmAvailable;
+  MarkerLayer _kmMarkerLayer = const MarkerLayer(markers: []);
+
   // 等高线图层：始终开启，按视口拉取高程瓦片并本地生成；失败时静默降级为仅轨迹
   bool _contourLoading = false;
   bool _contourFailed = false;
@@ -226,6 +232,8 @@ class _FullMapPageState extends State<_FullMapPage>
     _basePolylineLayer = PolylineLayer(polylines: widget.polylines);
     _markerZoomBucket = 13 * 2;
     _baseMarkerLayer = MarkerLayer(markers: _buildBaseMarkers(13));
+    _trackTotalMeters = trackDistanceMeters(widget.points);
+    _kmAvailable = widget.points.length > 1 && _trackTotalMeters >= 1000;
     NativeBridge.setKeepScreenOn(true);
     // 定位只在这里实时开始：进入页面获取当前定位并持续跟随，不读取/保存历史位置
     _prepareProfile();
@@ -409,6 +417,15 @@ class _FullMapPageState extends State<_FullMapPage>
       }
     });
     unawaited(_saveProfilePref(next));
+  }
+
+  void _toggleKm() {
+    if (!_kmAvailable) return;
+    AppHaptics.selection();
+    setState(() {
+      _kmOn = !_kmOn;
+      _kmMarkerLayer = _buildKmMarkerLayer(_markerZoomBucket / 2);
+    });
   }
 
   /// 下方海拔剖面点选/拖动：同步把轨迹游标移到对应距离的轨迹点上。
@@ -792,12 +809,12 @@ class _FullMapPageState extends State<_FullMapPage>
             onTap: () => _showMarkerDetailSheet(context, m),
             child: Center(
               child: Container(
-                width: 14,
-                height: 14,
+                width: 12,
+                height: 12,
                 decoration: BoxDecoration(
                   color: AppColors.sunrise,
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2.2),
+                  border: Border.all(color: Colors.white, width: 2),
                   boxShadow: AppShadows.tiny,
                 ),
               ),
@@ -840,8 +857,47 @@ class _FullMapPageState extends State<_FullMapPage>
       setState(() {
         _markerZoomBucket = b;
         _baseMarkerLayer = _buildBaseMarkerLayer(b / 2);
+        _kmMarkerLayer = _buildKmMarkerLayer(b / 2);
       });
     });
+  }
+
+  /// 公里牌：从 1 km 起按缩放后的步进落在轨迹点上；低倍抽稀到屏幕间距 ≥56px，
+  /// 起终点徽标 20px 内让位，避免压住「起 / 终」。
+  MarkerLayer _buildKmMarkerLayer(double zoom) {
+    if (!_kmOn || !_kmAvailable) return const MarkerLayer(markers: []);
+    final pts = widget.points;
+    final total = _trackTotalMeters;
+    final center = widget.bounds.center;
+    final mpp = metersPerPixel(center.latitude, zoom);
+    if (pts.length < 2 || total < 1000 || !mpp.isFinite || mpp <= 0) {
+      return const MarkerLayer(markers: []);
+    }
+    final pxPerKm = 1000 / mpp;
+    final stepKm = math.max(1, (56 / pxPerKm).ceil());
+    final clearMeters = 20 * mpp;
+    final start = LatLng(pts.first.lat, pts.first.lng);
+    final end = LatLng(pts.last.lat, pts.last.lng);
+    final markers = <Marker>[];
+    for (var km = stepKm; km * 1000.0 < total; km += stepKm) {
+      final ll = pointAtDistance(points: pts, distance: km * 1000.0);
+      final point = LatLng(ll.lat, ll.lng);
+      if (_metersBetween(point, start) < clearMeters ||
+          _metersBetween(point, end) < clearMeters) {
+        continue;
+      }
+      markers.add(
+        Marker(
+          point: point,
+          width: 48,
+          height: 24,
+          child: IgnorePointer(
+            child: Center(child: _KmBadge(km: km)),
+          ),
+        ),
+      );
+    }
+    return MarkerLayer(markers: markers);
   }
 
   void _flagGesture() {
@@ -1289,8 +1345,11 @@ class _FullMapPageState extends State<_FullMapPage>
         radarLoading: _radarLoading,
         profileOn: _profileOn,
         profileAvailable: _profileSamples.length >= 2,
+        kmOn: _kmOn,
+        kmAvailable: _kmAvailable,
         onToggleRadar: _toggleRadar,
         onToggleProfile: _toggleProfile,
+        onToggleKm: _toggleKm,
         onReturnBack: _startBacktracking,
       ),
     );
@@ -1317,11 +1376,11 @@ class _FullMapPageState extends State<_FullMapPage>
       if (_breadcrumbs.length >= 2)
         Polyline(
           points: List<LatLng>.of(_breadcrumbs),
-          strokeWidth: 4.0,
+          strokeWidth: 2.8,
           color: _kPickColor,
-          borderStrokeWidth: 1.4,
-          borderColor: Colors.white.withValues(alpha: 0.9),
-          pattern: StrokePattern.dashed(segments: const [10, 6]),
+          strokeCap: StrokeCap.round,
+          strokeJoin: StrokeJoin.round,
+          pattern: StrokePattern.dashed(segments: const [8, 5]),
         ),
     ],
   );
@@ -1448,12 +1507,10 @@ class _FullMapPageState extends State<_FullMapPage>
                                 walked.length > 1)
                               Polyline(
                                 points: walked,
-                                strokeWidth: 4.2,
+                                strokeWidth: 3.2,
                                 color: _kWalkedColor,
-                                borderStrokeWidth: 1.4,
-                                borderColor: Colors.white.withValues(
-                                  alpha: 0.8,
-                                ),
+                                strokeCap: StrokeCap.round,
+                                strokeJoin: StrokeJoin.round,
                               ),
                             // 选中“撤回起点”：高亮来时路，淡出未走段
                             if (sel == _DecisionSel.retreat &&
@@ -1461,22 +1518,22 @@ class _FullMapPageState extends State<_FullMapPage>
                                 walked.length > 1)
                               Polyline(
                                 points: walked,
-                                strokeWidth: 5.0,
+                                strokeWidth: 4.0,
                                 color: _kPickColor,
-                                borderStrokeWidth: 1.8,
-                                borderColor: Colors.white.withValues(
-                                  alpha: 0.95,
-                                ),
+                                strokeCap: StrokeCap.round,
+                                strokeJoin: StrokeJoin.round,
                               ),
                             if (sel == _DecisionSel.retreat &&
                                 remain != null &&
                                 remain.length > 1)
                               Polyline(
                                 points: remain,
-                                strokeWidth: 4.6,
+                                strokeWidth: 3.2,
                                 color: AppColors.surface.withValues(
-                                  alpha: 0.72,
+                                  alpha: 0.6,
                                 ),
+                                strokeCap: StrokeCap.round,
+                                strokeJoin: StrokeJoin.round,
                               ),
                             // 选中“继续到终点”：高亮未走段，淡出已走段
                             if (sel == _DecisionSel.proceed &&
@@ -1484,22 +1541,22 @@ class _FullMapPageState extends State<_FullMapPage>
                                 remain.length > 1)
                               Polyline(
                                 points: remain,
-                                strokeWidth: 5.0,
+                                strokeWidth: 4.0,
                                 color: _kPickColor,
-                                borderStrokeWidth: 1.8,
-                                borderColor: Colors.white.withValues(
-                                  alpha: 0.95,
-                                ),
+                                strokeCap: StrokeCap.round,
+                                strokeJoin: StrokeJoin.round,
                               ),
                             if (sel == _DecisionSel.proceed &&
                                 walked != null &&
                                 walked.length > 1)
                               Polyline(
                                 points: walked,
-                                strokeWidth: 4.6,
+                                strokeWidth: 3.2,
                                 color: AppColors.surface.withValues(
-                                  alpha: 0.72,
+                                  alpha: 0.6,
                                 ),
+                                strokeCap: StrokeCap.round,
+                                strokeJoin: StrokeJoin.round,
                               ),
                             // 偏离轨迹时：到轨迹最近点的连线
                             if (me != null &&
@@ -1573,6 +1630,7 @@ class _FullMapPageState extends State<_FullMapPage>
                       },
                     ),
                     _profileSelLayer,
+                    _kmMarkerLayer,
                     // 我的位置最后绘制，确保压在轨迹线与其他标记之上，一眼可见
                     ValueListenableBuilder<_LiveFix>(
                       valueListenable: _live,
@@ -1859,6 +1917,40 @@ class _FullMapPageState extends State<_FullMapPage>
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 公里牌：贴在轨迹点上的小号纸色胶囊，字重与描边跟「起 / 终」徽标同一套语言。
+class _KmBadge extends StatelessWidget {
+  const _KmBadge({required this.km});
+
+  final int km;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppColors.surface.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(
+          color: AppColors.forest.withValues(alpha: 0.45),
+          width: 0.8,
+        ),
+      ),
+      child: Text(
+        '$km km',
+        maxLines: 1,
+        softWrap: false,
+        // 地图标注是固定像素尺寸，不随系统字号放大
+        textScaler: TextScaler.noScaling,
+        style: AppText.captionStrong.copyWith(
+          fontSize: 10.5,
+          height: 1.15,
+          color: AppColors.ink,
         ),
       ),
     );

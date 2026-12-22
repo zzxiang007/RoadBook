@@ -70,6 +70,42 @@ void main() {
     expect(restored.thumb, s.thumb);
   });
 
+  test('TrackSummary.displayRegion 地区为空时统一兜底', () {
+    final s = TrackSummary.fromRaw({
+      'href': '/track/t-abc.htm',
+      'title': '【步行】 武汉九峰山森林公园徒步2026-11-25',
+      'cardText': '武汉九峰山森林公园徒步2026-11-25\n12.6 km\n赞(10)\n下载(20)',
+    });
+    expect(s.typeLabel, '步行');
+    expect(s.region, isNull);
+    expect(s.displayRegion, '地区未知');
+  });
+
+  test('TrackDetail.displayDistanceKm 优先原生里程，缺失回退轨迹点累计', () {
+    final points = [
+      TrackPoint(lat: 30.5000, lng: 114.4000, ele: 100),
+      TrackPoint(lat: 30.5000, lng: 114.4010, ele: 110),
+    ];
+    final fallback = TrackDetail(
+      trackId: 'demo',
+      title: 't',
+      segments: [points],
+      markers: const [],
+    );
+    expect(fallback.distanceKm, closeTo(0.096, 0.003));
+    expect(fallback.displayDistanceKm, closeTo(fallback.distanceKm, 1e-9));
+
+    final native = TrackDetail(
+      trackId: 'demo',
+      title: 't',
+      segments: [points],
+      markers: const [],
+      meta: const NativeTrackMeta(distanceMeters: 7620),
+    );
+    expect(native.distanceKm, closeTo(0.096, 0.003));
+    expect(native.displayDistanceKm, closeTo(7.62, 1e-9));
+  });
+
   test('TrackDetail 统计距离、爬升与用时', () {
     final base = DateTime(2026, 12, 6, 8).millisecondsSinceEpoch;
     final detail = TrackDetail(
