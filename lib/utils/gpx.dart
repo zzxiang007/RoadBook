@@ -5,6 +5,7 @@ import 'geo.dart';
 String buildGpx({
   required String title,
   required TrackDetail detail,
+  bool reverse = false,
 }) {
   final name = title.trim().isEmpty ? '轨迹' : title.trim();
   final buf = StringBuffer()
@@ -30,10 +31,12 @@ String buildGpx({
   buf
     ..writeln('  <trk>')
     ..writeln('    <name>${_esc(name)}</name>');
-  for (final seg in detail.segments) {
+  final segments = reverse ? detail.segments.reversed : detail.segments;
+  for (final seg in segments) {
     if (seg.isEmpty) continue;
+    final points = reverse ? seg.reversed : seg;
     buf.writeln('    <trkseg>');
-    for (final p in seg) {
+    for (final p in points) {
       final w = gcj02ToWgs84(p.lat, p.lng);
       buf.write(
         '      <trkpt lat="${w.latitude.toStringAsFixed(6)}" lon="${w.longitude.toStringAsFixed(6)}">',

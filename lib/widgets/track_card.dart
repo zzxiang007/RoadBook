@@ -19,7 +19,18 @@ class TrackCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 标题固定两行高度：单行标题也占满两行，列表卡片高度保持一致
-    final titleHeight = MediaQuery.textScalerOf(context).scale(15) * 1.32 * 2 + 1;
+    final titleHeight =
+        MediaQuery.textScalerOf(context).scale(15) * 1.32 * 2 + 1;
+    final nativeDifficulty = (item.meta?.difficultyName ?? '').trim();
+    final grade = nativeDifficulty.isNotEmpty
+        ? '难度·$nativeDifficulty'
+        : () {
+            final inferred = intensityLabelOf(
+              distanceKm: item.distanceKm,
+              ascentMeters: item.ascentMeters,
+            );
+            return inferred == null ? null : '强度·$inferred';
+          }();
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.card),
@@ -48,7 +59,11 @@ class TrackCard extends StatelessWidget {
                       maxLines: 2,
                       softWrap: true,
                       overflow: TextOverflow.ellipsis,
-                      style: AppText.headline.copyWith(color: AppColors.ink, height: 1.32, letterSpacing: -0.1),
+                      style: AppText.headline.copyWith(
+                        color: AppColors.ink,
+                        height: 1.32,
+                        letterSpacing: -0.1,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 5),
@@ -57,11 +72,18 @@ class TrackCard extends StatelessWidget {
                       if (item.distanceKm != null) ...[
                         Text(
                           formatKm(item.distanceKm!),
-                          style: AppText.metricSmall.copyWith(color: AppColors.forest),
+                          style: AppText.metricSmall.copyWith(
+                            color: AppColors.forest,
+                          ),
                         ),
                         Padding(
                           padding: EdgeInsets.symmetric(horizontal: 5),
-                          child: Text('·', style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary)),
+                          child: Text(
+                            '·',
+                            style: AppText.bodySmall.copyWith(
+                              color: AppColors.inkTertiary,
+                            ),
+                          ),
                         ),
                       ],
                       Expanded(
@@ -71,9 +93,32 @@ class TrackCard extends StatelessWidget {
                               : item.typeLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                          style: AppText.bodySmall.copyWith(
+                            color: AppColors.inkSub,
+                          ),
                         ),
                       ),
+                      if (grade != null) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceAlt,
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                          ),
+                          child: Text(
+                            grade,
+                            maxLines: 1,
+                            style: AppText.captionStrong.copyWith(
+                              color: AppColors.forest,
+                              height: 1.2,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                   if (item.ascentMeters != null ||
@@ -84,7 +129,7 @@ class TrackCard extends StatelessWidget {
                     TrackStatsRow(
                       ascentMeters: item.ascentMeters,
                       maxEle: item.maxEle,
-                      publishDate: item.publishDate,
+                      publishDate: item.meta?.recordDate ?? item.publishDate,
                       downloads: item.downloads,
                     ),
                   ],
@@ -124,7 +169,11 @@ class _Thumb extends StatelessWidget {
       borderRadius: const BorderRadius.all(Radius.circular(AppRadius.control)),
       child: Image(
         // 磁盘缓存优先：看过的缩略图离线也能直接显示。
-        image: ThumbImageProvider(thumb, decodeWidth: cacheW, decodeHeight: cacheH),
+        image: ThumbImageProvider(
+          thumb,
+          decodeWidth: cacheW,
+          decodeHeight: cacheH,
+        ),
         width: w,
         height: h,
         fit: BoxFit.cover,

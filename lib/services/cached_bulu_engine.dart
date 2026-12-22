@@ -44,6 +44,9 @@ class CachedBuluEngine implements BuluDataSource {
   String get modeLabel => _inner.modeLabel;
 
   @override
+  bool get requiresLogin => _inner.requiresLogin;
+
+  @override
   Widget? buildOffscreenHost() => _inner.buildOffscreenHost();
 
   @override
@@ -72,7 +75,10 @@ class CachedBuluEngine implements BuluDataSource {
     return fut.whenComplete(() => _searchInflight.remove(key));
   }
 
-  Future<SearchOutcome> _searchCachedOrRemote(String kw, {required int page}) async {
+  Future<SearchOutcome> _searchCachedOrRemote(
+    String kw, {
+    required int page,
+  }) async {
     // 内存未命中（如冷启动后的“加载更多”翻到已看过的页）：先读持久化缓存，新鲜期内零网络
     final disk = await SearchCache.get(kw, page: page);
     if (disk != null && disk.isFresh) {
@@ -90,7 +96,9 @@ class CachedBuluEngine implements BuluDataSource {
       // 只保留徒步/爬山且数据正常的轨迹，再写缓存与返回
       final items = TrackFilter.filterSearch(outcome.items);
       if (items.isNotEmpty) {
-        unawaited(SearchCache.put(kw, items, page: page, hasMore: outcome.hasMore));
+        unawaited(
+          SearchCache.put(kw, items, page: page, hasMore: outcome.hasMore),
+        );
       }
       return SearchOutcome.ok(items, hasMore: outcome.hasMore);
     }
@@ -103,7 +111,10 @@ class CachedBuluEngine implements BuluDataSource {
   // ---------------------------------------------------------------- 详情
 
   @override
-  Future<TrackFetchResult> fetchTrack(TrackSummary summary, {bool forceRefresh = false}) {
+  Future<TrackFetchResult> fetchTrack(
+    TrackSummary summary, {
+    bool forceRefresh = false,
+  }) {
     final href = summary.href;
     // 本地导入轨迹没有远端接口，刷新也直接返回本地数据
     if (href.startsWith('local://')) {
@@ -130,7 +141,10 @@ class CachedBuluEngine implements BuluDataSource {
     });
   }
 
-  Future<TrackFetchResult> _doFetchTrack(TrackSummary summary, {bool forceRefresh = false}) async {
+  Future<TrackFetchResult> _doFetchTrack(
+    TrackSummary summary, {
+    bool forceRefresh = false,
+  }) async {
     final href = summary.href;
     if (!forceRefresh) {
       // 先查本地持久化缓存（命中即返回，不发任何网络/WebView 请求）
@@ -213,7 +227,10 @@ class CachedBuluEngine implements BuluDataSource {
     var changed = false;
     if (needMarkers) {
       if (raw.markersOk) {
-        next = next.copyWithExtras(markers: raw.markers ?? const [], markersLoaded: true);
+        next = next.copyWithExtras(
+          markers: raw.markers ?? const [],
+          markersLoaded: true,
+        );
         changed = true;
       } else if (next.markersLoaded) {
         // 刷新失败的模块：保留旧数据展示，但标记为待重试，下次进入自动补拉
@@ -223,7 +240,10 @@ class CachedBuluEngine implements BuluDataSource {
     }
     if (needImages) {
       if (raw.imagesOk) {
-        next = next.copyWithExtras(images: raw.images ?? const [], imagesLoaded: true);
+        next = next.copyWithExtras(
+          images: raw.images ?? const [],
+          imagesLoaded: true,
+        );
         changed = true;
       } else if (next.imagesLoaded) {
         next = next.copyWithExtras(imagesLoaded: false);
@@ -270,7 +290,9 @@ class CachedBuluEngine implements BuluDataSource {
     final key = _nearbyKey(lat, lng, page);
     final entry = _nearbyMem[key];
     if (entry != null && DateTime.now().difference(entry.at) < _nearbyTtl) {
-      return Future.value(NearbyOutcome.ok(entry.outcome.items, hasMore: entry.outcome.hasMore));
+      return Future.value(
+        NearbyOutcome.ok(entry.outcome.items, hasMore: entry.outcome.hasMore),
+      );
     }
     final running = _nearbyInflight[key];
     if (running != null) return running;
@@ -313,14 +335,24 @@ class CachedBuluEngine implements BuluDataSource {
     final entry = _nearbyMem[key];
     if (entry != null && DateTime.now().difference(entry.at) < _nearbyTtl) {
       // 已有完整结果（含轨迹线）：直接当列表用，页面会发现折线齐全而跳过第二段
-      return Future.value(NearbyOutcome.ok(entry.outcome.items, hasMore: entry.outcome.hasMore));
+      return Future.value(
+        NearbyOutcome.ok(entry.outcome.items, hasMore: entry.outcome.hasMore),
+      );
     }
     final running = _nearbyListInflight[key];
     if (running != null) return running;
     final fut = () async {
-      final outcome = await _inner.fetchNearbyList(lat, lng, page: page, isStale: isStale);
+      final outcome = await _inner.fetchNearbyList(
+        lat,
+        lng,
+        page: page,
+        isStale: isStale,
+      );
       if (outcome.error != null) return outcome;
-      return NearbyOutcome.ok(TrackFilter.filterNearby(outcome.items), hasMore: outcome.hasMore);
+      return NearbyOutcome.ok(
+        TrackFilter.filterNearby(outcome.items),
+        hasMore: outcome.hasMore,
+      );
     }();
     _nearbyListInflight[key] = fut;
     return fut.whenComplete(() => _nearbyListInflight.remove(key));
@@ -336,13 +368,22 @@ class CachedBuluEngine implements BuluDataSource {
     return _inner.fetchNearbyPaths(ids, onPaths: onPaths, isStale: isStale);
   }
 
+  @override
+  Future<RouteCommentsOutcome> fetchRouteComments(
+    String routeId, {
+    int page = 1,
+    int pageSize = 3,
+  }) => _inner.fetchRouteComments(routeId, page: page, pageSize: pageSize);
+
   // ---------------------------------------------------------------- 登录态
 
   @override
   Future<AuthStatus> checkLogin() async {
     final cached = _authCache;
     final at = _authAt;
-    if (cached != null && at != null && DateTime.now().difference(at) < _authTtl) {
+    if (cached != null &&
+        at != null &&
+        DateTime.now().difference(at) < _authTtl) {
       return cached;
     }
     final status = _keepProfile(await _inner.checkLogin());
@@ -427,7 +468,9 @@ class CachedBuluEngine implements BuluDataSource {
     if (!withCoords) {
       final cached = _cityCache;
       final at = _cityAt;
-      if (cached != null && at != null && DateTime.now().difference(at) < _cityTtl) {
+      if (cached != null &&
+          at != null &&
+          DateTime.now().difference(at) < _cityTtl) {
         return cached;
       }
       // 启动时先用上次持久化的城市秒开，同时后台刷新

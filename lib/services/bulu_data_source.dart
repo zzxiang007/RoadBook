@@ -5,11 +5,11 @@ import '../models/track_models.dart';
 /// 搜索返回结果。
 class SearchOutcome {
   const SearchOutcome.ok(this.items, {this.hasMore = false})
-      : error = null,
-        needLogin = false;
+    : error = null,
+      needLogin = false;
   const SearchOutcome.error(this.error, {this.needLogin = false})
-      : items = const [],
-        hasMore = false;
+    : items = const [],
+      hasMore = false;
 
   final List<TrackSummary> items;
   final String? error;
@@ -73,7 +73,9 @@ class LoginResult {
 }
 
 /// 登录验证码浮层开关：为 true 时宿主把隐藏 WebView 提到前台，让用户亲手拖动滑块。
-final ValueNotifier<bool> loginCaptchaOverlayActive = ValueNotifier<bool>(false);
+final ValueNotifier<bool> loginCaptchaOverlayActive = ValueNotifier<bool>(
+  false,
+);
 
 /// 发送短信验证码结果。
 class SmsCodeResult {
@@ -99,6 +101,9 @@ abstract class BuluDataSource {
   /// 展示在首页角落的模式说明
   String get modeLabel;
 
+  /// 数据源是否需要两步路账号登录；原生匿名接口返回 false，界面不展示登录入口。
+  bool get requiresLogin => true;
+
   /// 需要在界面树中挂载的“离线 WebView”宿主；Web 预览返回 null。
   Widget? buildOffscreenHost();
 
@@ -110,7 +115,10 @@ abstract class BuluDataSource {
   /// [forceRefresh] 为 true 时跳过本地缓存重新拉取（下拉刷新用）。
   /// 只拉取必需的轨迹点，标注点/相册由 [fetchTrackExtras] 分阶段补拉，
   /// 提升首次加载成功率并让主内容尽快展示。
-  Future<TrackFetchResult> fetchTrack(TrackSummary summary, {bool forceRefresh = false});
+  Future<TrackFetchResult> fetchTrack(
+    TrackSummary summary, {
+    bool forceRefresh = false,
+  });
 
   /// 分阶段加载详情的附属模块（标注点 / 相册），只请求缺失或上次失败的模块。
   Future<TrackExtrasResult> fetchTrackExtras(
@@ -132,8 +140,7 @@ abstract class BuluDataSource {
     double lng, {
     int page = 1,
     bool Function()? isStale,
-  }) =>
-      fetchNearby(lat, lng, page: page);
+  }) => fetchNearby(lat, lng, page: page);
 
   /// 附近加载第二段：按列表 id 补拉轨迹线；每完成一批即触发 [onPaths]，
   /// 值为 null 表示该条拉取失败（界面需给出可见提示）。
@@ -142,8 +149,14 @@ abstract class BuluDataSource {
     List<String> ids, {
     required void Function(Map<String, List<List<TrackPoint>>?> paths) onPaths,
     bool Function()? isStale,
-  }) async =>
-      false;
+  }) async => false;
+
+  /// 两步路线路路评（只读）；仅线路详情可用，默认返回空列表。
+  Future<RouteCommentsOutcome> fetchRouteComments(
+    String routeId, {
+    int page = 1,
+    int pageSize = 3,
+  }) async => const RouteCommentsOutcome.ok([], hasMore: false);
 
   /// 读取当前两步路登录态。
   Future<AuthStatus> checkLogin();
@@ -167,7 +180,6 @@ abstract class BuluDataSource {
   /// 原生短信验证码登录：填写手机号与验证码完成登录。
   Future<LoginResult> loginWithSms(String phone, String code) async =>
       const LoginResult.error('当前平台不支持短信验证码登录');
-
 
   /// 自动定位所在城市。失败时各实现自行回退到默认城市并标记 fromDefault。
   /// 传入设备定位坐标（WGS-84）时优先按坐标反查城市，否则走 IP 定位。

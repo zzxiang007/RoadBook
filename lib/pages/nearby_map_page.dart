@@ -103,9 +103,9 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   bool get _hasNearbyLayer => _picked != null || _nearbyItems.isNotEmpty;
   bool get _hasFavLayer => _favActive && _favItems.isNotEmpty;
   List<NearbyTrack> _tabItems() => switch (_activeTab) {
-        _LayerTab.nearby => _nearbyItems,
-        _LayerTab.favorites => _favItems,
-      };
+    _LayerTab.nearby => _nearbyItems,
+    _LayerTab.favorites => _favItems,
+  };
 
   // 缓存每个轨迹段转换后的 LatLng 列表：选中/刷新时不再重复转换几千个点
   List<List<List<LatLng>>> _latPaths = const [];
@@ -113,7 +113,8 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   PolylineLayer? _basePolylineLayer;
   PolylineLayer _highlightLayer = const PolylineLayer<Object>(polylines: []);
   // 每条轨迹的经纬度包围盒：点击命中时先快速排除远处轨迹
-  List<({double minLat, double maxLat, double minLng, double maxLng})> _trackBounds = const [];
+  List<({double minLat, double maxLat, double minLng, double maxLng})>
+  _trackBounds = const [];
 
   late final MapOptions _mapOptions = MapOptions(
     initialCenter: _center,
@@ -132,10 +133,14 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   final _sheetController = DraggableScrollableController();
   ScrollController? _sheetScroll;
 
-  final Expando<List<List<LatLng>>> _latPathsMemo =
-      Expando<List<List<LatLng>>>('rb.nearbyLatPaths');
-  final Expando<({double minLat, double maxLat, double minLng, double maxLng})> _boundsMemo =
-      Expando<({double minLat, double maxLat, double minLng, double maxLng})>('rb.nearbyBounds');
+  final Expando<List<List<LatLng>>> _latPathsMemo = Expando<List<List<LatLng>>>(
+    'rb.nearbyLatPaths',
+  );
+  final Expando<({double minLat, double maxLat, double minLng, double maxLng})>
+  _boundsMemo =
+      Expando<({double minLat, double maxLat, double minLng, double maxLng})>(
+        'rb.nearbyBounds',
+      );
 
   /// 轨迹点 → 经纬度折线：按 paths 列表实例缓存，分阶段并线与重排序复用同一批 paths 时不再重转。
   List<List<LatLng>> _toLatPaths(NearbyTrack item) {
@@ -219,15 +224,17 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
 
   void _startLocationWatch() {
     if (_posSub != null) return;
-    _posSub = _location.watch(distanceFilter: 5).listen(
-      (loc) {
-        if (mounted) {
-          _applyMyLocation(wgs84ToGcj02(loc.lat, loc.lng), fromAuto: true);
-        }
-      },
-      onError: (_) {},
-      cancelOnError: false,
-    );
+    _posSub = _location
+        .watch(distanceFilter: 5)
+        .listen(
+          (loc) {
+            if (mounted) {
+              _applyMyLocation(wgs84ToGcj02(loc.lat, loc.lng), fromAuto: true);
+            }
+          },
+          onError: (_) {},
+          cancelOnError: false,
+        );
   }
 
   /// 弱信号兜底：持续定位迟迟不出点时补一次单点（不弹权限框）。
@@ -321,7 +328,8 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     const r = 6371000.0;
     final dLat = (b.latitude - a.latitude) * math.pi / 180;
     final dLng = (b.longitude - a.longitude) * math.pi / 180;
-    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
+    final h =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
         math.cos(a.latitude * math.pi / 180) *
             math.cos(b.latitude * math.pi / 180) *
             math.sin(dLng / 2) *
@@ -379,13 +387,11 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   }
 
   void _syncCombined({String? keepSelectedId}) {
-    final items = <NearbyTrack>[
-      ..._nearbyItems,
-      if (_favActive) ..._favItems,
-    ];
+    final items = <NearbyTrack>[..._nearbyItems, if (_favActive) ..._favItems];
     final colors = <Color>[
       for (final _ in _nearbyItems) AppColors.forest,
-      if (_favActive) for (final _ in _favItems) AppColors.sunrise,
+      if (_favActive)
+        for (final _ in _favItems) AppColors.sunrise,
     ];
     final paths = [for (final it in items) _toLatPaths(it)];
     _items = items;
@@ -548,7 +554,14 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       _hasMore = outcome.hasMore && sorted.isNotEmpty;
       _syncCombined();
     });
-    unawaited(NearbyCache.save(point.latitude, point.longitude, sorted, outcome.hasMore));
+    unawaited(
+      NearbyCache.save(
+        point.latitude,
+        point.longitude,
+        sorted,
+        outcome.hasMore,
+      ),
+    );
     if (_items.isNotEmpty) _collapseSheet();
   }
 
@@ -651,7 +664,14 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     });
     if (_items.isNotEmpty) _collapseSheet();
     if (needPaths.isEmpty) {
-      unawaited(NearbyCache.save(point.latitude, point.longitude, sorted, outcome.hasMore));
+      unawaited(
+        NearbyCache.save(
+          point.latitude,
+          point.longitude,
+          sorted,
+          outcome.hasMore,
+        ),
+      );
       return;
     }
 
@@ -678,7 +698,14 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         ]);
     });
     if (_nearbyItems.isNotEmpty) {
-      unawaited(NearbyCache.save(point.latitude, point.longitude, _nearbyItems, _hasMore));
+      unawaited(
+        NearbyCache.save(
+          point.latitude,
+          point.longitude,
+          _nearbyItems,
+          _hasMore,
+        ),
+      );
     }
   }
 
@@ -695,18 +722,20 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       if (paths != null && paths.isNotEmpty) {
         changed = true;
         final d = _nearestMetersFromPaths(paths, point);
-        merged.add(NearbyTrack(
-          id: t.id,
-          title: t.title,
-          distanceKm: t.distanceKm,
-          distanceFromPointKm: d.isFinite ? d / 1000 : t.distanceFromPointKm,
-          ascentMeters: t.ascentMeters,
-          maxEle: t.maxEle,
-          paths: paths,
-          publishDate: t.publishDate,
-          downloads: t.downloads,
-          summary: t.summary,
-        ));
+        merged.add(
+          NearbyTrack(
+            id: t.id,
+            title: t.title,
+            distanceKm: t.distanceKm,
+            distanceFromPointKm: d.isFinite ? d / 1000 : t.distanceFromPointKm,
+            ascentMeters: t.ascentMeters,
+            maxEle: t.maxEle,
+            paths: paths,
+            publishDate: t.publishDate,
+            downloads: t.downloads,
+            summary: t.summary,
+          ),
+        );
       } else {
         merged.add(t);
       }
@@ -747,7 +776,13 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         if (seg.isNotEmpty)
           [
             for (final p in seg)
-              TrackPoint(lat: p.lat, lng: p.lng, ele: p.ele, timeMs: p.timeMs, speed: p.speed),
+              TrackPoint(
+                lat: p.lat,
+                lng: p.lng,
+                ele: p.ele,
+                timeMs: p.timeMs,
+                speed: p.speed,
+              ),
           ],
     ];
     return NearbyTrack(
@@ -785,17 +820,17 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     if (ref == null || list.isEmpty) return list;
     double keyOf(NearbyTrack t, double d) =>
         d.isFinite ? d : (t.distanceFromPointKm ?? double.infinity) * 1000;
-    final rows = [
-      for (final t in list) (t: t, d: _nearestTrackMeters(t, ref)),
-    ]..sort((a, b) => keyOf(a.t, a.d).compareTo(keyOf(b.t, b.d)));
+    final rows = [for (final t in list) (t: t, d: _nearestTrackMeters(t, ref))]
+      ..sort((a, b) => keyOf(a.t, a.d).compareTo(keyOf(b.t, b.d)));
     return [
       for (final e in rows)
         NearbyTrack(
           id: e.t.id,
           title: e.t.title,
           distanceKm: e.t.distanceKm,
-          distanceFromPointKm:
-              e.d.isFinite ? e.d / 1000 : e.t.distanceFromPointKm,
+          distanceFromPointKm: e.d.isFinite
+              ? e.d / 1000
+              : e.t.distanceFromPointKm,
           ascentMeters: e.t.ascentMeters,
           maxEle: e.t.maxEle,
           paths: e.t.paths,
@@ -807,7 +842,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   }
 
   void _fitAllTracks() {
-    final pts = [for (final t in _latPaths) for (final seg in t) ...seg];
+    final pts = [
+      for (final t in _latPaths)
+        for (final seg in t) ...seg,
+    ];
     if (pts.isEmpty) return;
     try {
       _map.fitCamera(
@@ -852,7 +890,8 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     final items = <NearbyTrack>[];
     for (final s in favs) {
       final d = await DetailCache.read(s.href);
-      if (d != null && d.segments.isNotEmpty) items.add(_nearbyFromDetail(s, d));
+      if (d != null && d.segments.isNotEmpty)
+        items.add(_nearbyFromDetail(s, d));
     }
     if (!mounted) return;
     setState(() {
@@ -916,7 +955,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       if (!mounted) return;
       setState(() {
         _loadingMore = false;
-        _loadMoreError = const ApiErrorInfo(ApiErrorKind.network, '山里没信号，加载更多需要联网');
+        _loadMoreError = const ApiErrorInfo(
+          ApiErrorKind.network,
+          '山里没信号，加载更多需要联网',
+        );
       });
       return;
     }
@@ -948,7 +990,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       _loadingMore = false;
       _loadMoreError = null;
       if (fresh.isNotEmpty) {
-        _nearbyItems = _sortByDistance([..._nearbyItems, ...fresh], origin: picked);
+        _nearbyItems = _sortByDistance([
+          ..._nearbyItems,
+          ...fresh,
+        ], origin: picked);
         _page = next;
         _hasMore = outcome.hasMore;
         _pathsFailed
@@ -964,7 +1009,14 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       }
     });
     if (fresh.isNotEmpty) {
-      unawaited(NearbyCache.save(picked.latitude, picked.longitude, _nearbyItems, _hasMore));
+      unawaited(
+        NearbyCache.save(
+          picked.latitude,
+          picked.longitude,
+          _nearbyItems,
+          _hasMore,
+        ),
+      );
     }
   }
 
@@ -979,8 +1031,11 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
             Polyline(
               points: seg,
               strokeWidth: 2.6,
-              color: (colors != null && i < colors.length ? colors[i] : AppColors.forest)
-                  .withValues(alpha: 0.82),
+              color:
+                  (colors != null && i < colors.length
+                          ? colors[i]
+                          : AppColors.forest)
+                      .withValues(alpha: 0.82),
             ),
       ],
     );
@@ -1004,10 +1059,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     );
   }
 
-  List<({double minLat, double maxLat, double minLng, double maxLng})> _computeBounds(
-    List<List<List<LatLng>>> paths,
-  ) {
-    final out = <({double minLat, double maxLat, double minLng, double maxLng})>[];
+  List<({double minLat, double maxLat, double minLng, double maxLng})>
+  _computeBounds(List<List<List<LatLng>>> paths) {
+    final out =
+        <({double minLat, double maxLat, double minLng, double maxLng})>[];
     for (final track in paths) {
       if (track.isEmpty) {
         out.add((minLat: 90.0, maxLat: -90.0, minLng: 180.0, maxLng: -180.0));
@@ -1079,7 +1134,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     final tolerance = (160 / math.pow(2, zoom - 12)).clamp(30.0, 400.0);
     // 先用每条轨迹的包围盒排除远处轨迹，避免逐点扫描全部折线
     final dLat = tolerance / 111000.0;
-    final cosLat = math.cos(tap.latitude * math.pi / 180).clamp(0.2, 1.0).toDouble();
+    final cosLat = math
+        .cos(tap.latitude * math.pi / 180)
+        .clamp(0.2, 1.0)
+        .toDouble();
     final dLng = dLat / cosLat;
     var best = double.infinity;
     var bestIdx = -1;
@@ -1142,13 +1200,21 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
 
   void _expandSheet() {
     if (_sheetController.isAttached) {
-      _sheetController.animateTo(0.62, duration: AppMotion.normal, curve: AppMotion.easeOut);
+      _sheetController.animateTo(
+        0.62,
+        duration: AppMotion.normal,
+        curve: AppMotion.easeOut,
+      );
     }
   }
 
   void _collapseSheet() {
     if (_sheetController.isAttached) {
-      _sheetController.animateTo(0.32, duration: AppMotion.normal, curve: AppMotion.easeOut);
+      _sheetController.animateTo(
+        0.32,
+        duration: AppMotion.normal,
+        curve: AppMotion.easeOut,
+      );
     }
   }
 
@@ -1168,7 +1234,11 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     // 记住当前正在看的详情，应用被系统回收后可恢复到这一页
     unawaited(SessionStore.saveDetail(summary));
     Navigator.of(context)
-        .push(CupertinoPageRoute<void>(builder: (_) => TrackDetailPage(summary: summary)))
+        .push(
+          CupertinoPageRoute<void>(
+            builder: (_) => TrackDetailPage(summary: summary),
+          ),
+        )
         .then((_) => SessionStore.clearDetail());
   }
 
@@ -1258,315 +1328,346 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         systemNavigationBarIconBrightness: Brightness.dark,
       ),
       child: Scaffold(
-      backgroundColor: AppColors.paper,
-      body: Stack(
-        children: [
-          FlutterMap(
-            mapController: _map,
-            options: _mapOptions,
-            children: [
-              _tileLayer,
-              _basePolylineLayer ?? const PolylineLayer<Object>(polylines: []),
-              _highlightLayer,
-              // 查询点 / 我的位置标记：只监听定位变化，不重建地图图层与列表
-              ValueListenableBuilder<LatLng?>(
-                valueListenable: _myGcjNotifier,
-                builder: (_, me, __) {
-                  final picked = _picked;
-                  // 查询点就是我的位置（蓝点）时不再叠加橙色标记
-                  final pickedIsMe =
-                      picked != null && me != null && _metersBetween(picked, me) < 25;
-                  return MarkerLayer(markers: [
-                    if (picked != null && !pickedIsMe)
-                      Marker(
-                        point: picked,
-                        width: 30,
-                        height: 30,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: AppColors.sunrise,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2.5),
-                            boxShadow: AppShadows.pill,
+        backgroundColor: AppColors.paper,
+        body: Stack(
+          children: [
+            FlutterMap(
+              mapController: _map,
+              options: _mapOptions,
+              children: [
+                _tileLayer,
+                _basePolylineLayer ??
+                    const PolylineLayer<Object>(polylines: []),
+                _highlightLayer,
+                // 查询点 / 我的位置标记：只监听定位变化，不重建地图图层与列表
+                ValueListenableBuilder<LatLng?>(
+                  valueListenable: _myGcjNotifier,
+                  builder: (_, me, __) {
+                    final picked = _picked;
+                    // 查询点就是我的位置（蓝点）时不再叠加橙色标记
+                    final pickedIsMe =
+                        picked != null &&
+                        me != null &&
+                        _metersBetween(picked, me) < 25;
+                    return MarkerLayer(
+                      markers: [
+                        if (picked != null && !pickedIsMe)
+                          Marker(
+                            point: picked,
+                            width: 30,
+                            height: 30,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: AppColors.sunrise,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 2.5,
+                                ),
+                                boxShadow: AppShadows.pill,
+                              ),
+                              child: const Icon(
+                                AppIcons.location,
+                                size: 14,
+                                color: Colors.white,
+                              ),
+                            ),
                           ),
-                          child: const Icon(AppIcons.location, size: 14, color: Colors.white),
-                        ),
-                      ),
-                    if (me != null)
-                      Marker(
-                        point: me,
-                        width: 36,
-                        height: 36,
-                        child: const _MyLocationBadge(),
-                      ),
-                  ]);
-                },
-              ),
-            ],
-          ),
-          // 顶部悬浮导航：返回 / 提示或坐标 / 重置
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-              child: Row(
-                children: [
-                  GlassIconButton(
-                    icon: AppIcons.back,
-                    iconSize: 22,
-                    tooltip: '返回',
-                    onTap: () {
-                      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: GlassSurface(
-                      borderRadius: BorderRadius.circular(22),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                      child: AnimatedSwitcher(
-                        duration: AppMotion.fast,
-                        switchInCurve: AppMotion.easeOut,
-                        switchOutCurve: Curves.easeIn,
-                        transitionBuilder: (child, anim) => FadeTransition(
-                          opacity: anim,
-                          child: SlideTransition(
-                            position: Tween<Offset>(
-                              begin: const Offset(0, 0.18),
-                              end: Offset.zero,
-                            ).animate(anim),
-                            child: child,
+                        if (me != null)
+                          Marker(
+                            point: me,
+                            width: 36,
+                            height: 36,
+                            child: const _MyLocationBadge(),
                           ),
-                        ),
-                        child: Text(
-                          _picked != null
-                              ? '${_picked!.latitude.toStringAsFixed(4)}, ${_picked!.longitude.toStringAsFixed(4)}'
-                              : _locating
-                                  ? '正在定位…'
-                                  : _locDenied
-                                      ? '未获得定位 · 点地图选位置'
-                                      : _items.isNotEmpty
-                                          ? '已加载 ${_items.length} 条轨迹'
-                                          : '点地图查看附近轨迹',
-                          key: ValueKey(
-                            '${_picked?.toString() ?? 'hint'}|$_locating|$_locDenied',
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: AppText.body.copyWith(color: AppColors.ink),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (_locating)
-                    const GlassSurface(
-                      borderRadius: BorderRadius.all(Radius.circular(22)),
-                      padding: EdgeInsets.all(13),
-                      child: SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: AlpineLoader(size: 18),
-                      ),
-                    )
-                  else
-                    GlassIconButton(
-                    icon: AppIcons.myLocation,
-                    iconSize: 20,
-                    tooltip: '我附近的轨迹',
-                    iconColor: AppColors.ink,
-                    onTap: _goToMyLocation,
-                  ),
-                  const SizedBox(width: 8),
-                  GlassIconButton(
-                    icon: AppIcons.refresh,
-                    iconSize: 21,
-                    tooltip: '重置',
-                    onTap: _reset,
-                  ),
-                ],
-              ),
+                      ],
+                    );
+                  },
+                ),
+              ],
             ),
-          ),
-          if (_picked != null && _pointEle != null)
-            Positioned(
-              top: MediaQuery.paddingOf(context).top + 60,
-              left: 12,
-              right: 12,
-              child: _PointInfoCard(elevation: _pointEle!),
-            ),
-          if (_error != null)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 24 + MediaQuery.paddingOf(context).bottom,
-              child: GlassSurface(
-                borderRadius: BorderRadius.circular(20),
-                padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+            // 顶部悬浮导航：返回 / 提示或坐标 / 重置
+            SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                 child: Row(
                   children: [
-                    Icon(
-                      _error!.kind == ApiErrorKind.needLogin
-                          ? AppIcons.lock
-                          : AppIcons.warning,
-                      size: 18,
-                      color: _error!.kind == ApiErrorKind.needLogin
-                          ? AppColors.forest
-                          : AppColors.danger,
+                    GlassIconButton(
+                      icon: AppIcons.back,
+                      iconSize: 22,
+                      tooltip: '返回',
+                      onTap: () {
+                        if (Navigator.of(context).canPop())
+                          Navigator.of(context).pop();
+                      },
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        _error!.message,
-                        style: AppText.body.copyWith(color: AppColors.ink),
+                      child: GlassSurface(
+                        borderRadius: BorderRadius.circular(22),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        child: AnimatedSwitcher(
+                          duration: AppMotion.fast,
+                          switchInCurve: AppMotion.easeOut,
+                          switchOutCurve: Curves.easeIn,
+                          transitionBuilder: (child, anim) => FadeTransition(
+                            opacity: anim,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.18),
+                                end: Offset.zero,
+                              ).animate(anim),
+                              child: child,
+                            ),
+                          ),
+                          child: Text(
+                            _picked != null
+                                ? '${_picked!.latitude.toStringAsFixed(4)}, ${_picked!.longitude.toStringAsFixed(4)}'
+                                : _locating
+                                ? '正在定位…'
+                                : _locDenied
+                                ? '未获得定位 · 点地图选位置'
+                                : _items.isNotEmpty
+                                ? '已加载 ${_items.length} 条轨迹'
+                                : '点地图查看附近轨迹',
+                            key: ValueKey(
+                              '${_picked?.toString() ?? 'hint'}|$_locating|$_locDenied',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: AppText.body.copyWith(color: AppColors.ink),
+                          ),
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    if (_error!.kind == ApiErrorKind.needLogin)
-                      TextButton(
-                        onPressed: _login,
-                        child: const Text('去登录', style: AppText.body),
+                    const SizedBox(width: 8),
+                    if (_locating)
+                      const GlassSurface(
+                        borderRadius: BorderRadius.all(Radius.circular(22)),
+                        padding: EdgeInsets.all(13),
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: AlpineLoader(size: 18),
+                        ),
                       )
                     else
-                      TextButton(
-                        onPressed: _picked == null ? null : _retry,
-                        child: const Text('重试', style: AppText.body),
+                      GlassIconButton(
+                        icon: AppIcons.myLocation,
+                        iconSize: 20,
+                        tooltip: '我附近的轨迹',
+                        iconColor: AppColors.ink,
+                        onTap: _goToMyLocation,
                       ),
+                    const SizedBox(width: 8),
+                    GlassIconButton(
+                      icon: AppIcons.refresh,
+                      iconSize: 21,
+                      tooltip: '重置',
+                      onTap: _reset,
+                    ),
                   ],
                 ),
               ),
             ),
-          if (!_loading && _error == null && _picked != null && _items.isEmpty)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 28 + MediaQuery.paddingOf(context).bottom,
-              child: Center(
+            if (_picked != null && _pointEle != null)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 60,
+                left: 12,
+                right: 12,
+                child: _PointInfoCard(elevation: _pointEle!),
+              ),
+            if (_error != null)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 24 + MediaQuery.paddingOf(context).bottom,
                 child: GlassSurface(
-                  borderRadius: BorderRadius.circular(22),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                  child: const Text(
-                    '这一带还没收录轨迹，换个位置试试',
-                    style: AppText.body,
+                  borderRadius: BorderRadius.circular(20),
+                  padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _error!.kind == ApiErrorKind.needLogin
+                            ? AppIcons.lock
+                            : AppIcons.warning,
+                        size: 18,
+                        color: _error!.kind == ApiErrorKind.needLogin
+                            ? AppColors.forest
+                            : AppColors.danger,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _error!.message,
+                          style: AppText.body.copyWith(color: AppColors.ink),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      if (_error!.kind == ApiErrorKind.needLogin)
+                        TextButton(
+                          onPressed: _login,
+                          child: const Text('去登录', style: AppText.body),
+                        )
+                      else
+                        TextButton(
+                          onPressed: _picked == null ? null : _retry,
+                          child: const Text('重试', style: AppText.body),
+                        ),
+                    ],
                   ),
                 ),
               ),
-            ),
-          if (!_loading && _error == null && _items.isNotEmpty)
-            DraggableScrollableSheet(
-              controller: _sheetController,
-              initialChildSize: 0.32,
-              minChildSize: 0.16,
-              maxChildSize: 0.72,
-              snap: true,
-              snapSizes: const [0.16, 0.32, 0.62],
-              builder: (context, scrollController) {
-                _sheetScroll = scrollController;
-                return _ListSheet(
-                  scrollController: scrollController,
-                  title: '路网',
-                  activeTab: _activeTab,
-                  showNearby: _hasNearbyLayer,
-                  showFavorites: _hasFavLayer,
-                  onSwitchTab: _switchTab,
-                  onCloseNearby: _clearNearby,
-                  items: _tabItems(),
-                  selectedId: _selectedId,
-                  hasMore: _activeTab == _LayerTab.nearby && _hasMore,
-                  loadingMore: _loadingMore,
-                  loadMoreError: _loadMoreError,
-                  pathsLoading: _activeTab == _LayerTab.nearby && _pathsLoading,
-                  pathsDone: _pathsDone,
-                  pathsTotal: _pathsTotal,
-                  pathsFailed: _pathsFailed,
-                  onSelect: _selectFromTab,
-                  onOpen: (item) => _openDetail(item),
-                  onToggle: _toggleSheet,
-                  onLoadMore: _loadMore,
-                );
-              },
-            ),
-          // 底部悬浮层（加载胶囊 / 离线提示 / 我的收藏）随列表高度实时上移，展开列表不再被遮挡
-          Positioned.fill(
-            child: ListenableBuilder(
-              listenable: _sheetController,
-              builder: (context, _) {
-                final padBottom = MediaQuery.paddingOf(context).bottom;
-                final sheetVisible =
-                    !_loading && _error == null && _items.isNotEmpty;
-                final sheetTop = sheetVisible
-                    ? MediaQuery.sizeOf(context).height *
-                        (_sheetController.isAttached ? _sheetController.size : 0.32)
-                    : 0.0;
-                final bottom = sheetTop > 0 ? sheetTop + 14 : 24 + padBottom;
-                return Stack(
-                  children: [
-                    if (_loading)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: sheetTop > 0 ? bottom : 28 + padBottom,
-                        child: Center(
-                          child: GlassSurface(
-                            borderRadius: BorderRadius.circular(22),
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                AlpineLoader(size: 20),
-                                SizedBox(width: 9),
-                                Text(
-                                  '正在寻找附近轨迹…',
-                                  style: AppText.body,
-                                ),
-                              ],
+            if (!_loading &&
+                _error == null &&
+                _picked != null &&
+                _items.isEmpty)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 28 + MediaQuery.paddingOf(context).bottom,
+                child: Center(
+                  child: GlassSurface(
+                    borderRadius: BorderRadius.circular(22),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 11,
+                    ),
+                    child: const Text('这一带还没收录轨迹，换个位置试试', style: AppText.body),
+                  ),
+                ),
+              ),
+            if (!_loading && _error == null && _items.isNotEmpty)
+              DraggableScrollableSheet(
+                controller: _sheetController,
+                initialChildSize: 0.32,
+                minChildSize: 0.16,
+                maxChildSize: 0.72,
+                snap: true,
+                snapSizes: const [0.16, 0.32, 0.62],
+                builder: (context, scrollController) {
+                  _sheetScroll = scrollController;
+                  return _ListSheet(
+                    scrollController: scrollController,
+                    title: '路网',
+                    activeTab: _activeTab,
+                    showNearby: _hasNearbyLayer,
+                    showFavorites: _hasFavLayer,
+                    onSwitchTab: _switchTab,
+                    onCloseNearby: _clearNearby,
+                    items: _tabItems(),
+                    selectedId: _selectedId,
+                    hasMore: _activeTab == _LayerTab.nearby && _hasMore,
+                    loadingMore: _loadingMore,
+                    loadMoreError: _loadMoreError,
+                    pathsLoading:
+                        _activeTab == _LayerTab.nearby && _pathsLoading,
+                    pathsDone: _pathsDone,
+                    pathsTotal: _pathsTotal,
+                    pathsFailed: _pathsFailed,
+                    onSelect: _selectFromTab,
+                    onOpen: (item) => _openDetail(item),
+                    onToggle: _toggleSheet,
+                    onLoadMore: _loadMore,
+                  );
+                },
+              ),
+            // 底部悬浮层（加载胶囊 / 离线提示 / 我的收藏）随列表高度实时上移，展开列表不再被遮挡
+            Positioned.fill(
+              child: ListenableBuilder(
+                listenable: _sheetController,
+                builder: (context, _) {
+                  final padBottom = MediaQuery.paddingOf(context).bottom;
+                  final sheetVisible =
+                      !_loading && _error == null && _items.isNotEmpty;
+                  final sheetTop = sheetVisible
+                      ? MediaQuery.sizeOf(context).height *
+                            (_sheetController.isAttached
+                                ? _sheetController.size
+                                : 0.32)
+                      : 0.0;
+                  final bottom = sheetTop > 0 ? sheetTop + 14 : 24 + padBottom;
+                  return Stack(
+                    children: [
+                      if (_loading)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: sheetTop > 0 ? bottom : 28 + padBottom,
+                          child: Center(
+                            child: GlassSurface(
+                              borderRadius: BorderRadius.circular(22),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 11,
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AlpineLoader(size: 20),
+                                  SizedBox(width: 9),
+                                  Text('正在寻找附近轨迹…', style: AppText.body),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    if (_offlineNotice)
+                      if (_offlineNotice)
+                        Positioned(
+                          left: 12,
+                          right: 12,
+                          bottom: bottom,
+                          child: Center(
+                            child: GlassSurface(
+                              borderRadius: BorderRadius.circular(22),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    AppIcons.wifiOff,
+                                    size: 15,
+                                    color: AppColors.forest,
+                                  ),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    '无网络 · 显示上次缓存的轨迹',
+                                    style: AppText.label.copyWith(
+                                      color: AppColors.forest,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       Positioned(
-                        left: 12,
                         right: 12,
                         bottom: bottom,
-                        child: Center(
-                          child: GlassSurface(
-                            borderRadius: BorderRadius.circular(22),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(AppIcons.wifiOff, size: 15, color: AppColors.forest),
-                                SizedBox(width: 6),
-                                Text(
-                                  '无网络 · 显示上次缓存的轨迹',
-                                  style: AppText.label.copyWith(color: AppColors.forest),
-                                ),
-                              ],
-                            ),
-                          ),
+                        child: _LocalMapButton(
+                          icon: AppIcons.favorite,
+                          label: '我的收藏',
+                          active: _favActive,
+                          loading: _favLoading,
+                          onTap: _toggleFavorites,
                         ),
                       ),
-                    Positioned(
-                      right: 12,
-                      bottom: bottom,
-                      child: _LocalMapButton(
-                        icon: AppIcons.favorite,
-                        label: '我的收藏',
-                        active: _favActive,
-                        loading: _favLoading,
-                        onTap: _toggleFavorites,
-                      ),
-                    ),
-                  ],
-                );
-              },
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
     );
   }
 }
@@ -1730,8 +1831,12 @@ class _ListSheet extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.card)),
-        border: const Border(top: BorderSide(color: AppColors.lineSoft, width: 1)),
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(AppRadius.card),
+        ),
+        border: const Border(
+          top: BorderSide(color: AppColors.lineSoft, width: 1),
+        ),
         boxShadow: AppShadows.floating,
       ),
       clipBehavior: Clip.antiAlias,
@@ -1759,10 +1864,7 @@ class _ListSheet extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Text(
-                  title,
-                  style: AppText.nav.copyWith(color: AppColors.ink),
-                ),
+                Text(title, style: AppText.nav.copyWith(color: AppColors.ink)),
                 const Spacer(),
                 AnimatedSwitcher(
                   duration: AppMotion.fast,
@@ -1818,75 +1920,87 @@ class _ListSheet extends StatelessWidget {
                 ? Center(
                     child: Text(
                       '这个图层还没有轨迹',
-                      style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                      style: AppText.bodySmall.copyWith(
+                        color: AppColors.inkSub,
+                      ),
                     ),
                   )
                 : ListView.separated(
-              controller: scrollController,
-              physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-              padding: EdgeInsets.fromLTRB(
-                12,
-                0,
-                12,
-                16 + MediaQuery.paddingOf(context).bottom,
-              ),
-              itemCount: items.length + 1,
-              separatorBuilder: (_, __) => Container(
-                height: 1,
-                margin: const EdgeInsets.symmetric(horizontal: 16),
-                color: AppColors.lineSoft,
-              ),
-              itemBuilder: (_, i) {
-                if (i == items.length) {
-                  if (!hasMore) return const SizedBox(height: 4);
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Center(
-                      child: loadingMore
-                          ? const AlpineLoader(size: 20)
-                          : Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (loadMoreError != null) ...[
-                                  Text(
-                                    loadMoreError!.message,
-                                    textAlign: TextAlign.center,
-                                    style: AppText.bodySmall.copyWith(color: AppColors.danger),
-                                  ),
-                                  const SizedBox(height: 2),
-                                ],
-                                if (loadMoreError == null || loadMoreError!.canRetry)
-                                  TextButton(
-                                    onPressed: onLoadMore,
-                                    child: Text(
-                                      loadMoreError != null ? '重试' : '加载更多',
-                                      style: AppText.body,
-                                    ),
-                                  ),
-                              ],
-                            ),
+                    controller: scrollController,
+                    physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
                     ),
-                  );
-                }
-                final item = items[i];
-                final missingPaths = item.paths.isEmpty;
-                return FadeSlideIn(
-                  key: ValueKey('n-${item.id}'),
-                  delay: i < 6 ? Duration(milliseconds: 45 * i) : Duration.zero,
-                  offset: 10,
-                  child: _NearbyRow(
-                    item: item,
-                    selected: item.id == selectedId,
-                    pathsPending: missingPaths && pathsLoading,
-                    pathsMissing: missingPaths &&
-                        !pathsLoading &&
-                        pathsFailed.contains(item.id),
-                    onTap: () => onSelect(i),
-                    onOpen: () => onOpen(item),
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      0,
+                      12,
+                      16 + MediaQuery.paddingOf(context).bottom,
+                    ),
+                    itemCount: items.length + 1,
+                    separatorBuilder: (_, __) => Container(
+                      height: 1,
+                      margin: const EdgeInsets.symmetric(horizontal: 16),
+                      color: AppColors.lineSoft,
+                    ),
+                    itemBuilder: (_, i) {
+                      if (i == items.length) {
+                        if (!hasMore) return const SizedBox(height: 4);
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Center(
+                            child: loadingMore
+                                ? const AlpineLoader(size: 20)
+                                : Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (loadMoreError != null) ...[
+                                        Text(
+                                          loadMoreError!.message,
+                                          textAlign: TextAlign.center,
+                                          style: AppText.bodySmall.copyWith(
+                                            color: AppColors.danger,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                      ],
+                                      if (loadMoreError == null ||
+                                          loadMoreError!.canRetry)
+                                        TextButton(
+                                          onPressed: onLoadMore,
+                                          child: Text(
+                                            loadMoreError != null
+                                                ? '重试'
+                                                : '加载更多',
+                                            style: AppText.body,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                          ),
+                        );
+                      }
+                      final item = items[i];
+                      final missingPaths = item.paths.isEmpty;
+                      return FadeSlideIn(
+                        key: ValueKey('n-${item.id}'),
+                        delay: i < 6
+                            ? Duration(milliseconds: 45 * i)
+                            : Duration.zero,
+                        offset: 10,
+                        child: _NearbyRow(
+                          item: item,
+                          selected: item.id == selectedId,
+                          pathsPending: missingPaths && pathsLoading,
+                          pathsMissing:
+                              missingPaths &&
+                              !pathsLoading &&
+                              pathsFailed.contains(item.id),
+                          onTap: () => onSelect(i),
+                          onOpen: () => onOpen(item),
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
           ),
         ],
       ),
@@ -1981,8 +2095,19 @@ class _NearbyRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final distance = item.distanceKm == null ? '--' : formatKm(item.distanceKm!);
-    final date = (item.publishDate?.isNotEmpty ?? false) ? item.publishDate! : '--';
+    final distance = item.distanceKm == null
+        ? '--'
+        : formatKm(item.distanceKm!);
+    final fromPoint = item.distanceFromPointKm;
+    final downloads = item.downloads;
+    final meta = item.summary?.meta;
+    final date =
+        (meta?.recordDate ?? item.publishDate ?? meta?.publishDate ?? '')
+            .trim();
+    final difficulty = (meta?.difficultyName ?? '').trim();
+    final climb = item.ascentMeters ?? meta?.climbMeters;
+    final durationSec = meta?.durationSeconds;
+    final completed = meta?.completedCount;
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.control),
@@ -1993,7 +2118,9 @@ class _NearbyRow extends StatelessWidget {
         curve: AppMotion.easeOut,
         padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
         decoration: BoxDecoration(
-          color: selected ? AppColors.forest.withValues(alpha: 0.10) : Colors.transparent,
+          color: selected
+              ? AppColors.forest.withValues(alpha: 0.10)
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(AppRadius.control),
         ),
         child: Row(
@@ -2003,11 +2130,26 @@ class _NearbyRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    TrackSummary.displayTitleOf(item.title),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.headline.copyWith(color: AppColors.ink, height: 1.3, letterSpacing: -0.1),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          TrackSummary.displayTitleOf(item.title),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.headline.copyWith(
+                            color: AppColors.ink,
+                            height: 1.3,
+                            letterSpacing: -0.1,
+                          ),
+                        ),
+                      ),
+                      if (difficulty.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        _DifficultyTag(label: difficulty),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 6),
                   FittedBox(
@@ -2016,25 +2158,59 @@ class _NearbyRow extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _NearbyStat(
-                          icon: AppIcons.route,
-                          value: distance,
-                          emphasized: true,
-                        ),
-                        const SizedBox(width: 12),
-                        _NearbyStat(icon: AppIcons.date, value: date),
-                        const SizedBox(width: 12),
-                        _NearbyStat(
-                          icon: AppIcons.downloads,
-                          value: formatCount(item.downloads),
-                        ),
+                        if (fromPoint != null) ...[
+                          _NearbyStat(
+                            icon: AppIcons.location,
+                            value: '距你 ${formatNearbyDistance(fromPoint)}',
+                            emphasized: true,
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        _NearbyStat(icon: AppIcons.route, value: distance),
+                        if (climb != null && climb > 0) ...[
+                          const SizedBox(width: 12),
+                          _NearbyStat(
+                            icon: AppIcons.ascent,
+                            value: formatMeters(climb),
+                          ),
+                        ],
+                        if (durationSec != null && durationSec > 0) ...[
+                          const SizedBox(width: 12),
+                          _NearbyStat(
+                            icon: AppIcons.clock,
+                            value: formatDuration(
+                              Duration(seconds: durationSec),
+                            ),
+                          ),
+                        ],
+                        if (completed != null && completed > 0) ...[
+                          const SizedBox(width: 12),
+                          _NearbyStat(
+                            icon: AppIcons.hiking,
+                            value: '${formatCount(completed)} 人完成',
+                          ),
+                        ],
+                        if (date.isNotEmpty) ...[
+                          const SizedBox(width: 12),
+                          _NearbyStat(icon: AppIcons.date, value: date),
+                        ],
+                        if (downloads != null && downloads > 0) ...[
+                          const SizedBox(width: 12),
+                          _NearbyStat(
+                            icon: AppIcons.downloads,
+                            value: formatCount(downloads),
+                          ),
+                        ],
                         if (pathsPending) ...[
                           const SizedBox(width: 12),
                           const AlpineLoader(size: 13),
                           const SizedBox(width: 4),
                           Text(
                             '轨迹线加载中',
-                            style: AppText.bodySmall.copyWith(color: AppColors.inkSub, height: 1.2),
+                            style: AppText.bodySmall.copyWith(
+                              color: AppColors.inkSub,
+                              height: 1.2,
+                            ),
                           ),
                         ] else if (pathsMissing) ...[
                           const SizedBox(width: 12),
@@ -2083,6 +2259,36 @@ class _NearbyRow extends StatelessWidget {
   }
 }
 
+/// 线路难度标签：轻松（松绿）/ 标准（日出橙）/ 困难（砖红），浅底描边保证对比度。
+class _DifficultyTag extends StatelessWidget {
+  const _DifficultyTag({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    Color fg = AppColors.sunriseInk;
+    if (label.contains('轻松') || label.contains('入门')) {
+      fg = AppColors.forest;
+    } else if (label.contains('困难') || label.contains('挑战')) {
+      fg = AppColors.danger;
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(color: fg.withValues(alpha: 0.38), width: 0.8),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        style: AppText.captionStrong.copyWith(color: fg, height: 1.2),
+      ),
+    );
+  }
+}
+
 class _NearbyStat extends StatelessWidget {
   const _NearbyStat({
     required this.icon,
@@ -2111,7 +2317,13 @@ class _NearbyStat extends StatelessWidget {
         const SizedBox(width: 3),
         Text(
           value,
-          style: AppText.bodySmall.copyWith(color: warning ? AppColors.danger : (emphasized ? AppColors.forest : AppColors.inkSub), height: 1.2, fontFeatures: const [FontFeature.tabularFigures()]),
+          style: AppText.bodySmall.copyWith(
+            color: warning
+                ? AppColors.danger
+                : (emphasized ? AppColors.forest : AppColors.inkSub),
+            height: 1.2,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         ),
       ],
     );

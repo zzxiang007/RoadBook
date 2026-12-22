@@ -330,15 +330,15 @@ class IosStateView extends StatelessWidget {
   }
 }
 
-/// iOS 风格轻提示（悬浮胶囊）。
-void showIosToast(BuildContext context, String text) {
+/// iOS 风格轻提示（悬浮胶囊）。[bottom] 可抬高到悬浮按钮上方，避免挡住按钮点击。
+void showIosToast(BuildContext context, String text, {double bottom = 24}) {
   final messenger = ScaffoldMessenger.of(context);
   messenger.hideCurrentSnackBar();
   messenger.showSnackBar(
     SnackBar(
       content: Text(text, textAlign: TextAlign.center),
       duration: const Duration(milliseconds: 1800),
-      margin: const EdgeInsets.fromLTRB(40, 0, 40, 24),
+      margin: EdgeInsets.fromLTRB(40, 0, 40, bottom),
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       behavior: SnackBarBehavior.floating,
       backgroundColor: AppColors.forestDeep.withValues(alpha: 0.95),

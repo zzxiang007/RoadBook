@@ -47,6 +47,9 @@ class WebViewBuluEngine implements BuluDataSource {
   @override
   String get modeLabel => '两步路接口直连';
 
+  @override
+  bool get requiresLogin => true;
+
   WebViewController get controller => _controller ??= _createController();
 
   @override
@@ -89,7 +92,10 @@ class WebViewBuluEngine implements BuluDataSource {
 
   /// 所有网页操作串行执行，避免导航互相覆盖。
   /// [urgent] 为 true 时插到普通任务前面（当前正在执行的任务不受影响）。
-  Future<T> _serialized<T>(Future<T> Function() task, {bool urgent = false}) async {
+  Future<T> _serialized<T>(
+    Future<T> Function() task, {
+    bool urgent = false,
+  }) async {
     if (_queueBusy) {
       final gate = Completer<void>();
       (urgent ? _queueUrgent : _queueNormal).add(gate);
@@ -128,13 +134,16 @@ class WebViewBuluEngine implements BuluDataSource {
   /// 线路页链接解析结果缓存：routeId -> 对应轨迹编号与线路名。
   static final Map<String, ({String id, String title})> _routeResolved = {};
 
-  static bool _isRouteLink(Uri u) =>
-      RegExp(r'^/(?:mc/)?route/detail/?$', caseSensitive: false).hasMatch(u.path);
+  static bool _isRouteLink(Uri u) => RegExp(
+    r'^/(?:mc/)?route/detail/?$',
+    caseSensitive: false,
+  ).hasMatch(u.path);
 
   /// 两步路线路页（/mc/route/detail?id=xxx）→ 线路对应的轨迹编号。
   /// 线路详情接口返回 trackIdEncry（用于轨迹接口）与线路名称。
   Future<({String id, String title})?> _resolveRoute(Uri u) async {
-    final routeId = (u.queryParameters['id'] ?? u.queryParameters['routeId'] ?? '').trim();
+    final routeId =
+        (u.queryParameters['id'] ?? u.queryParameters['routeId'] ?? '').trim();
     final number = (u.queryParameters['number'] ?? '').trim();
     final key = routeId.isNotEmpty ? routeId : 'n:$number';
     if (routeId.isEmpty && number.isEmpty) return null;
@@ -142,20 +151,18 @@ class WebViewBuluEngine implements BuluDataSource {
     if (cached != null) return cached;
     try {
       final api = Uri.parse('$_origin/api/proSpecial/routeDetails').replace(
-        queryParameters: {
-          'routeId': routeId,
-          'number': number,
-          'userId': '',
-        },
+        queryParameters: {'routeId': routeId, 'number': number, 'userId': ''},
       );
-      final resp = await http.get(
-        api,
-        headers: const {
-          'User-Agent':
-              'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-          'Accept': 'application/json, text/plain, */*',
-        },
-      ).timeout(const Duration(seconds: 12));
+      final resp = await http
+          .get(
+            api,
+            headers: const {
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+              'Accept': 'application/json, text/plain, */*',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
       if (resp.statusCode != 200) return null;
       final decoded = jsonDecode(resp.body);
       if (decoded is! Map) return null;
@@ -163,7 +170,9 @@ class WebViewBuluEngine implements BuluDataSource {
       if (data is! Map) return null;
       final details = data['details'];
       if (details is! Map) return null;
-      var id = (details['trackIdEncry'] ?? details['trackId'] ?? '').toString().trim();
+      var id = (details['trackIdEncry'] ?? details['trackId'] ?? '')
+          .toString()
+          .trim();
       for (var i = 0; i < 2 && id.contains('%'); i++) {
         try {
           final next = Uri.decodeComponent(id);
@@ -174,7 +183,9 @@ class WebViewBuluEngine implements BuluDataSource {
         }
       }
       if (id.isEmpty) return null;
-      final title = (details['name'] ?? details['trackName'] ?? '').toString().trim();
+      final title = (details['name'] ?? details['trackName'] ?? '')
+          .toString()
+          .trim();
       final resolved = (id: id, title: title);
       _routeResolved[key] = resolved;
       return resolved;
@@ -188,7 +199,10 @@ class WebViewBuluEngine implements BuluDataSource {
   /// `/track/track_detail.htm?trackId=<id>`（编号经过多层 URL 编码）。
   static String _trackIdOf(Uri u) {
     String id = '';
-    final m = RegExp(r'^/track/t-(.+)\.htm$', caseSensitive: false).firstMatch(u.path);
+    final m = RegExp(
+      r'^/track/t-(.+)\.htm$',
+      caseSensitive: false,
+    ).firstMatch(u.path);
     if (m != null) {
       id = m.group(1) ?? '';
     } else {
@@ -234,9 +248,14 @@ class WebViewBuluEngine implements BuluDataSource {
     return true;
   }
 
-  Future<Map<String, dynamic>?> _evalJson(WebViewController c, String js) async {
+  Future<Map<String, dynamic>?> _evalJson(
+    WebViewController c,
+    String js,
+  ) async {
     try {
-      final raw = await c.runJavaScriptReturningResult(js).timeout(const Duration(seconds: 4));
+      final raw = await c
+          .runJavaScriptReturningResult(js)
+          .timeout(const Duration(seconds: 4));
       dynamic v = raw;
       for (var i = 0; i < 4; i++) {
         if (v is String) {
@@ -335,14 +354,21 @@ class WebViewBuluEngine implements BuluDataSource {
   }
 
   /// 用桌面 UA 发起搜索接口请求，结束后立刻恢复移动端 UA（不影响登录/安全检测等页面）。
-  Future<Map<String, dynamic>?> _runSearchJs(WebViewController c, String js) async {
+  Future<Map<String, dynamic>?> _runSearchJs(
+    WebViewController c,
+    String js,
+  ) async {
     final mobileUa = _mobileUa ??= await _currentUserAgent(c);
     if (mobileUa == null || mobileUa.isEmpty) {
       return _runAsyncAndWait(c, js, timeout: const Duration(seconds: 12));
     }
     try {
       await c.setUserAgent(_desktopUa);
-      return await _runAsyncAndWait(c, js, timeout: const Duration(seconds: 12));
+      return await _runAsyncAndWait(
+        c,
+        js,
+        timeout: const Duration(seconds: 12),
+      );
     } finally {
       try {
         await c.setUserAgent(mobileUa);
@@ -352,7 +378,9 @@ class WebViewBuluEngine implements BuluDataSource {
 
   Future<String?> _currentUserAgent(WebViewController c) async {
     try {
-      final raw = await c.runJavaScriptReturningResult('navigator.userAgent').timeout(const Duration(seconds: 3));
+      final raw = await c
+          .runJavaScriptReturningResult('navigator.userAgent')
+          .timeout(const Duration(seconds: 3));
       var s = raw.toString().trim();
       if (s.startsWith('"') && s.endsWith('"')) {
         try {
@@ -384,9 +412,14 @@ class WebViewBuluEngine implements BuluDataSource {
         st = await _evalJson(c, kApiRuntimeStateJs);
         if (st != null && st['onOrigin'] == true && st['ready'] == true) break;
       }
-      if (st == null || st['onOrigin'] != true || st['ready'] != true) return false;
+      if (st == null || st['onOrigin'] != true || st['ready'] != true)
+        return false;
     }
-    final ensured = await _runAsyncAndWait(c, kEnsureApiJs, timeout: const Duration(seconds: 10));
+    final ensured = await _runAsyncAndWait(
+      c,
+      kEnsureApiJs,
+      timeout: const Duration(seconds: 10),
+    );
     return ensured != null && ensured['ok'] == true;
   }
 
@@ -411,21 +444,31 @@ class WebViewBuluEngine implements BuluDataSource {
       delay = _nextDelay(delay, min: 80, max: 240);
       if (_mainFrameFailed) break;
       st = await _evalJson(c, kApiRuntimeStateJs);
-      if (st != null && st['onOrigin'] == true && st['ready'] == true && st['loaded'] == true) {
+      if (st != null &&
+          st['onOrigin'] == true &&
+          st['ready'] == true &&
+          st['loaded'] == true) {
         break;
       }
     }
     if (st == null || st['onOrigin'] != true) return false;
     // 给安全检测脚本留出写入 Cookie / 自动刷新页面的时间
     await Future<void>.delayed(const Duration(milliseconds: 1200));
-    final ensured = await _runAsyncAndWait(c, kEnsureApiJs, timeout: const Duration(seconds: 10));
+    final ensured = await _runAsyncAndWait(
+      c,
+      kEnsureApiJs,
+      timeout: const Duration(seconds: 10),
+    );
     return ensured != null && ensured['ok'] == true;
   }
 
   // ---------------------------------------------------------------- 详情
 
   @override
-  Future<TrackFetchResult> fetchTrack(TrackSummary summary, {bool forceRefresh = false}) {
+  Future<TrackFetchResult> fetchTrack(
+    TrackSummary summary, {
+    bool forceRefresh = false,
+  }) {
     return _serialized(() => _doFetchTrack(summary));
   }
 
@@ -449,8 +492,9 @@ class WebViewBuluEngine implements BuluDataSource {
       return const TrackFetchResult.error('轨迹编号无效，请返回重试');
     }
     // 与网页端一致：编号中若含 / = + 需要再编码一次传给接口
-    final idParam =
-        RegExp(r'[/=+]').hasMatch(decodedId) ? Uri.encodeComponent(decodedId) : decodedId;
+    final idParam = RegExp(r'[/=+]').hasMatch(decodedId)
+        ? Uri.encodeComponent(decodedId)
+        : decodedId;
 
     if (!await _ensureApi(c)) {
       return const TrackFetchResult.error('两步路页面未就绪，请检查网络后重试');
@@ -510,7 +554,11 @@ class WebViewBuluEngine implements BuluDataSource {
     String js,
     String fallbackTitle,
   ) async {
-    final raw = await _runAsyncAndWaitRaw(c, js, timeout: const Duration(seconds: 22));
+    final raw = await _runAsyncAndWaitRaw(
+      c,
+      js,
+      timeout: const Duration(seconds: 22),
+    );
     if (raw == null) return null;
     if (raw.length < 4096) return parseTrackApiPayload(raw, fallbackTitle);
     return Isolate.run(() => parseTrackApiPayload(raw, fallbackTitle));
@@ -524,11 +572,13 @@ class WebViewBuluEngine implements BuluDataSource {
     bool fetchMarkers = true,
     bool fetchImages = true,
   }) {
-    return _serialized(() => _doFetchTrackExtras(
-          summary,
-          fetchMarkers: fetchMarkers,
-          fetchImages: fetchImages,
-        ));
+    return _serialized(
+      () => _doFetchTrackExtras(
+        summary,
+        fetchMarkers: fetchMarkers,
+        fetchImages: fetchImages,
+      ),
+    );
   }
 
   Future<TrackExtrasResult> _doFetchTrackExtras(
@@ -553,8 +603,9 @@ class WebViewBuluEngine implements BuluDataSource {
         error: '轨迹编号无效',
       );
     }
-    final idParam =
-        RegExp(r'[/=+]').hasMatch(decodedId) ? Uri.encodeComponent(decodedId) : decodedId;
+    final idParam = RegExp(r'[/=+]').hasMatch(decodedId)
+        ? Uri.encodeComponent(decodedId)
+        : decodedId;
 
     final c = controller;
     if (!await _ensureApi(c)) {
@@ -568,10 +619,18 @@ class WebViewBuluEngine implements BuluDataSource {
         .replaceAll('__RB_TRACK_ID__', jsonEncode(idParam))
         .replaceAll('__RB_DO_MARKERS__', fetchMarkers ? 'true' : 'false')
         .replaceAll('__RB_DO_IMAGES__', fetchImages ? 'true' : 'false');
-    var data = await _runAsyncAndWait(c, js, timeout: const Duration(seconds: 18));
+    var data = await _runAsyncAndWait(
+      c,
+      js,
+      timeout: const Duration(seconds: 18),
+    );
     if (data == null || _looksBlocked(data)) {
       if (await _passWaf(c)) {
-        data = await _runAsyncAndWait(c, js, timeout: const Duration(seconds: 18));
+        data = await _runAsyncAndWait(
+          c,
+          js,
+          timeout: const Duration(seconds: 18),
+        );
       }
     }
     if (data == null) {
@@ -614,11 +673,19 @@ class WebViewBuluEngine implements BuluDataSource {
     );
   }
 
-  List<TrackMarker> _parseMarkers(dynamic rawList) => parseTrackMarkers(rawList);
+  List<TrackMarker> _parseMarkers(dynamic rawList) =>
+      parseTrackMarkers(rawList);
 
   List<String> _parseImages(dynamic rawList) => parseTrackImages(rawList);
 
   // ---------------------------------------------------------------- 登录态 / 城市 / 登录入口
+
+  @override
+  Future<RouteCommentsOutcome> fetchRouteComments(
+    String routeId, {
+    int page = 1,
+    int pageSize = 3,
+  }) async => const RouteCommentsOutcome.ok([], hasMore: false);
 
   @override
   Future<AuthStatus> checkLogin() {
@@ -677,7 +744,11 @@ class WebViewBuluEngine implements BuluDataSource {
   /// 失败时返回 null（不影响登录态，界面保留上次缓存的资料）。
   Future<Map<String, String?>?> _fetchProfile(WebViewController c) async {
     try {
-      final id = await _runAsyncAndWait(c, kProfileIdJs, timeout: const Duration(seconds: 6));
+      final id = await _runAsyncAndWait(
+        c,
+        kProfileIdJs,
+        timeout: const Duration(seconds: 6),
+      );
       if (id == null || id['ok'] != true) return null;
       final uid = (id['userId'] ?? '').toString().trim();
       if (uid.isEmpty) return null;
@@ -687,7 +758,11 @@ class WebViewBuluEngine implements BuluDataSource {
       final js = kProfileInfoJs
           .replaceAll('__RB_UID__', jsonEncode(uid))
           .replaceAll('__RB_SIGN__', jsonEncode(sign));
-      final info = await _runAsyncAndWait(c, js, timeout: const Duration(seconds: 6));
+      final info = await _runAsyncAndWait(
+        c,
+        js,
+        timeout: const Duration(seconds: 6),
+      );
       if (info == null || info['ok'] != true) return null;
       final nick = (info['nickname'] ?? '').toString().trim();
       final user = (info['userName'] ?? '').toString().trim();
@@ -825,7 +900,8 @@ class WebViewBuluEngine implements BuluDataSource {
         }
         final href = (st['href'] ?? '').toString();
         final onLogin =
-            (Uri.tryParse(href)?.path.toLowerCase().contains('login.htm') ?? true);
+            (Uri.tryParse(href)?.path.toLowerCase().contains('login.htm') ??
+            true);
         if (!onLogin && href.contains('2bulu.com')) {
           passed = true;
           break;
@@ -917,7 +993,10 @@ class WebViewBuluEngine implements BuluDataSource {
       final err = await _prepareLoginPage(c);
       if (err != null) return SmsCodeResult.error(err);
 
-      final sendJs = kLoginSendCodeJs.replaceAll('__RB_PHONE__', jsonEncode(phone));
+      final sendJs = kLoginSendCodeJs.replaceAll(
+        '__RB_PHONE__',
+        jsonEncode(phone),
+      );
       final res = await _evalJson(c, sendJs);
       if (res == null || res['ok'] != true) {
         return const SmsCodeResult.error('登录页结构异常，请稍后重试');
@@ -1065,7 +1144,8 @@ class WebViewBuluEngine implements BuluDataSource {
       if (st == null) continue;
       final href = (st['href'] ?? '').toString();
       final onLogin =
-          (Uri.tryParse(href)?.path.toLowerCase().contains('login.htm') ?? true);
+          (Uri.tryParse(href)?.path.toLowerCase().contains('login.htm') ??
+          true);
       if (!onLogin && href.contains('2bulu.com')) return '__success__';
       final err = (st['err'] ?? '').toString().trim();
       final layer = (st['layerText'] ?? '').toString().trim();
@@ -1210,10 +1290,17 @@ class WebViewBuluEngine implements BuluDataSource {
 
   @override
   Future<NearbyOutcome> fetchNearby(double lat, double lng, {int page = 1}) {
-    return _serialized(() => _doFetchNearby(lat, lng, page: page), urgent: true);
+    return _serialized(
+      () => _doFetchNearby(lat, lng, page: page),
+      urgent: true,
+    );
   }
 
-  Future<NearbyOutcome> _doFetchNearby(double lat, double lng, {int page = 1}) async {
+  Future<NearbyOutcome> _doFetchNearby(
+    double lat,
+    double lng, {
+    int page = 1,
+  }) async {
     final c = controller;
     if (!await _ensureApi(c)) {
       return const NearbyOutcome.error('两步路页面未就绪，请检查网络后重试');
@@ -1245,7 +1332,11 @@ class WebViewBuluEngine implements BuluDataSource {
 
   /// 读取附近轨迹原始 JSON，并在后台 Isolate 解析折线点（大 JSON 不阻塞 UI）。
   Future<NearbyApiParse?> _runNearbyJs(WebViewController c, String js) async {
-    final raw = await _runAsyncAndWaitRaw(c, js, timeout: const Duration(seconds: 12));
+    final raw = await _runAsyncAndWaitRaw(
+      c,
+      js,
+      timeout: const Duration(seconds: 12),
+    );
     if (raw == null) return null;
     if (raw.length < 4096) return parseNearbyApiPayload(raw);
     return Isolate.run(() => parseNearbyApiPayload(raw));
@@ -1262,12 +1353,17 @@ class WebViewBuluEngine implements BuluDataSource {
     bool Function()? isStale,
   }) {
     return _serialized(() {
-      if (isStale?.call() == true) return Future.value(const NearbyOutcome.error('已取消'));
+      if (isStale?.call() == true)
+        return Future.value(const NearbyOutcome.error('已取消'));
       return _doFetchNearbyList(lat, lng, page: page);
     }, urgent: true);
   }
 
-  Future<NearbyOutcome> _doFetchNearbyList(double lat, double lng, {int page = 1}) async {
+  Future<NearbyOutcome> _doFetchNearbyList(
+    double lat,
+    double lng, {
+    int page = 1,
+  }) async {
     final c = controller;
     if (!await _ensureApi(c)) {
       return const NearbyOutcome.error('两步路页面未就绪，请检查网络后重试');
@@ -1318,19 +1414,30 @@ class WebViewBuluEngine implements BuluDataSource {
       return res != null && res['ok'] == true;
     }, urgent: true);
     if (!started) return false;
-    final readJs = kFetchNearbyPathsReadJs.replaceAll('__RB_TOKEN_JSON__', tokenJs);
+    final readJs = kFetchNearbyPathsReadJs.replaceAll(
+      '__RB_TOKEN_JSON__',
+      tokenJs,
+    );
     final sw = Stopwatch()..start();
     var nullReads = 0;
     while (sw.elapsedMilliseconds < 15000) {
       await Future<void>.delayed(const Duration(milliseconds: 90));
       if (isStale?.call() == true) {
         // 已改选其他点：放弃等待，页面里的后台任务自行结束即可
-        unawaited(_serialized<void>(() async {
-          await _safeEval(controller, 'try{delete (window.__rbNearbyPathJobs||{})[$tokenJs]}catch(e){}');
-        }, urgent: true).catchError((Object _) {}));
+        unawaited(
+          _serialized<void>(() async {
+            await _safeEval(
+              controller,
+              'try{delete (window.__rbNearbyPathJobs||{})[$tokenJs]}catch(e){}',
+            );
+          }, urgent: true).catchError((Object _) {}),
+        );
         return true;
       }
-      final data = await _serialized(() => _evalJson(controller, readJs), urgent: true);
+      final data = await _serialized(
+        () => _evalJson(controller, readJs),
+        urgent: true,
+      );
       if (isStale?.call() == true) return true;
       if (data == null) {
         if (++nullReads >= 6) return false;
@@ -1354,7 +1461,9 @@ class WebViewBuluEngine implements BuluDataSource {
 
   Future<String?> _safeEval(WebViewController c, String js) async {
     try {
-      final v = await c.runJavaScriptReturningResult(js).timeout(const Duration(seconds: 3));
+      final v = await c
+          .runJavaScriptReturningResult(js)
+          .timeout(const Duration(seconds: 3));
       return v.toString();
     } catch (_) {
       return null;
@@ -1392,7 +1501,8 @@ class WebViewBuluEngine implements BuluDataSource {
   }) async {
     const String flag = '__rbAsyncDone';
     const String slot = '__rbAsyncResult';
-    final wrapped = '''
+    final wrapped =
+        '''
 (function(){
   window.$flag = false;
   window.$slot = null;
@@ -1426,7 +1536,9 @@ class WebViewBuluEngine implements BuluDataSource {
       await Future<void>.delayed(Duration(milliseconds: delay));
       delay = _nextDelay(delay, min: 50, max: 200);
       try {
-        final raw = await c.runJavaScriptReturningResult(readJs).timeout(const Duration(seconds: 4));
+        final raw = await c
+            .runJavaScriptReturningResult(readJs)
+            .timeout(const Duration(seconds: 4));
         final payload = _unwrapRawPayload(raw);
         if (payload != null) return payload;
       } catch (_) {}

@@ -38,9 +38,9 @@ enum _DecisionSel { retreat, proceed }
 
 /// 徒步详情页路段与决策块共用的配色：已走暖灰、剩余松绿、选中日出橙（文字用加深版保证对比度 ≥4.5:1）。
 const Color _kWalkedColor = AppColors.trackWalked;
-const Color _kRemainColor = AppColors.forest;
 const Color _kPickColor = AppColors.sunrise;
 const Color _kPickTextColor = AppColors.sunriseInk;
+
 /// 警示态（偏离 / 定位过期 / 撤回高亮）统一配色。
 const Color _kOffColor = AppColors.offRoute;
 const Color _kOffBg = AppColors.offRouteSoft;
@@ -67,11 +67,7 @@ class _LiveFix {
   final _RouteDecision? decision;
   final bool stale;
 
-  _LiveFix copyWith({
-    DateTime? fixAt,
-    double? accuracy,
-    bool? stale,
-  }) =>
+  _LiveFix copyWith({DateTime? fixAt, double? accuracy, bool? stale}) =>
       _LiveFix(
         me: me,
         proj: proj,
@@ -84,14 +80,17 @@ class _LiveFix {
       );
 }
 
-class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver {
+class _FullMapPageState extends State<_FullMapPage>
+    with WidgetsBindingObserver {
   final MapController _map = MapController();
   late final TileLayer _tileLayer = buildAmapTileLayer(onError: _onTileError);
   final LocationService _location = LocationService();
   StreamSubscription<MyLocation>? _posSub;
   StreamSubscription<double>? _compassSub;
 
-  final ValueNotifier<_LiveFix> _live = ValueNotifier<_LiveFix>(const _LiveFix());
+  final ValueNotifier<_LiveFix> _live = ValueNotifier<_LiveFix>(
+    const _LiveFix(),
+  );
   // 方向单独通知：罗盘高频更新时只重绘箭头与方向文字，不重算轨迹线
   final ValueNotifier<double?> _heading = ValueNotifier<double?>(null);
   // 信息面板时效文字与预计到达时间的轻量时钟（5 秒一跳，不触发地图图层重建）
@@ -102,7 +101,9 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
   final ValueNotifier<({String label, double width})> _scale =
       ValueNotifier<({String label, double width})>((label: '', width: 0));
   // 决策块选中态（撤回起点 / 继续到终点）
-  final ValueNotifier<_DecisionSel?> _decision = ValueNotifier<_DecisionSel?>(null);
+  final ValueNotifier<_DecisionSel?> _decision = ValueNotifier<_DecisionSel?>(
+    null,
+  );
   Timer? _gestureTimer;
   double? _gpsHeading;
   double? _compassHeading;
@@ -236,7 +237,8 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
     // 时效文字/预计到达时间每 5 秒刷新（只通知信息面板）；前台断点时自动重试定位
     _clockTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (!mounted) return;
-      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+        return;
       _clockTick.value++;
       final v = _live.value;
       if (v.me == null) return;
@@ -244,7 +246,8 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
       if (staleNow != v.stale) _live.value = v.copyWith(stale: staleNow);
       if (staleNow && !_locating) {
         final last = _lastAutoRetry;
-        if (last == null || DateTime.now().difference(last) >= const Duration(seconds: 30)) {
+        if (last == null ||
+            DateTime.now().difference(last) >= const Duration(seconds: 30)) {
           _lastAutoRetry = DateTime.now();
           unawaited(_refreshLocation(silent: true));
         }
@@ -337,7 +340,10 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
 
   Future<void> _loadWeather({bool force = false}) async {
     final at = _weatherPoint;
-    final cached = await WeatherService.instance.peek(at.latitude, at.longitude);
+    final cached = await WeatherService.instance.peek(
+      at.latitude,
+      at.longitude,
+    );
     if (mounted && cached != null && !cached.isEmpty) {
       setState(() => _weather = cached);
     }
@@ -411,16 +417,18 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
     final p = pointAtDistance(points: widget.points, distance: d);
     setState(() {
       _profileSelDist = d;
-      _profileSelLayer = MarkerLayer(markers: [
-        Marker(
-          point: LatLng(p.lat, p.lng),
-          width: 30,
-          height: 36,
-          // 针尖对准轨迹点（组件整体在点上方）
-          alignment: Alignment.topCenter,
-          child: const _TrackPointer(),
-        ),
-      ]);
+      _profileSelLayer = MarkerLayer(
+        markers: [
+          Marker(
+            point: LatLng(p.lat, p.lng),
+            width: 30,
+            height: 36,
+            // 针尖对准轨迹点（组件整体在点上方）
+            alignment: Alignment.topCenter,
+            child: const _TrackPointer(),
+          ),
+        ],
+      );
     });
   }
 
@@ -446,7 +454,8 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
     _radarRefreshTicks = 0;
     _radarRefreshTimer = Timer.periodic(_radarRefreshEvery, (_) {
       if (!mounted || !_radarOn) return;
-      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+        return;
       unawaited(_loadRadar(force: true));
       _radarRefreshTicks++;
       // 面板里的“未来几小时”一句话结论来自天气快照，每半小时顺带刷新一次
@@ -545,7 +554,8 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
   }
 
   /// 播放推进：播到最后一帧后回到第一帧（“现在”）循环。
-  static int nextRadarIndex(int cur, int total) => cur + 1 >= total ? 0 : cur + 1;
+  static int nextRadarIndex(int cur, int total) =>
+      cur + 1 >= total ? 0 : cur + 1;
 
   void _toggleRadarPlay() {
     if (_radarPlaying) {
@@ -577,8 +587,9 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
     });
   }
 
-  static int _contourBucketFor(double zoom) =>
-      zoom >= 16 ? 4 : (zoom >= 14.5 ? 3 : (zoom >= 12.5 ? 2 : (zoom >= 11 ? 1 : 0)));
+  static int _contourBucketFor(double zoom) => zoom >= 16
+      ? 4
+      : (zoom >= 14.5 ? 3 : (zoom >= 12.5 ? 2 : (zoom >= 11 ? 1 : 0)));
 
   /// 自动跟随等程序移动时，只有离开已加载范围或缩放变化较大才需要重算。
   bool _contourNeedsRefresh(LatLngBounds b, double zoom) {
@@ -640,7 +651,8 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
     _contourZoomLoaded = zoom;
     final bucket = _contourBucketFor(zoom);
     final unchanged =
-        identical(res.lines, _lastContourLines) && bucket == _contourLabelBucket;
+        identical(res.lines, _lastContourLines) &&
+        bucket == _contourLabelBucket;
     if (unchanged) {
       if (_contourLoading || _contourFailed) {
         setState(() {
@@ -720,7 +732,9 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
           final a = pts[idx - 1];
           final b = pts[idx];
           final seg = cum[idx] - cum[idx - 1];
-          final t = seg > 0 ? ((target - cum[idx - 1]) / seg).clamp(0.0, 1.0) : 0.0;
+          final t = seg > 0
+              ? ((target - cum[idx - 1]) / seg).clamp(0.0, 1.0)
+              : 0.0;
           final lat = a.latitude + (b.latitude - a.latitude) * t;
           final lng = a.longitude + (b.longitude - a.longitude) * t;
           if (lat < bounds.south ||
@@ -730,18 +744,21 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
             continue;
           }
           // 屏幕为北朝上：按线段在屏幕上的斜率旋转数字，保持文字不倒置；过陡（竖排）时回正水平
-          final dx = (b.longitude - a.longitude) * math.cos(lat * math.pi / 180);
+          final dx =
+              (b.longitude - a.longitude) * math.cos(lat * math.pi / 180);
           final dy = b.latitude - a.latitude;
           var ang = math.atan2(-dy, dx);
           if (ang > math.pi / 2) ang -= math.pi;
           if (ang < -math.pi / 2) ang += math.pi;
           if (ang.abs() > math.pi / 4) ang = 0;
-          out.add(_ContourLabel(
-            point: LatLng(lat, lng),
-            text: '${line.elevation}m',
-            angle: ang,
-            isIndex: line.isIndex,
-          ));
+          out.add(
+            _ContourLabel(
+              point: LatLng(lat, lng),
+              text: '${line.elevation}m',
+              angle: ang,
+              isIndex: line.isIndex,
+            ),
+          );
         }
       }
     }
@@ -753,22 +770,26 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
 
   List<Marker> _buildBaseMarkers(double zoom) {
     final points = widget.points;
-    final start = points.isNotEmpty ? LatLng(points.first.lat, points.first.lng) : null;
-    final end = points.isNotEmpty ? LatLng(points.last.lat, points.last.lng) : null;
-    final mpp = metersPerPixel(widget.bounds.center.latitude, zoom.clamp(3.0, 20.0));
+    final start = points.isNotEmpty
+        ? LatLng(points.first.lat, points.first.lng)
+        : null;
+    final end = points.isNotEmpty
+        ? LatLng(points.last.lat, points.last.lng)
+        : null;
+    final mpp = metersPerPixel(
+      widget.bounds.center.latitude,
+      zoom.clamp(3.0, 20.0),
+    );
     final shown = thinMarkers(widget.markers, 14 * mpp);
     return <Marker>[
       for (final m in shown)
         Marker(
           point: LatLng(m.lat, m.lng),
-          width: 26,
-          height: 26,
+          width: 34,
+          height: 34,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () {
-              AppHaptics.light();
-              if (m.name.trim().isNotEmpty) showIosToast(context, m.name);
-            },
+            onTap: () => _showMarkerDetailSheet(context, m),
             child: Center(
               child: Container(
                 width: 14,
@@ -915,7 +936,9 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
     if (got != null) {
       final v = _live.value;
       // 持续定位已经给了更新的点，就不要用单点结果覆盖
-      if (v.me != null && v.fixAt != null && got.timestamp != null &&
+      if (v.me != null &&
+          v.fixAt != null &&
+          got.timestamp != null &&
           got.timestamp!.isBefore(v.fixAt!)) {
         return;
       }
@@ -935,23 +958,25 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
   void _startWatching() {
     if (_posSub != null) return;
     // 徒步场景 5 m / 3 秒：静止也会按间隔回报，定位时效不会误报过期，同时明显省电
-    _posSub = _location.watch(distanceFilter: 5).listen(
-      (loc) {
-        if (!mounted) return;
-        if (_locErr != null) setState(() => _locErr = null);
-        if (_locating) setState(() => _locating = false);
-        _locatingTimeout?.cancel();
-        _applyFix(loc);
-      },
-      onError: (Object _) {
-        if (!mounted) return;
-        setState(() {
-          _locating = false;
-          _locErr = '定位中断：请检查 GPS 是否开启、定位权限是否被收回';
-        });
-      },
-      cancelOnError: false,
-    );
+    _posSub = _location
+        .watch(distanceFilter: 5)
+        .listen(
+          (loc) {
+            if (!mounted) return;
+            if (_locErr != null) setState(() => _locErr = null);
+            if (_locating) setState(() => _locating = false);
+            _locatingTimeout?.cancel();
+            _applyFix(loc);
+          },
+          onError: (Object _) {
+            if (!mounted) return;
+            setState(() {
+              _locating = false;
+              _locErr = '定位中断：请检查 GPS 是否开启、定位权限是否被收回';
+            });
+          },
+          cancelOnError: false,
+        );
   }
 
   @override
@@ -990,10 +1015,15 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
     // 原地 GPS 抖动（不足 1 米）：不重算投影，只刷新定位时间与精度（1 秒节流）
     if (prev != null && _metersBetween(prev, gcj) < 1.0) {
       _updateHeading();
-      final advanced = v.fixAt == null ||
+      final advanced =
+          v.fixAt == null ||
           fixAt.difference(v.fixAt!) >= const Duration(seconds: 1);
       if (advanced || stale != v.stale) {
-        _live.value = v.copyWith(fixAt: fixAt, accuracy: loc.accuracy, stale: stale);
+        _live.value = v.copyWith(
+          fixAt: fixAt,
+          accuracy: loc.accuracy,
+          stale: stale,
+        );
       }
       return;
     }
@@ -1048,7 +1078,11 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
           (built - proj.distanceFromStart).abs() >= 50 ||
           built > proj.distanceFromStart) {
         _walkedBuiltDist = proj.distanceFromStart;
-        walkedPath = buildWalkedPath(_trackLatLngs, _cumDist, proj.distanceFromStart);
+        walkedPath = buildWalkedPath(
+          _trackLatLngs,
+          _cumDist,
+          proj.distanceFromStart,
+        );
       } else {
         walkedPath = v.walkedPath;
       }
@@ -1059,7 +1093,11 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
       final built = _remainBuiltDist;
       if (built == null || (built - proj.distanceFromStart).abs() >= 50) {
         _remainBuiltDist = proj.distanceFromStart;
-        remainingPath = buildRemainingPath(_trackLatLngs, _cumDist, proj.distanceFromStart);
+        remainingPath = buildRemainingPath(
+          _trackLatLngs,
+          _cumDist,
+          proj.distanceFromStart,
+        );
       } else {
         remainingPath = v.remainingPath;
       }
@@ -1121,11 +1159,21 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
       retreatDist: d,
       retreatAscent: ra,
       retreatMinutes: conservativeMinutes(d, ra),
-      retreatBearing: bearingDegrees(me.latitude, me.longitude, start.latitude, start.longitude),
+      retreatBearing: bearingDegrees(
+        me.latitude,
+        me.longitude,
+        start.latitude,
+        start.longitude,
+      ),
       continueDist: proj.distanceToEnd,
       continueAscent: ca,
       continueMinutes: conservativeMinutes(proj.distanceToEnd, ca),
-      continueBearing: bearingDegrees(me.latitude, me.longitude, end.latitude, end.longitude),
+      continueBearing: bearingDegrees(
+        me.latitude,
+        me.longitude,
+        end.latitude,
+        end.longitude,
+      ),
     );
   }
 
@@ -1133,7 +1181,8 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
     const r = 6371000.0;
     final dLat = (b.latitude - a.latitude) * math.pi / 180;
     final dLng = (b.longitude - a.longitude) * math.pi / 180;
-    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
+    final h =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
         math.cos(a.latitude * math.pi / 180) *
             math.cos(b.latitude * math.pi / 180) *
             math.sin(dLng / 2) *
@@ -1264,18 +1313,18 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
   }
 
   PolylineLayer _buildBreadcrumbLayer() => PolylineLayer(
-        polylines: [
-          if (_breadcrumbs.length >= 2)
-            Polyline(
-              points: List<LatLng>.of(_breadcrumbs),
-              strokeWidth: 4.0,
-              color: _kPickColor,
-              borderStrokeWidth: 1.4,
-              borderColor: Colors.white.withValues(alpha: 0.9),
-              pattern: StrokePattern.dashed(segments: const [10, 6]),
-            ),
-        ],
-      );
+    polylines: [
+      if (_breadcrumbs.length >= 2)
+        Polyline(
+          points: List<LatLng>.of(_breadcrumbs),
+          strokeWidth: 4.0,
+          color: _kPickColor,
+          borderStrokeWidth: 1.4,
+          borderColor: Colors.white.withValues(alpha: 0.9),
+          pattern: StrokePattern.dashed(segments: const [10, 6]),
+        ),
+    ],
+  );
 
   void _startBacktracking() {
     if (_breadcrumbs.length < 2) {
@@ -1394,43 +1443,63 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                         return PolylineLayer(
                           polylines: [
                             // 默认：已走段用低饱和暖灰淡出，突出当前位置与前方未走段
-                            if (sel == null && walked != null && walked.length > 1)
+                            if (sel == null &&
+                                walked != null &&
+                                walked.length > 1)
                               Polyline(
                                 points: walked,
                                 strokeWidth: 4.2,
                                 color: _kWalkedColor,
                                 borderStrokeWidth: 1.4,
-                                borderColor: Colors.white.withValues(alpha: 0.8),
+                                borderColor: Colors.white.withValues(
+                                  alpha: 0.8,
+                                ),
                               ),
                             // 选中“撤回起点”：高亮来时路，淡出未走段
-                            if (sel == _DecisionSel.retreat && walked != null && walked.length > 1)
+                            if (sel == _DecisionSel.retreat &&
+                                walked != null &&
+                                walked.length > 1)
                               Polyline(
                                 points: walked,
                                 strokeWidth: 5.0,
                                 color: _kPickColor,
                                 borderStrokeWidth: 1.8,
-                                borderColor: Colors.white.withValues(alpha: 0.95),
+                                borderColor: Colors.white.withValues(
+                                  alpha: 0.95,
+                                ),
                               ),
-                            if (sel == _DecisionSel.retreat && remain != null && remain.length > 1)
+                            if (sel == _DecisionSel.retreat &&
+                                remain != null &&
+                                remain.length > 1)
                               Polyline(
                                 points: remain,
                                 strokeWidth: 4.6,
-                                color: AppColors.surface.withValues(alpha: 0.72),
+                                color: AppColors.surface.withValues(
+                                  alpha: 0.72,
+                                ),
                               ),
                             // 选中“继续到终点”：高亮未走段，淡出已走段
-                            if (sel == _DecisionSel.proceed && remain != null && remain.length > 1)
+                            if (sel == _DecisionSel.proceed &&
+                                remain != null &&
+                                remain.length > 1)
                               Polyline(
                                 points: remain,
                                 strokeWidth: 5.0,
                                 color: _kPickColor,
                                 borderStrokeWidth: 1.8,
-                                borderColor: Colors.white.withValues(alpha: 0.95),
+                                borderColor: Colors.white.withValues(
+                                  alpha: 0.95,
+                                ),
                               ),
-                            if (sel == _DecisionSel.proceed && walked != null && walked.length > 1)
+                            if (sel == _DecisionSel.proceed &&
+                                walked != null &&
+                                walked.length > 1)
                               Polyline(
                                 points: walked,
                                 strokeWidth: 4.6,
-                                color: AppColors.surface.withValues(alpha: 0.72),
+                                color: AppColors.surface.withValues(
+                                  alpha: 0.72,
+                                ),
                               ),
                             // 偏离轨迹时：到轨迹最近点的连线
                             if (me != null &&
@@ -1438,10 +1507,15 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                                 proj.offsetMeters > 15 &&
                                 proj.offsetMeters <= _nearTrackMeters)
                               Polyline(
-                                points: [me, LatLng(proj.point.lat, proj.point.lng)],
+                                points: [
+                                  me,
+                                  LatLng(proj.point.lat, proj.point.lng),
+                                ],
                                 strokeWidth: 2.4,
                                 color: AppColors.sunrise,
-                                pattern: StrokePattern.dashed(segments: const [6, 5]),
+                                pattern: StrokePattern.dashed(
+                                  segments: const [6, 5],
+                                ),
                               ),
                           ],
                         );
@@ -1472,7 +1546,8 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                         }
                         final fix = _live.value;
                         final p = fix.proj;
-                        final near = p != null &&
+                        final near =
+                            p != null &&
                             p.offsetMeters <= _nearTrackMeters &&
                             !fix.stale;
                         return _TrackDirectionLayer(
@@ -1480,6 +1555,20 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                           fromDist: near ? p.distanceFromStart : null,
                           topInset: 118,
                           bottomInset: _bottomPanelInset + 6,
+                          avoidPoints: [
+                            if (widget.points.isNotEmpty)
+                              LatLng(
+                                widget.points.first.lat,
+                                widget.points.first.lng,
+                              ),
+                            if (widget.points.length > 1)
+                              LatLng(
+                                widget.points.last.lat,
+                                widget.points.last.lng,
+                              ),
+                            for (final m in widget.markers)
+                              LatLng(m.lat, m.lng),
+                          ],
                         );
                       },
                     ),
@@ -1492,17 +1581,19 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                         if (me == null) return const MarkerLayer(markers: []);
                         return ValueListenableBuilder<double?>(
                           valueListenable: _heading,
-                          builder: (_, headingDeg, __) => MarkerLayer(markers: [
-                            Marker(
-                              point: me,
-                              width: 56,
-                              height: 56,
-                              child: _LiveLocationBadge(
-                                headingDeg: headingDeg,
-                                stale: fix.stale,
+                          builder: (_, headingDeg, __) => MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: me,
+                                width: 56,
+                                height: 56,
+                                child: _LiveLocationBadge(
+                                  headingDeg: headingDeg,
+                                  stale: fix.stale,
+                                ),
                               ),
-                            ),
-                          ]),
+                            ],
+                          ),
                         );
                       },
                     ),
@@ -1530,7 +1621,10 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                           Expanded(
                             child: GlassSurface(
                               borderRadius: BorderRadius.circular(22),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
                               blur: 12,
                               child: Row(
                                 children: [
@@ -1539,7 +1633,10 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                                       widget.title,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: AppText.headline.copyWith(color: AppColors.ink, letterSpacing: -0.1),
+                                      style: AppText.headline.copyWith(
+                                        color: AppColors.ink,
+                                        letterSpacing: -0.1,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -1562,9 +1659,16 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                         ]),
                         builder: (_, __) {
                           final fix = _live.value;
-                          final meNow = fix.me ?? (_breadcrumbs.isNotEmpty ? _breadcrumbs.last : null);
+                          final meNow =
+                              fix.me ??
+                              (_breadcrumbs.isNotEmpty
+                                  ? _breadcrumbs.last
+                                  : null);
                           final backDist = (meNow != null && points.isNotEmpty)
-                              ? _metersBetween(meNow, LatLng(points.first.lat, points.first.lng))
+                              ? _metersBetween(
+                                  meNow,
+                                  LatLng(points.first.lat, points.first.lng),
+                                )
                               : null;
                           return Column(
                             mainAxisSize: MainAxisSize.min,
@@ -1574,20 +1678,29 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                                 Center(
                                   child: GlassSurface(
                                     borderRadius: BorderRadius.circular(18),
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 7,
+                                    ),
                                     blur: 0,
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const Icon(AppIcons.wifiOff, size: 14, color: AppColors.offRoute),
+                                        const Icon(
+                                          AppIcons.wifiOff,
+                                          size: 14,
+                                          color: AppColors.offRoute,
+                                        ),
                                         const SizedBox(width: 6),
                                         Text(
                                           _tileError && _contourFailed
                                               ? '底图与等高线未缓存 · 仅显示轨迹与定位'
                                               : (_tileError
-                                                  ? '底图未加载 · 仅显示轨迹与定位'
-                                                  : '等高线未缓存 · 仅显示轨迹'),
-                                          style: AppText.label.copyWith(color: AppColors.offRoute),
+                                                    ? '底图未加载 · 仅显示轨迹与定位'
+                                                    : '等高线未缓存 · 仅显示轨迹'),
+                                          style: AppText.label.copyWith(
+                                            color: AppColors.offRoute,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -1643,7 +1756,10 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                                     final frames = _radarFrames;
                                     final frame = frames.isEmpty
                                         ? null
-                                        : frames[idx.clamp(0, frames.length - 1)];
+                                        : frames[idx.clamp(
+                                            0,
+                                            frames.length - 1,
+                                          )];
                                     return _RadarPanel(
                                       compact: _showProfilePanel,
                                       collapsed: moving,
@@ -1660,16 +1776,20 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                                     );
                                   },
                                 ),
-                              if (_showRadarPanel && _showProfilePanel) const SizedBox(height: 8),
+                              if (_showRadarPanel && _showProfilePanel)
+                                const SizedBox(height: 8),
                               if (_showProfilePanel)
                                 ValueListenableBuilder<_LiveFix>(
                                   valueListenable: _live,
                                   builder: (_, fix, __) {
                                     final p = fix.proj;
-                                    final near = p != null && p.offsetMeters <= _nearTrackMeters;
+                                    final near =
+                                        p != null &&
+                                        p.offsetMeters <= _nearTrackMeters;
                                     // 距离量化到 0.1 m，避免同一点反复触发重绘
                                     final userDist = near
-                                        ? (p.distanceFromStart * 10).round() / 10
+                                        ? (p.distanceFromStart * 10).round() /
+                                              10
                                         : null;
                                     return _MapElevationPanel(
                                       samples: _profileSamples,
@@ -1703,7 +1823,8 @@ class _FullMapPageState extends State<_FullMapPage> with WidgetsBindingObserver 
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: _MapToolsButton(
-                              loading: _contourLoading ||
+                              loading:
+                                  _contourLoading ||
                                   (_radarOn && _radarLoading && _radar == null),
                               onTap: _openTools,
                             ),

@@ -54,6 +54,8 @@ class _HomePageState extends State<HomePage> {
   ApiErrorInfo? _error;
   String _lastKeyword = '';
   List<TrackSummary> _items = const [];
+  // 本地筛选/排序：仅作用于当前已加载列表，不改变底层分页数据
+  TrackListFilter _filter = const TrackListFilter();
   final ScrollController _scroll = ScrollController();
   final ValueNotifier<bool> _showBackToTop = ValueNotifier<bool>(false);
 
@@ -178,6 +180,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _handleLogin() async {
     _focus.unfocus();
+    if (!EngineScope.of(context).requiresLogin) return;
     // 已登录时点击只刷新状态，不重复打开登录页
     if (_auth.loggedIn && !_checkingAuth) {
       await _checkAuth();
@@ -239,7 +242,9 @@ class _HomePageState extends State<HomePage> {
   /// 登录成功后自动重载当前搜索/热门内容，避免停留在“未登录”状态。
   Future<void> _refreshAfterLogin() async {
     if (!mounted) return;
-    final kw = _lastKeyword.isNotEmpty ? _lastKeyword : '$_city$_defaultKeyword';
+    final kw = _lastKeyword.isNotEmpty
+        ? _lastKeyword
+        : '$_city$_defaultKeyword';
     await _runSearch(keyword: kw);
   }
 
@@ -290,11 +295,14 @@ class _HomePageState extends State<HomePage> {
       startCity = savedCity;
       _city = startCity;
       // 12 小时内的定位结果视为已确认；过期的先当临时兜底，等重新定位成功再确认
-      _cityConfirmed = DateTime.now().difference(saved.at) < SearchCache.cityFreshAge;
+      _cityConfirmed =
+          DateTime.now().difference(saved.at) < SearchCache.cityFreshAge;
       final key = '$startCity$_defaultKeyword';
       final cached = await SearchCache.get(key);
       if (!mounted) return;
-      final usable = cached == null ? const <TrackSummary>[] : TrackFilter.filterSearch(cached.items);
+      final usable = cached == null
+          ? const <TrackSummary>[]
+          : TrackFilter.filterSearch(cached.items);
       if (cached != null && usable.isNotEmpty) {
         setState(() {
           _lastKeyword = key;
@@ -322,7 +330,7 @@ class _HomePageState extends State<HomePage> {
     if (!mounted) return;
 
     // 3) 首屏结果出来后后台读取登录态：不阻塞首屏，也不再抢占搜索队列
-    unawaited(_checkAuth(silent: true));
+    if (engine.requiresLogin) unawaited(_checkAuth(silent: true));
 
     // 4) 定位当前城市：优先设备定位 + 原生地理编码，失败再退回 IP 定位
     String? resolved;
@@ -340,7 +348,10 @@ class _HomePageState extends State<HomePage> {
       unawaited(SearchCache.saveCity(resolved));
       // 用户已经主动搜索/切换城市时不打断；只在仍停留在旧城市热门时切换
       if (!_userInteracted && _lastKeyword == '$oldCity$_defaultKeyword') {
-        await _runSearch(keyword: '$resolved$_defaultKeyword', silent: _items.isNotEmpty);
+        await _runSearch(
+          keyword: '$resolved$_defaultKeyword',
+          silent: _items.isNotEmpty,
+        );
       }
     } else if (!_cityConfirmed) {
       setState(() => _cityConfirmed = true);
@@ -443,10 +454,12 @@ class _HomePageState extends State<HomePage> {
       cached = await SearchCache.get(kw);
       if (!mounted || seq != _searchSeq) return;
     }
-    final cachedItems =
-        cached == null ? const <TrackSummary>[] : TrackFilter.filterSearch(cached.items);
+    final cachedItems = cached == null
+        ? const <TrackSummary>[]
+        : TrackFilter.filterSearch(cached.items);
     final cachedExists = cached != null && cachedItems.isNotEmpty;
-    final cacheFresh = cachedExists &&
+    final cacheFresh =
+        cachedExists &&
         cached.age >= Duration.zero &&
         cached.age < (maxFreshAge ?? SearchCache.freshAge);
 
@@ -454,6 +467,7 @@ class _HomePageState extends State<HomePage> {
       final keepSilent = silent && sameKeyword && _items.isNotEmpty;
       if (!keepSilent) {
         setState(() {
+          if (!sameKeyword) _filter = const TrackListFilter();
           _lastKeyword = kw;
           _items = _sortByPopularity(cachedItems, kw);
           _hasMore = cached!.hasMore;
@@ -475,6 +489,7 @@ class _HomePageState extends State<HomePage> {
     final hasContent = !cachedExists && _items.isNotEmpty && sameKeyword;
     final showLoading = !silent && !cachedExists && !hasContent;
     setState(() {
+      if (!sameKeyword) _filter = const TrackListFilter();
       _loading = showLoading;
       _searched = true;
       _error = null;
@@ -592,7 +607,10 @@ class _HomePageState extends State<HomePage> {
       _loadingMore = false;
       _loadMoreError = null;
       if (fresh.isNotEmpty) {
-        _items = [..._items, ..._sortByPopularity(fresh, keyword, append: true)];
+        _items = [
+          ..._items,
+          ..._sortByPopularity(fresh, keyword, append: true),
+        ];
         _page = next;
         _hasMore = outcome.hasMore;
       } else {
@@ -608,7 +626,8 @@ class _HomePageState extends State<HomePage> {
     String keyword, {
     bool append = false,
   }) {
-    final isCityHot = keyword.endsWith(_defaultKeyword) &&
+    final isCityHot =
+        keyword.endsWith(_defaultKeyword) &&
         (_city.isEmpty || keyword.startsWith(_city));
     if (!isCityHot) return items;
     final sorted = List<TrackSummary>.from(items);
@@ -616,28 +635,233 @@ class _HomePageState extends State<HomePage> {
     return sorted;
   }
 
+  // ---------------------------------------------------------------- 筛选与排序
+
+  void _applyFilter(TrackListFilter next) {
+    if (next == _filter) return;
+    AppHaptics.selection();
+    setState(() => _filter = next);
+  }
+
+  void _resetFilter() {
+    AppHaptics.selection();
+    if (_filter.isDefault) return;
+    setState(() => _filter = const TrackListFilter());
+  }
+
+  Future<T?> _pickSheetOption<T>({
+    required String title,
+    required List<({T value, String label, String? hint})> options,
+    required T selected,
+  }) {
+    return showModalBottomSheet<T>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final bottom = MediaQuery.paddingOf(ctx).bottom;
+        return Container(
+          padding: EdgeInsets.fromLTRB(0, 10, 0, 10 + bottom),
+          decoration: const BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(AppRadius.card),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.line,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(title, style: AppText.headline),
+                ),
+              ),
+              for (final o in options)
+                AppPressable(
+                  onTap: () => Navigator.of(ctx).pop(o.value),
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  pressedScale: 0.99,
+                  haptic: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                o.label,
+                                style: AppText.body.copyWith(
+                                  color: o.value == selected
+                                      ? AppColors.forest
+                                      : AppColors.ink,
+                                  fontWeight: o.value == selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
+                              ),
+                              if (o.hint != null) ...[
+                                const SizedBox(height: 1),
+                                Text(o.hint!, style: AppText.caption),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (o.value == selected)
+                          const Icon(
+                            AppIcons.check,
+                            size: 19,
+                            color: AppColors.forest,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _pickDistanceFilter() async {
+    final v = await _pickSheetOption<TrackDistanceFilter>(
+      title: '距离',
+      options: [
+        for (final v in TrackDistanceFilter.values)
+          (value: v, label: v.label, hint: null),
+      ],
+      selected: _filter.distance,
+    );
+    if (v != null) _applyFilter(_filter.copyWith(distance: v));
+  }
+
+  Future<void> _pickDurationFilter() async {
+    final v = await _pickSheetOption<TrackDurationFilter>(
+      title: '用时',
+      options: [
+        for (final v in TrackDurationFilter.values)
+          (value: v, label: v.label, hint: null),
+      ],
+      selected: _filter.duration,
+    );
+    if (v != null) _applyFilter(_filter.copyWith(duration: v));
+  }
+
+  Future<void> _pickIntensityFilter() async {
+    final v = await _pickSheetOption<TrackIntensityFilter>(
+      title: '强度',
+      options: [
+        for (final v in TrackIntensityFilter.values)
+          (value: v, label: v.label, hint: null),
+      ],
+      selected: _filter.intensity,
+    );
+    if (v != null) _applyFilter(_filter.copyWith(intensity: v));
+  }
+
+  Future<void> _pickSort() async {
+    final v = await _pickSheetOption<TrackSortOption>(
+      title: '排序',
+      options: [
+        for (final v in TrackSortOption.values)
+          (value: v, label: v.label, hint: v.hint),
+      ],
+      selected: _filter.sort,
+    );
+    if (v != null) _applyFilter(_filter.copyWith(sort: v));
+  }
+
+  Widget _buildFilterBar() {
+    final f = _filter;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: SizedBox(
+        height: 34,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          children: [
+            _FilterChip(
+              label: f.distance == TrackDistanceFilter.all
+                  ? '距离'
+                  : f.distance.label,
+              active: f.distance != TrackDistanceFilter.all,
+              onTap: _pickDistanceFilter,
+            ),
+            const SizedBox(width: 8),
+            _FilterChip(
+              label: f.duration == TrackDurationFilter.all
+                  ? '用时'
+                  : f.duration.label,
+              active: f.duration != TrackDurationFilter.all,
+              onTap: _pickDurationFilter,
+            ),
+            const SizedBox(width: 8),
+            _FilterChip(
+              label: f.intensity == TrackIntensityFilter.all
+                  ? '强度'
+                  : f.intensity.label,
+              active: f.intensity != TrackIntensityFilter.all,
+              onTap: _pickIntensityFilter,
+            ),
+            const SizedBox(width: 8),
+            _FilterChip(
+              label: f.sort.chipLabel,
+              active: f.hasSort,
+              icon: AppIcons.sort,
+              onTap: _pickSort,
+            ),
+            if (!f.isDefault) ...[
+              const SizedBox(width: 8),
+              _FilterChip(
+                label: '清空',
+                icon: AppIcons.close,
+                showArrow: false,
+                onTap: _resetFilter,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   // ---------------------------------------------------------------- 导航
 
   void _openNearbyMap() {
     _focus.unfocus();
-    Navigator.of(context).push(
-      CupertinoPageRoute(builder: (_) => const NearbyMapPage()),
-    );
+    Navigator.of(
+      context,
+    ).push(CupertinoPageRoute(builder: (_) => const NearbyMapPage()));
   }
 
   void _openFavorites() {
     _focus.unfocus();
-    Navigator.of(context).push(
-      CupertinoPageRoute(builder: (_) => const FavoritesPage()),
-    );
+    Navigator.of(
+      context,
+    ).push(CupertinoPageRoute(builder: (_) => const FavoritesPage()));
   }
 
   void _openCachePage() {
     AppHaptics.light();
     _focus.unfocus();
-    Navigator.of(context).push(
-      CupertinoPageRoute(builder: (_) => const CachePage()),
-    );
+    Navigator.of(
+      context,
+    ).push(CupertinoPageRoute(builder: (_) => const CachePage()));
   }
 
   /// 导入本地 GPX / KML：系统文件选择器选一个文件，解析后直接打开详情。
@@ -650,7 +874,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openLocalFile(LocalTrackFile file) async {
-    final r = await importLocalTrackFile(name: file.name, content: file.content);
+    final r = await importLocalTrackFile(
+      name: file.name,
+      content: file.content,
+    );
     if (!mounted) return;
     if (!r.ok) {
       AppHaptics.error();
@@ -668,7 +895,11 @@ class _HomePageState extends State<HomePage> {
     // 记住当前正在看的详情，应用被系统回收后可恢复到这一页
     unawaited(SessionStore.saveDetail(item));
     Navigator.of(context)
-        .push(CupertinoPageRoute<void>(builder: (_) => TrackDetailPage(summary: item)))
+        .push(
+          CupertinoPageRoute<void>(
+            builder: (_) => TrackDetailPage(summary: item),
+          ),
+        )
         .then((_) => SessionStore.clearDetail());
   }
 
@@ -681,99 +912,114 @@ class _HomePageState extends State<HomePage> {
       body: Stack(
         children: [
           CustomScrollView(
-        controller: _scroll,
-        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        slivers: [
-          // 山野头图：深林渐变 + 山脊 + 日出，白字大标题
-          SliverAppBar(
-            pinned: true,
-            stretch: true,
-            expandedHeight: 176,
-            backgroundColor: AppColors.forestDeep,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            centerTitle: false,
-            automaticallyImplyLeading: false,
-            // 深林头图上用浅色状态栏图标，保证状态栏清晰可读
-            systemOverlayStyle: const SystemUiOverlayStyle(
-              statusBarColor: Colors.transparent,
-              statusBarIconBrightness: Brightness.light,
-              statusBarBrightness: Brightness.dark,
-              systemNavigationBarColor: AppColors.paper,
-              systemNavigationBarIconBrightness: Brightness.dark,
+            controller: _scroll,
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
             ),
-            leading: const SizedBox.shrink(),
-            actions: [
-              _buildCacheButton(),
-              _buildLoginButton(),
-              const SizedBox(width: 4),
-            ],
-            flexibleSpace: FlexibleSpaceBar(
-              collapseMode: CollapseMode.parallax,
-              centerTitle: false,
-              expandedTitleScale: 1.45,
-              titlePadding: const EdgeInsetsDirectional.only(start: 20, bottom: 14, end: 96),
-              title: Text(
-                '找轨迹',
-                style: AppText.title.copyWith(letterSpacing: 1.6, color: AppColors.snow, height: 1.1),
-              ),
-              background: Stack(
-                fit: StackFit.expand,
-                children: [
-                  const AlpineHeaderArt(),
-                  SafeArea(
-                    bottom: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 44, 20, 0),
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            BreathingHalo(
-                              period: const Duration(milliseconds: 2800),
-                              minScale: 0.85,
-                              maxScale: 1.35,
-                              minOpacity: 0.55,
-                              maxOpacity: 1.0,
-                              child: Container(
-                                width: 5,
-                                height: 5,
-                                decoration: BoxDecoration(
-                                  color: AppColors.sunrise,
-                                  shape: BoxShape.circle,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: AppArt.sunGlow.withValues(alpha: 0.6),
-                                      blurRadius: 6,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 7),
-                            Text(
-                              '高山 · 森林 · 旷野',
-                              style: AppText.label.copyWith(letterSpacing: 2.4, color: AppColors.mossSoft),
-                            ),
-                          ],
-                        ),
-                      ),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            slivers: [
+              // 山野头图：深林渐变 + 山脊 + 日出，白字大标题
+              SliverAppBar(
+                pinned: true,
+                stretch: true,
+                expandedHeight: 176,
+                backgroundColor: AppColors.forestDeep,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                centerTitle: false,
+                automaticallyImplyLeading: false,
+                // 深林头图上用浅色状态栏图标，保证状态栏清晰可读
+                systemOverlayStyle: const SystemUiOverlayStyle(
+                  statusBarColor: Colors.transparent,
+                  statusBarIconBrightness: Brightness.light,
+                  statusBarBrightness: Brightness.dark,
+                  systemNavigationBarColor: AppColors.paper,
+                  systemNavigationBarIconBrightness: Brightness.dark,
+                ),
+                leading: const SizedBox.shrink(),
+                actions: [
+                  _buildCacheButton(),
+                  _buildLoginButton(),
+                  const SizedBox(width: 4),
+                ],
+                flexibleSpace: FlexibleSpaceBar(
+                  collapseMode: CollapseMode.parallax,
+                  centerTitle: false,
+                  expandedTitleScale: 1.45,
+                  titlePadding: const EdgeInsetsDirectional.only(
+                    start: 20,
+                    bottom: 14,
+                    end: 96,
+                  ),
+                  title: Text(
+                    '找轨迹',
+                    style: AppText.title.copyWith(
+                      letterSpacing: 1.6,
+                      color: AppColors.snow,
+                      height: 1.1,
                     ),
                   ),
-                ],
+                  background: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      const AlpineHeaderArt(),
+                      SafeArea(
+                        bottom: false,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 44, 20, 0),
+                          child: Align(
+                            alignment: Alignment.topLeft,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                BreathingHalo(
+                                  period: const Duration(milliseconds: 2800),
+                                  minScale: 0.85,
+                                  maxScale: 1.35,
+                                  minOpacity: 0.55,
+                                  maxOpacity: 1.0,
+                                  child: Container(
+                                    width: 5,
+                                    height: 5,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.sunrise,
+                                      shape: BoxShape.circle,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: AppArt.sunGlow.withValues(
+                                            alpha: 0.6,
+                                          ),
+                                          blurRadius: 6,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 7),
+                                Text(
+                                  '高山 · 森林 · 旷野',
+                                  style: AppText.label.copyWith(
+                                    letterSpacing: 2.4,
+                                    color: AppColors.mossSoft,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
+              CupertinoSliverRefreshControl(
+                onRefresh: () => _runSearch(keyword: _lastKeyword),
+              ),
+              SliverToBoxAdapter(child: _buildHeader()),
+              ..._buildContentSlivers(),
+            ],
           ),
-          CupertinoSliverRefreshControl(
-            onRefresh: () => _runSearch(keyword: _lastKeyword),
-          ),
-          SliverToBoxAdapter(child: _buildHeader()),
-          ..._buildContentSlivers(),
-        ],
-      ),
           Positioned(
             right: 16,
             bottom: 16,
@@ -801,7 +1047,10 @@ class _HomePageState extends State<HomePage> {
                           decoration: BoxDecoration(
                             color: AppColors.surface,
                             shape: BoxShape.circle,
-                            border: Border.all(color: AppColors.lineSoft, width: 1),
+                            border: Border.all(
+                              color: AppColors.lineSoft,
+                              width: 1,
+                            ),
                             boxShadow: AppShadows.floating,
                           ),
                           child: const Icon(
@@ -921,9 +1170,7 @@ class _HomePageState extends State<HomePage> {
             child: _HomeSearchField(
               controller: _ctrl,
               focusNode: _focus,
-              hint: _cityConfirmed
-                  ? '搜索$_city热门轨迹，或输入关键词'
-                  : '搜索热门轨迹，或输入关键词',
+              hint: _cityConfirmed ? '搜索$_city热门轨迹，或输入关键词' : '搜索热门轨迹，或输入关键词',
               onSubmitted: (_) => _runSearch(),
               onClear: () {
                 _ctrl.clear();
@@ -946,7 +1193,10 @@ class _HomePageState extends State<HomePage> {
               ),
               child: Text(
                 '搜索',
-                style: AppText.label.copyWith(letterSpacing: 0.3, color: AppColors.snow),
+                style: AppText.label.copyWith(
+                  letterSpacing: 0.3,
+                  color: AppColors.snow,
+                ),
               ),
             ),
           ),
@@ -956,6 +1206,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildLoginButton() {
+    if (!EngineScope.of(context).requiresLogin) return const SizedBox.shrink();
     final logged = _auth.loggedIn;
     final name = _auth.displayName;
     final avatar = (_auth.avatarUrl ?? '').trim();
@@ -998,7 +1249,11 @@ class _HomePageState extends State<HomePage> {
               child: avatar.isNotEmpty
                   ? Image(
                       key: ValueKey(avatar),
-                      image: ThumbImageProvider(avatar, decodeWidth: 84, decodeHeight: 84),
+                      image: ThumbImageProvider(
+                        avatar,
+                        decodeWidth: 84,
+                        decodeHeight: 84,
+                      ),
                       width: 28,
                       height: 28,
                       fit: BoxFit.cover,
@@ -1015,7 +1270,9 @@ class _HomePageState extends State<HomePage> {
                       decoration: BoxDecoration(
                         color: AppColors.snow.withValues(alpha: 0.20),
                         shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.snow.withValues(alpha: 0.7)),
+                        border: Border.all(
+                          color: AppColors.snow.withValues(alpha: 0.7),
+                        ),
                       ),
                       child: const Icon(
                         AppIcons.person,
@@ -1032,7 +1289,10 @@ class _HomePageState extends State<HomePage> {
                   name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppText.headline.copyWith(letterSpacing: -0.1, color: AppColors.snow),
+                  style: AppText.headline.copyWith(
+                    letterSpacing: -0.1,
+                    color: AppColors.snow,
+                  ),
                 ),
               ),
             ],
@@ -1093,7 +1353,10 @@ class _HomePageState extends State<HomePage> {
                 Expanded(
                   child: Text(
                     '搜索结果',
-                    style: AppText.title.copyWith(letterSpacing: 0.2, color: AppColors.ink),
+                    style: AppText.title.copyWith(
+                      letterSpacing: 0.2,
+                      color: AppColors.ink,
+                    ),
                   ),
                 ),
                 if (!isHot)
@@ -1105,7 +1368,9 @@ class _HomePageState extends State<HomePage> {
                       padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                       child: Text(
                         '返回热门',
-                        style: AppText.headline.copyWith(color: AppColors.forest),
+                        style: AppText.headline.copyWith(
+                          color: AppColors.forest,
+                        ),
                       ),
                     ),
                   ),
@@ -1114,7 +1379,10 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         // 没搜到轨迹也能先看目的地未来 7 天天气
-        if (!isHot) SliverToBoxAdapter(child: DestinationWeatherCard(keyword: _lastKeyword)),
+        if (!isHot)
+          SliverToBoxAdapter(
+            child: DestinationWeatherCard(keyword: _lastKeyword),
+          ),
         SliverFillRemaining(
           hasScrollBody: false,
           child: IosStateView(
@@ -1128,6 +1396,8 @@ class _HomePageState extends State<HomePage> {
 
     final isHot = _lastKeyword == '$_city$_defaultKeyword';
     final note = isHot ? (_cityConfirmed ? '$_city热门' : '热门轨迹') : '搜索结果';
+    final filter = _filter;
+    final visible = filter.apply(list, keepSiteOrder: !isHot);
     return [
       if (_offlineMode)
         SliverToBoxAdapter(
@@ -1141,73 +1411,125 @@ class _HomePageState extends State<HomePage> {
           key: ValueKey('note-$note'),
           offset: 8,
           child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
-          child: Row(
-            children: [
-              const AlpineRidgeGlyph(size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  note,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.title.copyWith(letterSpacing: 0.2, color: AppColors.ink),
-                ),
-              ),
-              if (!isHot)
-                AppPressable(
-                  onTap: () => _runSearch(keyword: '$_city$_defaultKeyword'),
-                  semanticLabel: '返回热门',
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                    child: Text(
-                      '返回热门',
-                      style: AppText.headline.copyWith(color: AppColors.forest),
+            padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
+            child: Row(
+              children: [
+                const AlpineRidgeGlyph(size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    note,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.title.copyWith(
+                      letterSpacing: 0.2,
+                      color: AppColors.ink,
                     ),
                   ),
-                )
-              else
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: AppColors.forest.withValues(alpha: 0.09),
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                    border: Border.all(color: AppColors.forest.withValues(alpha: 0.16)),
-                  ),
-                  child: Text(
-                    '共 ${list.length}${_hasMore ? '+' : ''} 条',
-                    style: AppText.label.copyWith(color: AppColors.forest, letterSpacing: 0.1),
-                  ),
                 ),
-            ],
-          ),
+                if (!isHot)
+                  AppPressable(
+                    onTap: () => _runSearch(keyword: '$_city$_defaultKeyword'),
+                    semanticLabel: '返回热门',
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: Text(
+                        '返回热门',
+                        style: AppText.headline.copyWith(
+                          color: AppColors.forest,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.forest.withValues(alpha: 0.09),
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      border: Border.all(
+                        color: AppColors.forest.withValues(alpha: 0.16),
+                      ),
+                    ),
+                    child: Text(
+                      filter.hasFilter
+                          ? '筛出 ${visible.length} 条'
+                          : '共 ${list.length}${_hasMore ? '+' : ''} 条',
+                      style: AppText.label.copyWith(
+                        color: AppColors.forest,
+                        letterSpacing: 0.1,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
+      SliverToBoxAdapter(child: _buildFilterBar()),
       if (!isHot)
         SliverToBoxAdapter(
           child: DestinationWeatherCard(keyword: _lastKeyword),
         ),
-      SliverPadding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        sliver: SliverList.separated(
-          itemCount: list.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
-          itemBuilder: (_, i) {
-            final item = list[i];
-            return FadeSlideIn(
-              key: ValueKey('card-${item.href}'),
-              delay: i < 6 ? Duration(milliseconds: 45 * i) : Duration.zero,
-              offset: 12,
-              // 卡片独立成层，滚动时避免整列表重绘
-              child: RepaintBoundary(
-                child: TrackCard(item: item, onTap: () => _openDetail(item)),
-              ),
-            );
-          },
+      if (visible.isEmpty)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 26, 24, 18),
+            child: Column(
+              children: [
+                const Icon(
+                  AppIcons.search,
+                  size: 34,
+                  color: AppColors.mossSoft,
+                ),
+                const SizedBox(height: 10),
+                const Text('没有符合筛选条件的轨迹', style: AppText.headline),
+                const SizedBox(height: 4),
+                Text(
+                  _hasMore ? '放宽条件，或加载更多结果再看看' : '放宽距离、用时或强度条件再试试',
+                  textAlign: TextAlign.center,
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: _resetFilter,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    '清空筛选',
+                    style: AppText.label.copyWith(color: AppColors.forest),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        )
+      else
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverList.separated(
+            itemCount: visible.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (_, i) {
+              final item = visible[i];
+              return FadeSlideIn(
+                key: ValueKey('card-${item.href}'),
+                delay: i < 6 ? Duration(milliseconds: 45 * i) : Duration.zero,
+                offset: 12,
+                // 卡片独立成层，滚动时避免整列表重绘
+                child: RepaintBoundary(
+                  child: TrackCard(item: item, onTap: () => _openDetail(item)),
+                ),
+              );
+            },
+          ),
         ),
-      ),
       SliverToBoxAdapter(
         child: Padding(
           padding: EdgeInsets.fromLTRB(
@@ -1220,29 +1542,34 @@ class _HomePageState extends State<HomePage> {
             child: !_hasMore
                 ? const SizedBox(height: 4)
                 : (_loadingMore
-                    ? const AlpineLoader(size: 20)
-                    : (_loadMoreError != null
-                        ? Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                _loadMoreError!.message,
-                                textAlign: TextAlign.center,
-                                style: AppText.bodySmall.copyWith(color: AppColors.danger),
-                              ),
-                              if (_loadMoreError!.canRetry) ...[
-                                const SizedBox(height: 4),
-                                TextButton(
-                                  onPressed: _loadMore,
-                                  child: const Text('重试', style: AppText.body),
-                                ),
-                              ],
-                            ],
-                          )
-                        : TextButton(
-                            onPressed: _loadMore,
-                            child: const Text('加载更多', style: AppText.body),
-                          ))),
+                      ? const AlpineLoader(size: 20)
+                      : (_loadMoreError != null
+                            ? Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _loadMoreError!.message,
+                                    textAlign: TextAlign.center,
+                                    style: AppText.bodySmall.copyWith(
+                                      color: AppColors.danger,
+                                    ),
+                                  ),
+                                  if (_loadMoreError!.canRetry) ...[
+                                    const SizedBox(height: 4),
+                                    TextButton(
+                                      onPressed: _loadMore,
+                                      child: const Text(
+                                        '重试',
+                                        style: AppText.body,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              )
+                            : TextButton(
+                                onPressed: _loadMore,
+                                child: const Text('加载更多', style: AppText.body),
+                              ))),
           ),
         ),
       ),
@@ -1256,14 +1583,17 @@ class _HomePageState extends State<HomePage> {
       if (DetailCache.isCached(s.href)) map[s.href] = s;
     }
     for (final p in OfflineManager.packs.value) {
-      if (DetailCache.isCached(p.href)) map.putIfAbsent(p.href, () => p.summary);
+      if (DetailCache.isCached(p.href))
+        map.putIfAbsent(p.href, () => p.summary);
     }
     return map.values.toList();
   }
 
   void _retryAfterOffline() {
     AppHaptics.light();
-    final kw = _lastKeyword.isNotEmpty ? _lastKeyword : '$_city$_defaultKeyword';
+    final kw = _lastKeyword.isNotEmpty
+        ? _lastKeyword
+        : '$_city$_defaultKeyword';
     _runSearch(keyword: kw);
   }
 
@@ -1290,7 +1620,10 @@ class _HomePageState extends State<HomePage> {
                     '离线可用 · ${items.length} 条',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.title.copyWith(letterSpacing: 0.2, color: AppColors.ink),
+                    style: AppText.title.copyWith(
+                      letterSpacing: 0.2,
+                      color: AppColors.ink,
+                    ),
                   ),
                 ),
               ],
@@ -1356,12 +1689,18 @@ class _HomeSearchField extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         hintText: hint,
         hintStyle: AppText.body.copyWith(color: AppColors.inkTertiary),
-        prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 38,
+          minHeight: 38,
+        ),
         prefixIcon: const Padding(
           padding: EdgeInsets.only(left: 10, right: 6),
           child: Icon(AppIcons.search, size: 19, color: AppColors.forest),
         ),
-        suffixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+        suffixIconConstraints: const BoxConstraints(
+          minWidth: 34,
+          minHeight: 34,
+        ),
         suffixIcon: ValueListenableBuilder<TextEditingValue>(
           valueListenable: controller,
           builder: (_, value, __) {
@@ -1377,7 +1716,11 @@ class _HomeSearchField extends StatelessWidget {
                   semanticLabel: '清空搜索',
                   child: const Padding(
                     padding: EdgeInsets.all(7),
-                    child: Icon(AppIcons.close, size: 16, color: AppColors.inkTertiary),
+                    child: Icon(
+                      AppIcons.close,
+                      size: 16,
+                      color: AppColors.inkTertiary,
+                    ),
                   ),
                 ),
               ),
@@ -1401,7 +1744,10 @@ class _OfflineBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.forest.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.forest.withValues(alpha: 0.16), width: 1),
+        border: Border.all(
+          color: AppColors.forest.withValues(alpha: 0.16),
+          width: 1,
+        ),
       ),
       child: Row(
         children: [
@@ -1491,7 +1837,11 @@ class _QuickAction extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppText.headline.copyWith(color: AppColors.ink, letterSpacing: 0.1, height: 1.15),
+              style: AppText.headline.copyWith(
+                color: AppColors.ink,
+                letterSpacing: 0.1,
+                height: 1.15,
+              ),
             ),
             const SizedBox(height: 3),
             FittedBox(
@@ -1500,9 +1850,72 @@ class _QuickAction extends StatelessWidget {
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: AppText.caption.copyWith(color: AppColors.inkSub, height: 1.15),
+                style: AppText.caption.copyWith(
+                  color: AppColors.inkSub,
+                  height: 1.15,
+                ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 首页筛选 / 排序胶囊按钮。
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({
+    required this.label,
+    this.active = false,
+    this.icon,
+    this.showArrow = true,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final IconData? icon;
+  final bool showArrow;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = active ? AppColors.snow : AppColors.inkSub;
+    return AppPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      pressedScale: 0.95,
+      semanticLabel: label,
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        decoration: BoxDecoration(
+          color: active ? AppColors.forest : AppColors.surface,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(
+            color: active ? AppColors.forest : AppColors.lineSoft,
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 4),
+            ],
+            Text(label, style: AppText.label.copyWith(color: fg, height: 1.2)),
+            if (showArrow) ...[
+              const SizedBox(width: 1),
+              Icon(
+                AppIcons.expandMore,
+                size: 15,
+                color: active
+                    ? AppColors.snow.withValues(alpha: 0.85)
+                    : AppColors.inkTertiary,
+              ),
+            ],
           ],
         ),
       ),

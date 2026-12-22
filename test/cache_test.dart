@@ -21,10 +21,14 @@ class _FakeEngine implements BuluDataSource {
   bool lastFetchMarkers = false;
   bool lastFetchImages = false;
   TrackDetail? nextDetail;
-  TrackExtrasResult Function(bool fetchMarkers, bool fetchImages)? extrasBuilder;
+  TrackExtrasResult Function(bool fetchMarkers, bool fetchImages)?
+  extrasBuilder;
 
   @override
   String get modeLabel => 'fake';
+
+  @override
+  bool get requiresLogin => true;
 
   @override
   Widget? buildOffscreenHost() => null;
@@ -41,27 +45,28 @@ class _FakeEngine implements BuluDataSource {
     extrasCalls++;
     lastFetchMarkers = fetchMarkers;
     lastFetchImages = fetchImages;
-    return extrasBuilder?.call(fetchMarkers, fetchImages) ?? const TrackExtrasResult();
+    return extrasBuilder?.call(fetchMarkers, fetchImages) ??
+        const TrackExtrasResult();
   }
 
   @override
   Future<SearchOutcome> search(String keyword, {int page = 1}) async {
     searchCalls++;
-    return SearchOutcome.ok(
-      [
-        TrackSummary(
-          href: '/track/t-$keyword-$page.htm',
-          title: keyword,
-          typeLabel: '步行',
-          cleanTitle: '$keyword 轨迹',
-        ),
-      ],
-      hasMore: true,
-    );
+    return SearchOutcome.ok([
+      TrackSummary(
+        href: '/track/t-$keyword-$page.htm',
+        title: keyword,
+        typeLabel: '步行',
+        cleanTitle: '$keyword 轨迹',
+      ),
+    ], hasMore: true);
   }
 
   @override
-  Future<TrackFetchResult> fetchTrack(TrackSummary summary, {bool forceRefresh = false}) async {
+  Future<TrackFetchResult> fetchTrack(
+    TrackSummary summary, {
+    bool forceRefresh = false,
+  }) async {
     detailCalls++;
     return TrackFetchResult.ok(
       nextDetail ??
@@ -80,7 +85,11 @@ class _FakeEngine implements BuluDataSource {
   }
 
   @override
-  Future<NearbyOutcome> fetchNearby(double lat, double lng, {int page = 1}) async {
+  Future<NearbyOutcome> fetchNearby(
+    double lat,
+    double lng, {
+    int page = 1,
+  }) async {
     nearbyCalls++;
     return const NearbyOutcome.ok([], hasMore: false);
   }
@@ -94,25 +103,32 @@ class _FakeEngine implements BuluDataSource {
     double lng, {
     int page = 1,
     bool Function()? isStale,
-  }) =>
-      fetchNearby(lat, lng, page: page);
+  }) => fetchNearby(lat, lng, page: page);
 
   @override
   Future<bool> fetchNearbyPaths(
     List<String> ids, {
     required void Function(Map<String, List<List<TrackPoint>>?> paths) onPaths,
     bool Function()? isStale,
-  }) async =>
-      false;
+  }) async => false;
+
+  @override
+  Future<RouteCommentsOutcome> fetchRouteComments(
+    String routeId, {
+    int page = 1,
+    int pageSize = 3,
+  }) async => const RouteCommentsOutcome.ok([], hasMore: false);
 
   @override
   Future<AuthStatus> checkLogin() async => const AuthStatus(loggedIn: false);
 
   @override
-  Future<AuthStatus> checkLoginFast() async => const AuthStatus(loggedIn: false);
+  Future<AuthStatus> checkLoginFast() async =>
+      const AuthStatus(loggedIn: false);
 
   @override
-  Future<LoginLaunch> openLogin() async => const LoginLaunch(LoginKind.inAppWebView);
+  Future<LoginLaunch> openLogin() async =>
+      const LoginLaunch(LoginKind.inAppWebView);
 
   @override
   Future<LoginResult> login(String username, String password) async =>
@@ -137,7 +153,9 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     DetailCache.clearMemory();
-    FileJsonStore.debugRootPath = Directory.systemTemp.createTempSync('rb_cache_test_').path;
+    FileJsonStore.debugRootPath = Directory.systemTemp
+        .createTempSync('rb_cache_test_')
+        .path;
     DetailCache.debugRootPath = FileJsonStore.debugRootPath;
     SearchCache.resetForTest();
     NearbyCache.resetForTest();
@@ -146,9 +164,16 @@ void main() {
 
   test('错误清洗：加密空壳/HTML/乱码转成可读中文，正常中文保留', () {
     expect(sanitizeError("%>''"), '登录状态已失效，请重新登录');
-    expect(sanitizeError('<html><body>502 Bad Gateway</body></html>'), '操作失败，请稍后重试');
-    expect(sanitizeError('TypeError: Cannot read properties of undefined (reading "x")'),
-        '操作失败，请稍后重试');
+    expect(
+      sanitizeError('<html><body>502 Bad Gateway</body></html>'),
+      '操作失败，请稍后重试',
+    );
+    expect(
+      sanitizeError(
+        'TypeError: Cannot read properties of undefined (reading "x")',
+      ),
+      '操作失败，请稍后重试',
+    );
     expect(sanitizeError('该轨迹已设为私有'), '该轨迹已设为私有');
     expect(sanitizeError('操作超时', fallback: '默认'), '操作超时');
     expect(sanitizeError('', fallback: '默认'), '默认');
@@ -197,8 +222,19 @@ void main() {
       title: '测试轨迹',
       segments: [
         [
-          TrackPoint(lat: 30.5, lng: 114.4, ele: 100.4, timeMs: base, speed: 1.234),
-          TrackPoint(lat: 30.501, lng: 114.401, ele: 110.6, timeMs: base + 60000),
+          TrackPoint(
+            lat: 30.5,
+            lng: 114.4,
+            ele: 100.4,
+            timeMs: base,
+            speed: 1.234,
+          ),
+          TrackPoint(
+            lat: 30.501,
+            lng: 114.401,
+            ele: 110.6,
+            timeMs: base + 60000,
+          ),
         ],
       ],
       markers: const [
@@ -330,13 +366,13 @@ void main() {
 
     // 第一次补拉：标注点成功、相册失败
     fake.extrasBuilder = (m, i) => const TrackExtrasResult(
-          markers: [TrackMarker(lat: 30.5, lng: 114.4, name: '观景台')],
-          markersOk: true,
-          imagesOk: false,
-          requestedMarkers: true,
-          requestedImages: true,
-          error: '相册加载失败，下次进入会自动重试',
-        );
+      markers: [TrackMarker(lat: 30.5, lng: 114.4, name: '观景台')],
+      markersOk: true,
+      imagesOk: false,
+      requestedMarkers: true,
+      requestedImages: true,
+      error: '相册加载失败，下次进入会自动重试',
+    );
     final step1 = await engine.fetchTrackExtras(summary);
     expect(fake.lastFetchMarkers, isTrue);
     expect(fake.lastFetchImages, isTrue);
@@ -346,10 +382,10 @@ void main() {
 
     // 第二次进入：只补拉失败的相册，不再请求已成功的标注点
     fake.extrasBuilder = (m, i) => const TrackExtrasResult(
-          images: ['https://img/1.jpg'],
-          imagesOk: true,
-          requestedImages: true,
-        );
+      images: ['https://img/1.jpg'],
+      imagesOk: true,
+      requestedImages: true,
+    );
     final step2 = await engine.fetchTrackExtras(summary);
     expect(fake.lastFetchMarkers, isFalse, reason: '已成功的标注点不应重复请求');
     expect(fake.lastFetchImages, isTrue);

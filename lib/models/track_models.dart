@@ -1,5 +1,239 @@
 import 'dart:math' as math;
 
+/// 两步路原生接口返回的轨迹 / 线路补充数据：难度、统计、互动与简介。
+class NativeTrackMeta {
+  const NativeTrackMeta({
+    this.difficultyName,
+    this.difficulty,
+    this.durationName,
+    this.durationSeconds,
+    this.distanceMeters,
+    this.climbMeters,
+    this.descentMeters,
+    this.minEle,
+    this.maxEle,
+    this.avgSpeedKmh,
+    this.pointCount,
+    this.markPointCount,
+    this.downloads,
+    this.likes,
+    this.comments,
+    this.collects,
+    this.completedCount,
+    this.author,
+    this.publishDate,
+    this.recordDate,
+    this.startPoint,
+    this.endPoint,
+    this.tags = const [],
+    this.description,
+    this.roadTypeName,
+    this.viewTypeName,
+    this.riskName,
+    this.suitableMonth,
+  });
+
+  final String? difficultyName;
+  final int? difficulty;
+  final String? durationName;
+  final int? durationSeconds;
+  final double? distanceMeters;
+  final double? climbMeters;
+  final double? descentMeters;
+  final double? minEle;
+  final double? maxEle;
+  final double? avgSpeedKmh;
+  final int? pointCount;
+  final int? markPointCount;
+  final int? downloads;
+  final int? likes;
+  final int? comments;
+  final int? collects;
+  final int? completedCount;
+  final String? author;
+  final String? publishDate;
+
+  /// 实际记录日期（yyyy-MM-dd）：优先 beginTime，回退 recordTime / 创建时间。
+  final String? recordDate;
+  final String? startPoint;
+  final String? endPoint;
+  final List<String> tags;
+  final String? description;
+  final String? roadTypeName;
+  final String? viewTypeName;
+  final String? riskName;
+  final String? suitableMonth;
+
+  Map<String, dynamic> toJson() => {
+    if (difficultyName != null) 'difficultyName': difficultyName,
+    if (difficulty != null) 'difficulty': difficulty,
+    if (durationName != null) 'durationName': durationName,
+    if (durationSeconds != null) 'durationSeconds': durationSeconds,
+    if (distanceMeters != null) 'distanceMeters': distanceMeters,
+    if (climbMeters != null) 'climbMeters': climbMeters,
+    if (descentMeters != null) 'descentMeters': descentMeters,
+    if (minEle != null) 'minEle': minEle,
+    if (maxEle != null) 'maxEle': maxEle,
+    if (avgSpeedKmh != null) 'avgSpeedKmh': avgSpeedKmh,
+    if (pointCount != null) 'pointCount': pointCount,
+    if (markPointCount != null) 'markPointCount': markPointCount,
+    if (downloads != null) 'downloads': downloads,
+    if (likes != null) 'likes': likes,
+    if (comments != null) 'comments': comments,
+    if (collects != null) 'collects': collects,
+    if (completedCount != null) 'completedCount': completedCount,
+    if (author != null) 'author': author,
+    if (publishDate != null) 'publishDate': publishDate,
+    if (recordDate != null) 'recordDate': recordDate,
+    if (startPoint != null) 'startPoint': startPoint,
+    if (endPoint != null) 'endPoint': endPoint,
+    if (tags.isNotEmpty) 'tags': tags,
+    if (description != null) 'description': description,
+    if (roadTypeName != null) 'roadTypeName': roadTypeName,
+    if (viewTypeName != null) 'viewTypeName': viewTypeName,
+    if (riskName != null) 'riskName': riskName,
+    if (suitableMonth != null) 'suitableMonth': suitableMonth,
+  };
+
+  factory NativeTrackMeta.fromJson(Map<String, dynamic> m) => NativeTrackMeta(
+    difficultyName: m['difficultyName']?.toString(),
+    difficulty: (m['difficulty'] as num?)?.toInt(),
+    durationName: m['durationName']?.toString(),
+    durationSeconds: (m['durationSeconds'] as num?)?.toInt(),
+    distanceMeters: (m['distanceMeters'] as num?)?.toDouble(),
+    climbMeters: (m['climbMeters'] as num?)?.toDouble(),
+    descentMeters: (m['descentMeters'] as num?)?.toDouble(),
+    minEle: (m['minEle'] as num?)?.toDouble(),
+    maxEle: (m['maxEle'] as num?)?.toDouble(),
+    avgSpeedKmh: (m['avgSpeedKmh'] as num?)?.toDouble(),
+    pointCount: (m['pointCount'] as num?)?.toInt(),
+    markPointCount: (m['markPointCount'] as num?)?.toInt(),
+    downloads: (m['downloads'] as num?)?.toInt(),
+    likes: (m['likes'] as num?)?.toInt(),
+    comments: (m['comments'] as num?)?.toInt(),
+    collects: (m['collects'] as num?)?.toInt(),
+    completedCount: (m['completedCount'] as num?)?.toInt(),
+    author: m['author']?.toString(),
+    publishDate: m['publishDate']?.toString(),
+    recordDate: m['recordDate']?.toString(),
+    startPoint: m['startPoint']?.toString(),
+    endPoint: m['endPoint']?.toString(),
+    tags: [
+      for (final v in (m['tags'] as List?) ?? const [])
+        if (v.toString().trim().isNotEmpty) v.toString(),
+    ],
+    description: m['description']?.toString(),
+    roadTypeName: m['roadTypeName']?.toString(),
+    viewTypeName: m['viewTypeName']?.toString(),
+    riskName: m['riskName']?.toString(),
+    suitableMonth: m['suitableMonth']?.toString(),
+  );
+
+  /// 依次合并多份补充数据：后面的非空字段覆盖前面的同名字段。
+  static NativeTrackMeta merge(Iterable<NativeTrackMeta?> parts) {
+    String? difficultyName;
+    int? difficulty;
+    String? durationName;
+    int? durationSeconds;
+    double? distanceMeters;
+    double? climbMeters;
+    double? descentMeters;
+    double? minEle;
+    double? maxEle;
+    double? avgSpeedKmh;
+    int? pointCount;
+    int? markPointCount;
+    int? downloads;
+    int? likes;
+    int? comments;
+    int? collects;
+    int? completedCount;
+    String? author;
+    String? publishDate;
+    String? recordDate;
+    String? startPoint;
+    String? endPoint;
+    List<String> tags = const [];
+    String? description;
+    String? roadTypeName;
+    String? viewTypeName;
+    String? riskName;
+    String? suitableMonth;
+    for (final p in parts) {
+      if (p == null) continue;
+      difficultyName = p.difficultyName ?? difficultyName;
+      difficulty = p.difficulty ?? difficulty;
+      durationName = p.durationName ?? durationName;
+      durationSeconds = p.durationSeconds ?? durationSeconds;
+      distanceMeters = p.distanceMeters ?? distanceMeters;
+      climbMeters = p.climbMeters ?? climbMeters;
+      descentMeters = p.descentMeters ?? descentMeters;
+      minEle = p.minEle ?? minEle;
+      maxEle = p.maxEle ?? maxEle;
+      avgSpeedKmh = p.avgSpeedKmh ?? avgSpeedKmh;
+      pointCount = p.pointCount ?? pointCount;
+      markPointCount = p.markPointCount ?? markPointCount;
+      downloads = p.downloads ?? downloads;
+      likes = p.likes ?? likes;
+      comments = p.comments ?? comments;
+      collects = p.collects ?? collects;
+      completedCount = p.completedCount ?? completedCount;
+      author = p.author ?? author;
+      publishDate = p.publishDate ?? publishDate;
+      recordDate = p.recordDate ?? recordDate;
+      startPoint = p.startPoint ?? startPoint;
+      endPoint = p.endPoint ?? endPoint;
+      if (p.tags.isNotEmpty) tags = p.tags;
+      description = p.description ?? description;
+      roadTypeName = p.roadTypeName ?? roadTypeName;
+      viewTypeName = p.viewTypeName ?? viewTypeName;
+      riskName = p.riskName ?? riskName;
+      suitableMonth = p.suitableMonth ?? suitableMonth;
+    }
+    return NativeTrackMeta(
+      difficultyName: difficultyName,
+      difficulty: difficulty,
+      durationName: durationName,
+      durationSeconds: durationSeconds,
+      distanceMeters: distanceMeters,
+      climbMeters: climbMeters,
+      descentMeters: descentMeters,
+      minEle: minEle,
+      maxEle: maxEle,
+      avgSpeedKmh: avgSpeedKmh,
+      pointCount: pointCount,
+      markPointCount: markPointCount,
+      downloads: downloads,
+      likes: likes,
+      comments: comments,
+      collects: collects,
+      completedCount: completedCount,
+      author: author,
+      publishDate: publishDate,
+      recordDate: recordDate,
+      startPoint: startPoint,
+      endPoint: endPoint,
+      tags: tags,
+      description: description,
+      roadTypeName: roadTypeName,
+      viewTypeName: viewTypeName,
+      riskName: riskName,
+      suitableMonth: suitableMonth,
+    );
+  }
+}
+
+/// 没有官方难度评级时，按距离和累计爬升推导的强度参考。
+String? intensityLabelOf({double? distanceKm, double? ascentMeters}) {
+  if (distanceKm == null && ascentMeters == null) return null;
+  final km = distanceKm ?? 0;
+  final climb = ascentMeters ?? 0;
+  if (km >= 25 || climb >= 1500) return '挑战';
+  if (km >= 15 || climb >= 800) return '进阶';
+  if (km >= 8 || climb >= 300) return '适中';
+  return '入门';
+}
+
 /// 搜索结果里的一条轨迹（来自两步路搜索页 DOM 的启发式解析）。
 class TrackSummary {
   const TrackSummary({
@@ -18,6 +252,8 @@ class TrackSummary {
     this.downloads,
     this.collects,
     this.publishDate,
+    this.routeId,
+    this.meta,
   });
 
   /// 两步路站内相对路径，例如 /track/t-xxxx.htm
@@ -46,48 +282,81 @@ class TrackSummary {
   /// 轨迹发布日期（yyyy-MM-dd），从列表标题里的日期提取。
   final String? publishDate;
 
+  /// 两步路线路编号（仅线路详情/附近线路带），用于拉取线路路评。
+  final String? routeId;
+
+  /// 线路编号：优先显式字段，其次从 `/route/detail?id=` 链接解析。
+  String? get resolvedRouteId {
+    final id = (routeId ?? '').trim();
+    if (id.isNotEmpty) return id;
+    final url = href.startsWith('http') ? href : 'https://www.2bulu.com$href';
+    final uri = Uri.tryParse(url);
+    if (uri == null) return null;
+    if (!RegExp(
+      r'^/(?:mc/)?route/detail/?$',
+      caseSensitive: false,
+    ).hasMatch(uri.path)) {
+      return null;
+    }
+    final rid =
+        (uri.queryParameters['id'] ?? uri.queryParameters['routeId'] ?? '')
+            .trim();
+    return rid.isEmpty ? null : rid;
+  }
+
+  /// 两步路原生接口的补充数据（难度、下降、点数、互动、简介等）。
+  final NativeTrackMeta? meta;
+
   /// 本地缓存用的序列化（弱网下首页秒开）。
   Map<String, dynamic> toJson() => {
-        'href': href,
-        'title': title,
-        'typeLabel': typeLabel,
-        'cleanTitle': cleanTitle,
-        'official': official,
-        'author': author,
-        'region': region,
-        'thumb': thumb,
-        'distanceKm': distanceKm,
-        'ascentMeters': ascentMeters,
-        'maxEle': maxEle,
-        'likes': likes,
-        'downloads': downloads,
-        'collects': collects,
-        'publishDate': publishDate,
-      };
+    'href': href,
+    'title': title,
+    'typeLabel': typeLabel,
+    'cleanTitle': cleanTitle,
+    'official': official,
+    'author': author,
+    'region': region,
+    'thumb': thumb,
+    'distanceKm': distanceKm,
+    'ascentMeters': ascentMeters,
+    'maxEle': maxEle,
+    'likes': likes,
+    'downloads': downloads,
+    'collects': collects,
+    'publishDate': publishDate,
+    if (routeId != null) 'routeId': routeId,
+    if (meta != null) 'meta': meta!.toJson(),
+  };
 
   factory TrackSummary.fromJson(Map<String, dynamic> m) => TrackSummary(
-        href: (m['href'] ?? '').toString(),
-        title: (m['title'] ?? '').toString(),
-        typeLabel: (m['typeLabel'] ?? '轨迹').toString(),
-        cleanTitle: (m['cleanTitle'] ?? m['title'] ?? '').toString(),
-        official: m['official'] == true,
-        author: cleanAuthor(m['author']?.toString()),
-        region: m['region']?.toString(),
-        thumb: m['thumb']?.toString(),
-        distanceKm: (m['distanceKm'] as num?)?.toDouble(),
-        ascentMeters: (m['ascentMeters'] as num?)?.toDouble(),
-        maxEle: (m['maxEle'] as num?)?.toDouble(),
-        likes: (m['likes'] as num?)?.toInt(),
-        downloads: (m['downloads'] as num?)?.toInt(),
-        collects: (m['collects'] as num?)?.toInt(),
-        publishDate: m['publishDate']?.toString(),
-      );
+    href: (m['href'] ?? '').toString(),
+    title: (m['title'] ?? '').toString(),
+    typeLabel: (m['typeLabel'] ?? '轨迹').toString(),
+    cleanTitle: (m['cleanTitle'] ?? m['title'] ?? '').toString(),
+    official: m['official'] == true,
+    author: cleanAuthor(m['author']?.toString()),
+    region: m['region']?.toString(),
+    thumb: m['thumb']?.toString(),
+    distanceKm: (m['distanceKm'] as num?)?.toDouble(),
+    ascentMeters: (m['ascentMeters'] as num?)?.toDouble(),
+    maxEle: (m['maxEle'] as num?)?.toDouble(),
+    likes: (m['likes'] as num?)?.toInt(),
+    downloads: (m['downloads'] as num?)?.toInt(),
+    collects: (m['collects'] as num?)?.toInt(),
+    publishDate: m['publishDate']?.toString(),
+    routeId: m['routeId']?.toString(),
+    meta: m['meta'] is Map
+        ? NativeTrackMeta.fromJson(Map<String, dynamic>.from(m['meta'] as Map))
+        : null,
+  );
 
   // 解析列表卡片文案用的正则：预编译复用，避免每条结果重复构造
   static final RegExp _reType = RegExp(r'^【(.+?)】');
   static final RegExp _reKm = RegExp(r'([\d.]+)\s*km', caseSensitive: false);
   static final RegExp _reAuthor = RegExp(r'by\s+(.+)');
-  static final RegExp _reAuthorTail = RegExp(r'\s*20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}.*$');
+  static final RegExp _reAuthorTail = RegExp(
+    r'\s*20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}.*$',
+  );
 
   // 站点标题常把时间和名称粘在一起：“2025-11-09 10:46武汉之巅徒步”“2019-09-06 15:19:50Palo Alto到Los Altos”
   static final RegExp _reTitleDateTime = RegExp(
@@ -123,13 +392,16 @@ class TrackSummary {
     final a = raw.split('\n').first.replaceFirst(_reAuthorTail, '').trim();
     return a.isEmpty ? null : a;
   }
+
   static final RegExp _reMobileRegion = RegExp(r'^(.+?)\s+点赞\s+\d+\s+下载\s+\d+');
   static final RegExp _reLikes = RegExp(r'赞\((\d+)\)');
   static final RegExp _reDownloads = RegExp(r'下载\((\d+)\)');
   static final RegExp _reCollects = RegExp(r'收藏\((\d+)\)');
   static final RegExp _reMobileLikes = RegExp(r'点赞\s+(\d+)');
   static final RegExp _reMobileDownloads = RegExp(r'下载\s+(\d+)');
-  static final RegExp _reDate = RegExp(r'(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})');
+  static final RegExp _reDate = RegExp(
+    r'(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})',
+  );
   static final RegExp _reRawPub = RegExp(r'^20\d{2}-\d{2}-\d{2}$');
 
   static TrackSummary fromRaw(Map<String, dynamic> raw) {
@@ -247,12 +519,12 @@ class TrackPoint {
   List<num?> toCompact() => [lat, lng, ele, timeMs, speed];
 
   static TrackPoint fromCompact(List<dynamic> a) => TrackPoint(
-        lat: (a[0] as num).toDouble(),
-        lng: (a[1] as num).toDouble(),
-        ele: a.length > 2 ? (a[2] as num?)?.toDouble() : null,
-        timeMs: a.length > 3 ? (a[3] as num?)?.toInt() : null,
-        speed: a.length > 4 ? (a[4] as num?)?.toDouble() : null,
-      );
+    lat: (a[0] as num).toDouble(),
+    lng: (a[1] as num).toDouble(),
+    ele: a.length > 2 ? (a[2] as num?)?.toDouble() : null,
+    timeMs: a.length > 3 ? (a[3] as num?)?.toInt() : null,
+    speed: a.length > 4 ? (a[4] as num?)?.toDouble() : null,
+  );
 }
 
 class TrackMarker {
@@ -262,6 +534,7 @@ class TrackMarker {
     required this.name,
     this.desc,
     this.ele,
+    this.photos = const [],
   });
 
   final double lat;
@@ -269,6 +542,9 @@ class TrackMarker {
   final String name;
   final String? desc;
   final double? ele;
+
+  /// 标注点自带的照片（KML 描述中的图片）。
+  final List<String> photos;
 }
 
 /// 一条轨迹的完整数据：分段坐标 + 标注点 + 由坐标推导出的统计信息。
@@ -281,6 +557,7 @@ class TrackDetail {
     this.images = const [],
     this.markersLoaded = true,
     this.imagesLoaded = true,
+    this.meta,
   }) {
     _computeStats();
   }
@@ -294,6 +571,9 @@ class TrackDetail {
 
   /// 轨迹相册图片（轨迹详情页提取），用于图片展示区。
   final List<String> images;
+
+  /// 两步路原生接口补充数据（难度、统计、互动、简介）。
+  final NativeTrackMeta? meta;
 
   /// 标注点 / 相册是否已成功加载：失败或尚未加载时为 false，
   /// 下次进入只补拉失败的模块，避免坏数据被缓存永久固化。
@@ -312,6 +592,21 @@ class TrackDetail {
       images: images,
       markersLoaded: markersLoaded,
       imagesLoaded: imagesLoaded,
+      meta: meta,
+    );
+  }
+
+  /// 只更新原生补充数据，轨迹点与统计保持不变。
+  TrackDetail copyWithMeta(NativeTrackMeta? meta) {
+    return TrackDetail(
+      trackId: trackId,
+      title: title,
+      segments: segments,
+      markers: markers,
+      images: images,
+      markersLoaded: markersLoaded,
+      imagesLoaded: imagesLoaded,
+      meta: meta ?? this.meta,
     );
   }
 
@@ -330,6 +625,7 @@ class TrackDetail {
       images: images ?? this.images,
       markersLoaded: markersLoaded ?? this.markersLoaded,
       imagesLoaded: imagesLoaded ?? this.imagesLoaded,
+      meta: meta,
     );
   }
 
@@ -375,15 +671,21 @@ class TrackDetail {
           if (maxEle == null || ele > maxEle!) maxEle = ele;
         }
         if (p.timeMs != null) {
-          if (startTimeMs == null || p.timeMs! < startTimeMs!) startTimeMs = p.timeMs;
+          if (startTimeMs == null || p.timeMs! < startTimeMs!)
+            startTimeMs = p.timeMs;
           if (endTimeMs == null || p.timeMs! > endTimeMs!) endTimeMs = p.timeMs;
         }
         if (prevLat != null && prevLng != null) {
           final dLat = rad(lat - prevLat);
           final dLng = rad(lng - prevLng);
-          final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-              math.cos(rad(prevLat)) * math.cos(rad(lat)) * math.sin(dLng / 2) * math.sin(dLng / 2);
-          distanceMeters += 2 * earthRadius * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+          final a =
+              math.sin(dLat / 2) * math.sin(dLat / 2) +
+              math.cos(rad(prevLat)) *
+                  math.cos(rad(lat)) *
+                  math.sin(dLng / 2) *
+                  math.sin(dLng / 2);
+          distanceMeters +=
+              2 * earthRadius * math.atan2(math.sqrt(a), math.sqrt(1 - a));
 
           if (ele != null && prevEle != null) {
             final diff = ele - prevEle;
@@ -408,8 +710,9 @@ class TrackDetail {
   ///
   /// 只计算一次：列表身份稳定，供 Expando 缓存（累计距离等）复用，避免每次
   /// build / 拖动都重建并分配几千个对象。
-  late final List<TrackPoint> flatPoints =
-      List<TrackPoint>.unmodifiable([for (final s in segments) ...s]);
+  late final List<TrackPoint> flatPoints = List<TrackPoint>.unmodifiable([
+    for (final s in segments) ...s,
+  ]);
 
   /// 依赖轨迹中的时间戳是否可用
   bool get hasTime => duration != null;
@@ -417,35 +720,37 @@ class TrackDetail {
   /// 紧凑序列化，用于本地缓存（坐标只保留 6 位小数，足够 0.1m 精度）。
   /// 用数值取整代替 toStringAsFixed + double.parse，避免逐点字符串分配。
   Map<String, dynamic> toJson() => {
-        'trackId': trackId,
-        'title': title,
-        'segments': [
-          for (final seg in segments)
+    'trackId': trackId,
+    'title': title,
+    'segments': [
+      for (final seg in segments)
+        [
+          for (final p in seg)
             [
-              for (final p in seg)
-                [
-                  (p.lat * 1000000).roundToDouble() / 1000000,
-                  (p.lng * 1000000).roundToDouble() / 1000000,
-                  p.ele == null ? null : (p.ele! * 10).roundToDouble() / 10,
-                  p.timeMs,
-                  p.speed == null ? null : (p.speed! * 100).roundToDouble() / 100,
-                ],
+              (p.lat * 1000000).roundToDouble() / 1000000,
+              (p.lng * 1000000).roundToDouble() / 1000000,
+              p.ele == null ? null : (p.ele! * 10).roundToDouble() / 10,
+              p.timeMs,
+              p.speed == null ? null : (p.speed! * 100).roundToDouble() / 100,
             ],
         ],
-        'markers': [
-          for (final m in markers)
-            {
-              'lat': m.lat,
-              'lng': m.lng,
-              'name': m.name,
-              if (m.desc != null) 'desc': m.desc,
-              if (m.ele != null) 'ele': m.ele,
-            },
-        ],
-        'images': images,
-        'markersLoaded': markersLoaded,
-        'imagesLoaded': imagesLoaded,
-      };
+    ],
+    'markers': [
+      for (final m in markers)
+        {
+          'lat': m.lat,
+          'lng': m.lng,
+          'name': m.name,
+          if (m.desc != null) 'desc': m.desc,
+          if (m.ele != null) 'ele': m.ele,
+          if (m.photos.isNotEmpty) 'photos': m.photos,
+        },
+    ],
+    'images': images,
+    'markersLoaded': markersLoaded,
+    'imagesLoaded': imagesLoaded,
+    if (meta != null) 'meta': meta!.toJson(),
+  };
 
   static TrackDetail fromJson(Map<String, dynamic> m) {
     final segments = <List<TrackPoint>>[];
@@ -457,13 +762,15 @@ class TrackDetail {
         final lat = (raw[0] as num?)?.toDouble();
         final lng = (raw[1] as num?)?.toDouble();
         if (lat == null || lng == null) continue;
-        seg.add(TrackPoint(
-          lat: lat,
-          lng: lng,
-          ele: raw.length > 2 ? (raw[2] as num?)?.toDouble() : null,
-          timeMs: raw.length > 3 ? (raw[3] as num?)?.toInt() : null,
-          speed: raw.length > 4 ? (raw[4] as num?)?.toDouble() : null,
-        ));
+        seg.add(
+          TrackPoint(
+            lat: lat,
+            lng: lng,
+            ele: raw.length > 2 ? (raw[2] as num?)?.toDouble() : null,
+            timeMs: raw.length > 3 ? (raw[3] as num?)?.toInt() : null,
+            speed: raw.length > 4 ? (raw[4] as num?)?.toDouble() : null,
+          ),
+        );
       }
       if (seg.isNotEmpty) segments.add(seg);
     }
@@ -473,13 +780,19 @@ class TrackDetail {
       final lat = (raw['lat'] as num?)?.toDouble();
       final lng = (raw['lng'] as num?)?.toDouble();
       if (lat == null || lng == null) continue;
-      markers.add(TrackMarker(
-        lat: lat,
-        lng: lng,
-        name: (raw['name'] ?? '标注点').toString(),
-        desc: raw['desc']?.toString(),
-        ele: (raw['ele'] as num?)?.toDouble(),
-      ));
+      markers.add(
+        TrackMarker(
+          lat: lat,
+          lng: lng,
+          name: (raw['name'] ?? '标注点').toString(),
+          desc: raw['desc']?.toString(),
+          ele: (raw['ele'] as num?)?.toDouble(),
+          photos: [
+            for (final v in (raw['photos'] as List?) ?? const [])
+              if (v.toString().trim().isNotEmpty) v.toString(),
+          ],
+        ),
+      );
     }
     final images = <String>[
       for (final v in (m['images'] as List?) ?? const []) v.toString(),
@@ -493,8 +806,17 @@ class TrackDetail {
       segments: segments,
       markers: markers,
       images: images,
-      markersLoaded: rawMarkersLoaded is bool ? rawMarkersLoaded : markers.isNotEmpty,
-      imagesLoaded: rawImagesLoaded is bool ? rawImagesLoaded : images.isNotEmpty,
+      markersLoaded: rawMarkersLoaded is bool
+          ? rawMarkersLoaded
+          : markers.isNotEmpty,
+      imagesLoaded: rawImagesLoaded is bool
+          ? rawImagesLoaded
+          : images.isNotEmpty,
+      meta: m['meta'] is Map
+          ? NativeTrackMeta.fromJson(
+              Map<String, dynamic>.from(m['meta'] as Map),
+            )
+          : null,
     );
   }
 }
@@ -528,7 +850,9 @@ class NearbyTrack {
   final TrackSummary? summary;
 
   /// 复用轨迹详情页：两步路的附近列表使用 track_detail.htm?trackId=... 形式的链接。
-  TrackSummary toSummary() => summary ?? TrackSummary(
+  TrackSummary toSummary() =>
+      summary ??
+      TrackSummary(
         href: '/track/track_detail.htm?trackId=$id',
         title: title,
         typeLabel: '轨迹',
@@ -541,11 +865,11 @@ class NearbyTrack {
 
 class NearbyOutcome {
   const NearbyOutcome.ok(this.items, {this.hasMore = false})
-      : error = null,
-        needLogin = false;
+    : error = null,
+      needLogin = false;
   const NearbyOutcome.error(this.error, {this.needLogin = false})
-      : items = const [],
-        hasMore = false;
+    : items = const [],
+      hasMore = false;
 
   final List<NearbyTrack> items;
   final String? error;
@@ -557,18 +881,14 @@ class NearbyOutcome {
 
 /// 数据引擎返回的结果：要么有 detail，要么有错误/需要登录标记。
 class TrackFetchResult {
-  const TrackFetchResult.ok(this.detail)
-      : error = null,
-        needLogin = false;
+  const TrackFetchResult.ok(this.detail) : error = null, needLogin = false;
 
-  const TrackFetchResult.error(this.error)
-      : detail = null,
-        needLogin = false;
+  const TrackFetchResult.error(this.error) : detail = null, needLogin = false;
 
   const TrackFetchResult.needLogin()
-      : detail = null,
-        error = null,
-        needLogin = true;
+    : detail = null,
+      error = null,
+      needLogin = true;
 
   final TrackDetail? detail;
   final String? error;
@@ -609,4 +929,45 @@ class TrackExtrasResult {
   final TrackDetail? detail;
 
   bool get anyRequested => requestedMarkers || requestedImages;
+}
+
+/// 两步路线路路评（只读）。
+class RouteComment {
+  const RouteComment({
+    required this.id,
+    required this.author,
+    required this.content,
+    this.date,
+    this.recommend = 0,
+    this.completed = false,
+    this.replies = 0,
+    this.useful = 0,
+  });
+
+  final int id;
+  final String author;
+  final String content;
+
+  /// 评论日期（yyyy-MM-dd）。
+  final String? date;
+
+  /// 1 表示推荐；其余值不展示推荐标记。
+  final int recommend;
+
+  /// 作者是否已走完该线路。
+  final bool completed;
+  final int replies;
+  final int useful;
+}
+
+class RouteCommentsOutcome {
+  const RouteCommentsOutcome.ok(this.items, {this.hasMore = false})
+    : error = null;
+  const RouteCommentsOutcome.error(this.error)
+    : items = const [],
+      hasMore = false;
+
+  final List<RouteComment> items;
+  final bool hasMore;
+  final String? error;
 }

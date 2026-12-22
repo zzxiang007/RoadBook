@@ -11,6 +11,9 @@ class DemoBuluEngine implements BuluDataSource {
   String get modeLabel => '演示数据（Web 预览）';
 
   @override
+  bool get requiresLogin => true;
+
+  @override
   Widget? buildOffscreenHost() => null;
 
   @override
@@ -21,15 +24,10 @@ class DemoBuluEngine implements BuluDataSource {
     TrackSummary summary, {
     bool fetchMarkers = true,
     bool fetchImages = true,
-  }) async =>
-      const TrackExtrasResult();
+  }) async => const TrackExtrasResult();
 
   static const _samples = <String, List<String>>{
-    '东湖': [
-      '东湖绿道环湖经典线（示例）',
-      '磨山楚天台登山环线（示例）',
-      '东湖七山连纵（示例）',
-    ],
+    '东湖': ['东湖绿道环湖经典线（示例）', '磨山楚天台登山环线（示例）', '东湖七山连纵（示例）'],
     '八分山': ['江夏八分山环线（示例）'],
   };
 
@@ -37,33 +35,35 @@ class DemoBuluEngine implements BuluDataSource {
   Future<SearchOutcome> search(String keyword, {int page = 1}) async {
     await Future<void>.delayed(const Duration(milliseconds: 600));
     final key = keyword.trim();
-    final titles = _samples[key] ??
-        [
-          '$key 徒步环线（示例）',
-          '$key 亲子轻量线（示例）',
-          '$key 全程穿越线（示例）',
-        ];
+    final titles =
+        _samples[key] ?? ['$key 徒步环线（示例）', '$key 亲子轻量线（示例）', '$key 全程穿越线（示例）'];
     final items = <TrackSummary>[];
     for (var i = 0; i < titles.length; i++) {
-      items.add(TrackSummary(
-        href: '/track/demo-$i.htm',
-        title: '【${i == 2 ? '骑行' : '步行'}】${i == 0 ? ' 官方 ' : ' '}${titles[i]}',
-        typeLabel: i == 2 ? '骑行' : '步行',
-        cleanTitle: titles[i],
-        official: i == 0,
-        author: ['山野行者', '江城徒步客', '东湖骑行队'][i % 3],
-        region: '武汉 - ${['武昌', '洪山', '江夏'][i % 3]}',
-        distanceKm: [12.6, 5.8, 32.4][i % 3],
-        likes: 120 + i * 37,
-        downloads: 860 + i * 210,
-        collects: 90 + i * 25,
-      ));
+      items.add(
+        TrackSummary(
+          href: '/track/demo-$i.htm',
+          title:
+              '【${i == 2 ? '骑行' : '步行'}】${i == 0 ? ' 官方 ' : ' '}${titles[i]}',
+          typeLabel: i == 2 ? '骑行' : '步行',
+          cleanTitle: titles[i],
+          official: i == 0,
+          author: ['山野行者', '江城徒步客', '东湖骑行队'][i % 3],
+          region: '武汉 - ${['武昌', '洪山', '江夏'][i % 3]}',
+          distanceKm: [12.6, 5.8, 32.4][i % 3],
+          likes: 120 + i * 37,
+          downloads: 860 + i * 210,
+          collects: 90 + i * 25,
+        ),
+      );
     }
     return SearchOutcome.ok(items);
   }
 
   @override
-  Future<TrackFetchResult> fetchTrack(TrackSummary summary, {bool forceRefresh = false}) async {
+  Future<TrackFetchResult> fetchTrack(
+    TrackSummary summary, {
+    bool forceRefresh = false,
+  }) async {
     await Future<void>.delayed(const Duration(milliseconds: 500));
     final seed = summary.href.hashCode;
     // 以武汉东湖磨山附近为中心，生成一条闭环轨迹
@@ -79,26 +79,50 @@ class DemoBuluEngine implements BuluDataSource {
       final rLng = 0.020 + 0.004 * math.cos(t + 0.4) + wobble * 0.004;
       final lat = centerLat + rLat * math.cos(t) * (1 + 0.08 * wobble);
       final lng = centerLng + rLng * math.sin(t);
-      final ele = 28 + 96 * math.pow((math.sin(t * 2.5) + 1) / 2, 1.6) +
+      final ele =
+          28 +
+          96 * math.pow((math.sin(t * 2.5) + 1) / 2, 1.6) +
           6 * math.sin(t * 13) +
           3 * math.sin(t * 31 + 1.0);
-      points.add(TrackPoint(
-        lat: lat,
-        lng: lng,
-        ele: ele.toDouble(),
-        timeMs: baseTime + (i * 156000 / 2).round(),
-        speed: 1.2 + 0.5 * math.sin(t * 5),
-      ));
+      points.add(
+        TrackPoint(
+          lat: lat,
+          lng: lng,
+          ele: ele.toDouble(),
+          timeMs: baseTime + (i * 156000 / 2).round(),
+          speed: 1.2 + 0.5 * math.sin(t * 5),
+        ),
+      );
     }
     final detail = TrackDetail(
       trackId: 'demo',
       title: summary.cleanTitle,
       segments: [points],
       markers: [
-        TrackMarker(lat: points.first.lat, lng: points.first.lng, name: '起点 · 湖光序曲', desc: '停车场与补给点'),
-        TrackMarker(lat: centerLat + 0.011, lng: centerLng + 0.004, name: '磨山楚天台', desc: '登高望远，可俯瞰东湖'),
-        TrackMarker(lat: centerLat - 0.006, lng: centerLng + 0.016, name: '落雁岛观鸟点', desc: '秋冬有候鸟'),
-        TrackMarker(lat: points.last.lat, lng: points.last.lng, name: '终点 · 湖光序曲', desc: '回到起点'),
+        TrackMarker(
+          lat: points.first.lat,
+          lng: points.first.lng,
+          name: '起点 · 湖光序曲',
+          desc: '停车场与补给点',
+        ),
+        TrackMarker(
+          lat: centerLat + 0.011,
+          lng: centerLng + 0.004,
+          name: '磨山楚天台',
+          desc: '登高望远，可俯瞰东湖',
+        ),
+        TrackMarker(
+          lat: centerLat - 0.006,
+          lng: centerLng + 0.016,
+          name: '落雁岛观鸟点',
+          desc: '秋冬有候鸟',
+        ),
+        TrackMarker(
+          lat: points.last.lat,
+          lng: points.last.lng,
+          name: '终点 · 湖光序曲',
+          desc: '回到起点',
+        ),
       ],
       images: const [
         'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=800&q=70',
@@ -108,6 +132,13 @@ class DemoBuluEngine implements BuluDataSource {
     );
     return TrackFetchResult.ok(detail);
   }
+
+  @override
+  Future<RouteCommentsOutcome> fetchRouteComments(
+    String routeId, {
+    int page = 1,
+    int pageSize = 3,
+  }) async => const RouteCommentsOutcome.ok([], hasMore: false);
 
   @override
   Future<AuthStatus> checkLogin() async {
@@ -142,7 +173,11 @@ class DemoBuluEngine implements BuluDataSource {
   }
 
   @override
-  Future<NearbyOutcome> fetchNearby(double lat, double lng, {int page = 1}) async {
+  Future<NearbyOutcome> fetchNearby(
+    double lat,
+    double lng, {
+    int page = 1,
+  }) async {
     await Future<void>.delayed(const Duration(milliseconds: 500));
     const titles = ['东湖绿道环线（示例）', '磨山登山线（示例）', '七山连纵（示例）', '湖边轻松走（示例）'];
     final items = <NearbyTrack>[];
@@ -151,22 +186,26 @@ class DemoBuluEngine implements BuluDataSource {
       final radius = 0.008 + k * 0.004;
       for (var i = 0; i <= 160; i++) {
         final t = i / 160 * 2 * math.pi;
-        points.add(TrackPoint(
-          lat: lat + radius * math.cos(t) * (1 + 0.12 * math.sin(3 * t)),
-          lng: lng + radius * 1.4 * math.sin(t),
-        ));
+        points.add(
+          TrackPoint(
+            lat: lat + radius * math.cos(t) * (1 + 0.12 * math.sin(3 * t)),
+            lng: lng + radius * 1.4 * math.sin(t),
+          ),
+        );
       }
-      items.add(NearbyTrack(
-        id: 'demo-$k',
-        title: titles[k],
-        distanceKm: 5.2 + k * 3.1,
-        distanceFromPointKm: 0.3 + k * 0.7,
-        ascentMeters: 180.0 + k * 90,
-        maxEle: 240.0 + k * 60,
-        publishDate: '2025-11-0${k + 1}',
-        downloads: 128 + k * 36,
-        paths: [points],
-      ));
+      items.add(
+        NearbyTrack(
+          id: 'demo-$k',
+          title: titles[k],
+          distanceKm: 5.2 + k * 3.1,
+          distanceFromPointKm: 0.3 + k * 0.7,
+          ascentMeters: 180.0 + k * 90,
+          maxEle: 240.0 + k * 60,
+          publishDate: '2025-11-0${k + 1}',
+          downloads: 128 + k * 36,
+          paths: [points],
+        ),
+      );
     }
     return NearbyOutcome.ok(items);
   }
@@ -181,14 +220,12 @@ class DemoBuluEngine implements BuluDataSource {
     double lng, {
     int page = 1,
     bool Function()? isStale,
-  }) =>
-      fetchNearby(lat, lng, page: page);
+  }) => fetchNearby(lat, lng, page: page);
 
   @override
   Future<bool> fetchNearbyPaths(
     List<String> ids, {
     required void Function(Map<String, List<List<TrackPoint>>?> paths) onPaths,
     bool Function()? isStale,
-  }) async =>
-      false;
+  }) async => false;
 }

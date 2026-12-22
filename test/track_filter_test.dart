@@ -10,21 +10,19 @@ TrackSummary _summary({
   String type = '步行',
   String? clean,
   double? km = 10,
-}) =>
-    TrackSummary(
-      href: href,
-      title: title,
-      typeLabel: type,
-      cleanTitle: clean ?? title,
-      distanceKm: km,
-    );
+}) => TrackSummary(
+  href: href,
+  title: title,
+  typeLabel: type,
+  cleanTitle: clean ?? title,
+  distanceKm: km,
+);
 
 NearbyTrack _nearby({
   String title = '东湖徒步环线',
   double? km = 10,
   List<List<TrackPoint>> paths = const [],
-}) =>
-    NearbyTrack(id: 't1', title: title, distanceKm: km, paths: paths);
+}) => NearbyTrack(id: 't1', title: title, distanceKm: km, paths: paths);
 
 void main() {
   test('类型过滤：只保留徒步/爬山，剔除驾车、骑行、水上、飞行、其他', () {
@@ -69,30 +67,217 @@ void main() {
       final pts = <TrackPoint>[];
       for (var i = 0; i <= 60; i++) {
         final t = i / 60 * 2 * 3.14159265;
-        pts.add(TrackPoint(
-          lat: 30.55 + 0.009 * math.cos(t),
-          lng: 114.42 + 0.011 * math.sin(t),
-        ));
+        pts.add(
+          TrackPoint(
+            lat: 30.55 + 0.009 * math.cos(t),
+            lng: 114.42 + 0.011 * math.sin(t),
+          ),
+        );
       }
       return pts;
     }
 
     final normal = _nearby(km: 6.2, paths: [loop()]);
     // 异常：声明 11.9km，但轨迹点横跨整个城市（数十公里）
-    final glitch = _nearby(km: 11.9, paths: [
-      const [
-        TrackPoint(lat: 30.2, lng: 113.8),
-        TrackPoint(lat: 30.8, lng: 114.8),
-        TrackPoint(lat: 30.3, lng: 114.6),
-        TrackPoint(lat: 30.6, lng: 113.9),
+    final glitch = _nearby(
+      km: 11.9,
+      paths: [
+        const [
+          TrackPoint(lat: 30.2, lng: 113.8),
+          TrackPoint(lat: 30.8, lng: 114.8),
+          TrackPoint(lat: 30.3, lng: 114.6),
+          TrackPoint(lat: 30.6, lng: 113.9),
+        ],
       ],
-    ]);
+    );
     final huge = _nearby(km: 3500, paths: [loop()]);
     final driving = _nearby(title: '骑行 环湖一圈', km: 6.2, paths: [loop()]);
-    final other = _nearby(title: '其他 2025-11-30 11:24:09 to 2025-11-30', km: 6.2, paths: [loop()]);
+    final other = _nearby(
+      title: '其他 2025-11-30 11:24:09 to 2025-11-30',
+      km: 6.2,
+      paths: [loop()],
+    );
 
-    final out = TrackFilter.filterNearby([normal, glitch, huge, driving, other]);
+    final out = TrackFilter.filterNearby([
+      normal,
+      glitch,
+      huge,
+      driving,
+      other,
+    ]);
     expect(out.length, 1);
     expect(out.single, same(normal));
+  });
+
+  group('列表筛选与排序', () {
+    TrackSummary rich({
+      required String href,
+      double? km,
+      double? climb,
+      int? secs,
+      String? recordDate,
+      int? downloads,
+    }) => TrackSummary(
+      href: href,
+      title: href,
+      typeLabel: '徒步',
+      cleanTitle: href,
+      distanceKm: km,
+      ascentMeters: climb,
+      downloads: downloads,
+      meta: NativeTrackMeta(
+        distanceMeters: km == null ? null : km * 1000,
+        climbMeters: climb,
+        durationSeconds: secs,
+        recordDate: recordDate,
+      ),
+    );
+
+    final samples = [
+      rich(
+        href: 'a',
+        km: 5,
+        climb: 100,
+        secs: 2 * 3600,
+        recordDate: '2024-05-01',
+        downloads: 10,
+      ),
+      rich(
+        href: 'b',
+        km: 10,
+        climb: 400,
+        secs: 4 * 3600,
+        recordDate: '2024-05-03',
+        downloads: 50,
+      ),
+      rich(
+        href: 'c',
+        km: 20,
+        climb: 900,
+        secs: 7 * 3600,
+        recordDate: '2024-05-02',
+        downloads: 20,
+      ),
+      rich(href: 'd', km: 30, climb: 400, secs: 8 * 3600, downloads: 30),
+      rich(href: 'e'),
+    ];
+    List<String> apply(TrackListFilter f, {bool keepSiteOrder = true}) => f
+        .apply(samples, keepSiteOrder: keepSiteOrder)
+        .map((e) => e.href)
+        .toList();
+
+    test('距离 / 用时 / 强度筛选，缺失数据的条目在启用筛选时排除', () {
+      expect(
+        apply(const TrackListFilter(distance: TrackDistanceFilter.under10)),
+        ['a'],
+      );
+      expect(
+        apply(const TrackListFilter(distance: TrackDistanceFilter.from10to20)),
+        ['b'],
+      );
+      expect(
+        apply(const TrackListFilter(distance: TrackDistanceFilter.over20)),
+        ['c', 'd'],
+      );
+      expect(
+        apply(const TrackListFilter(duration: TrackDurationFilter.under3h)),
+        ['a'],
+      );
+      expect(
+        apply(const TrackListFilter(duration: TrackDurationFilter.from3to6h)),
+        ['b'],
+      );
+      expect(
+        apply(const TrackListFilter(duration: TrackDurationFilter.over6h)),
+        ['c', 'd'],
+      );
+      expect(
+        apply(const TrackListFilter(intensity: TrackIntensityFilter.easy)),
+        ['a'],
+      );
+      expect(
+        apply(const TrackListFilter(intensity: TrackIntensityFilter.moderate)),
+        ['b'],
+      );
+      expect(
+        apply(const TrackListFilter(intensity: TrackIntensityFilter.advanced)),
+        ['c'],
+      );
+      expect(
+        apply(const TrackListFilter(intensity: TrackIntensityFilter.challenge)),
+        ['d'],
+      );
+      expect(
+        apply(
+          const TrackListFilter(
+            distance: TrackDistanceFilter.over20,
+            intensity: TrackIntensityFilter.challenge,
+          ),
+        ),
+        ['d'],
+      );
+    });
+
+    test('排序：默认保留站点顺序或按热门；最热/最近/距离/爬升', () {
+      expect(apply(const TrackListFilter(), keepSiteOrder: true), [
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+      ]);
+      expect(apply(const TrackListFilter()), [
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+      ]);
+      expect(
+        apply(const TrackListFilter(), keepSiteOrder: false),
+        ['b', 'd', 'c', 'a', 'e'],
+      );
+      expect(apply(const TrackListFilter(sort: TrackSortOption.recent)), [
+        'b',
+        'c',
+        'a',
+        'd',
+        'e',
+      ]);
+      expect(apply(const TrackListFilter(sort: TrackSortOption.distanceAsc)), [
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+      ]);
+      expect(apply(const TrackListFilter(sort: TrackSortOption.ascentDesc)), [
+        'c',
+        'b',
+        'd',
+        'a',
+        'e',
+      ]);
+    });
+
+    test('默认状态与组合筛选', () {
+      const f = TrackListFilter();
+      expect(f.isDefault, isTrue);
+      expect(f.hasFilter, isFalse);
+      expect(f.hasSort, isFalse);
+      expect(
+        f.copyWith(distance: TrackDistanceFilter.under10).isDefault,
+        isFalse,
+      );
+      expect(
+        const TrackListFilter(
+          distance: TrackDistanceFilter.all,
+          duration: TrackDurationFilter.all,
+          intensity: TrackIntensityFilter.all,
+          sort: TrackSortOption.popular,
+        ).hasFilter,
+        isFalse,
+      );
+    });
   });
 }

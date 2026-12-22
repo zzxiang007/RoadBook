@@ -37,4 +37,27 @@ void main() {
       ),
     );
   });
+
+  test('GPX 导出：reverse 时按反向顺序输出轨迹点', () {
+    const p1 = TrackPoint(lat: 30.5928, lng: 114.3055, ele: 25.4);
+    const p2 = TrackPoint(lat: 30.5938, lng: 114.3065, ele: 38.2);
+    final detail = TrackDetail(
+      trackId: '123456',
+      title: '反向测试',
+      segments: [
+        [p1, p2],
+      ],
+      markers: const [],
+    );
+    final xml = buildGpx(title: '反向测试', detail: detail, reverse: true);
+    final first = gcj02ToWgs84(p1.lat, p1.lng);
+    final last = gcj02ToWgs84(p2.lat, p2.lng);
+    final p1Tag =
+        'lat="${first.latitude.toStringAsFixed(6)}" lon="${first.longitude.toStringAsFixed(6)}"';
+    final p2Tag =
+        'lat="${last.latitude.toStringAsFixed(6)}" lon="${last.longitude.toStringAsFixed(6)}"';
+    expect(xml.indexOf(p2Tag), isNonNegative);
+    expect(xml.indexOf(p1Tag), isNonNegative);
+    expect(xml.indexOf(p2Tag), lessThan(xml.indexOf(p1Tag)));
+  });
 }

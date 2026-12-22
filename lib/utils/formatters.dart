@@ -4,6 +4,13 @@ String formatKm(double km) {
   return '${km.toStringAsFixed(km >= 10 ? 1 : 2)} km';
 }
 
+/// 直线距离：1 km 内用米，100 km 内保留一位小数。
+String formatNearbyDistance(double km) {
+  if (km < 1) return '${(km * 1000).round()} m';
+  if (km >= 100) return '${km.toStringAsFixed(0)} km';
+  return '${km.toStringAsFixed(1)} km';
+}
+
 String formatMeters(double meters) => '${meters.round()} m';
 
 String formatDuration(Duration? d) {

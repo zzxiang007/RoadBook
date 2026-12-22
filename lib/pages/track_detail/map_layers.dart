@@ -8,12 +8,16 @@ class _TrackDirectionLayer extends StatelessWidget {
     required this.fromDist,
     required this.topInset,
     required this.bottomInset,
+    this.avoidPoints = const [],
   });
 
   final List<TrackPoint> points;
   final double? fromDist;
   final double topInset;
   final double bottomInset;
+
+  /// 标注点与起终点徽标位置：方向箭头避开这些屏幕位置，避免压成一团。
+  final List<LatLng> avoidPoints;
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +32,7 @@ class _TrackDirectionLayer extends StatelessWidget {
               fromDist: fromDist,
               topInset: topInset,
               bottomInset: bottomInset,
+              avoidPoints: avoidPoints,
             ),
           ),
         ),
@@ -43,6 +48,7 @@ class _TrackDirectionPainter extends CustomPainter {
     required this.fromDist,
     required this.topInset,
     required this.bottomInset,
+    required this.avoidPoints,
   });
 
   final MapCamera camera;
@@ -50,20 +56,24 @@ class _TrackDirectionPainter extends CustomPainter {
   final double? fromDist;
   final double topInset;
   final double bottomInset;
+  final List<LatLng> avoidPoints;
 
   static const double _spacingPx = 120;
-  static final Paint _borderPaint = Paint()
-    ..color = Colors.white.withValues(alpha: 0.92)
+  static final Paint _arrowFillPaint = Paint()
+    ..color = Colors.white
+    ..style = PaintingStyle.fill;
+  static final Paint _arrowOutlinePaint = Paint()
+    ..color = AppColors.forestDeep.withValues(alpha: 0.9)
     ..style = PaintingStyle.stroke
-    ..strokeWidth = 3.4
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round;
-  static final Paint _fillPaint = Paint()
-    ..color = _kRemainColor
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 1.9
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round;
+    ..strokeWidth = 1.2
+    ..strokeJoin = StrokeJoin.round
+    ..strokeCap = StrokeCap.round;
+  static final ui.Path _arrowPath = ui.Path()
+    ..moveTo(5.4, 0)
+    ..lineTo(-4.4, -4.5)
+    ..lineTo(-2.1, 0)
+    ..lineTo(-4.4, 4.5)
+    ..close();
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -83,6 +93,9 @@ class _TrackDirectionPainter extends CustomPainter {
     final north = bounds.north + padLat;
     final west = bounds.west - padLng;
     final east = bounds.east + padLng;
+    final avoid = <Offset>[
+      for (final ll in avoidPoints) camera.latLngToScreenOffset(ll),
+    ];
     var d = start;
     var guard = 0;
     while (d < total && guard < 400) {
@@ -107,17 +120,18 @@ class _TrackDirectionPainter extends CustomPainter {
             c.dy <= size.height - bottomInset;
         final dx = b.dx - a.dx;
         final dy = b.dy - a.dy;
-        if (onScreen && (dx.abs() + dy.abs()) > 0.01) {
+        final hitMarker = avoid.any(
+          (o) => (o.dx - c.dx) * (o.dx - c.dx) + (o.dy - c.dy) * (o.dy - c.dy) <
+              30 * 30,
+        );
+        if (onScreen && !hitMarker && (dx.abs() + dy.abs()) > 0.01) {
           final ang = math.atan2(dy, dx);
           canvas.save();
           canvas.translate(c.dx, c.dy);
           canvas.rotate(ang);
-          final path = ui.Path()
-            ..moveTo(-4.5, -5.0)
-            ..lineTo(4.5, 0)
-            ..lineTo(-4.5, 5.0);
-          canvas.drawPath(path, _borderPaint);
-          canvas.drawPath(path, _fillPaint);
+          // 白色实心箭镞 + 细深绿描边，像嵌在轨迹上的路标，不再用空心折线压花
+          canvas.drawPath(_arrowPath, _arrowFillPaint);
+          canvas.drawPath(_arrowPath, _arrowOutlinePaint);
           canvas.restore();
         }
       }
@@ -130,6 +144,7 @@ class _TrackDirectionPainter extends CustomPainter {
       old.fromDist != fromDist ||
       old.topInset != topInset ||
       old.bottomInset != bottomInset ||
+      old.avoidPoints.length != avoidPoints.length ||
       !identical(old.points, points) ||
       old.camera.center != camera.center ||
       old.camera.zoom != camera.zoom ||

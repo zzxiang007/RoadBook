@@ -211,9 +211,13 @@ class AlpineScenePainter extends CustomPainter {
     this.gradient = AppGradients.forest,
     this.sunCenter = const Offset(0.80, 0.32),
     this.denseRidges = false,
+    this.trailOpacity = 0.82,
+    this.trailWidth = 2.4,
   });
 
   final bool showTrail;
+  final double trailOpacity;
+  final double trailWidth;
   final bool showContours;
   final bool showSun;
   final int ridges;
@@ -366,17 +370,17 @@ class AlpineScenePainter extends CustomPainter {
         ..cubicTo(w * 0.48, h * 0.88, w * 0.78, h * 0.80, w * 0.67, h * 0.68)
         ..cubicTo(w * 0.59, h * 0.60, w * 0.79, h * 0.56, w * 0.80, h * 0.44);
       final trailPaint = Paint()
-        ..color = AppColors.snow.withValues(alpha: 0.82)
+        ..color = AppColors.snow.withValues(alpha: trailOpacity)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.4
+        ..strokeWidth = trailWidth
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
       canvas.drawPath(trail, trailPaint);
       // 起点小圆点，呼应 logo 左下角的白色起点
       canvas.drawCircle(
         Offset(w * 0.605, h * 0.955),
-        2.6,
-        Paint()..color = AppColors.snow.withValues(alpha: 0.85),
+        trailWidth + 0.2,
+        Paint()..color = AppColors.snow.withValues(alpha: trailOpacity),
       );
     }
   }
@@ -384,6 +388,8 @@ class AlpineScenePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant AlpineScenePainter oldDelegate) {
     return oldDelegate.showTrail != showTrail ||
+        oldDelegate.trailOpacity != trailOpacity ||
+        oldDelegate.trailWidth != trailWidth ||
         oldDelegate.showContours != showContours ||
         oldDelegate.showSun != showSun ||
         oldDelegate.ridges != ridges ||

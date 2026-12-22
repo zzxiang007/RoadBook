@@ -23,6 +23,9 @@ class BridgeBuluEngine implements BuluDataSource {
   String get modeLabel => '真实数据（本机 · 两步路实时）';
 
   @override
+  bool get requiresLogin => true;
+
+  @override
   Widget? buildOffscreenHost() => null;
 
   @override
@@ -33,8 +36,7 @@ class BridgeBuluEngine implements BuluDataSource {
     TrackSummary summary, {
     bool fetchMarkers = true,
     bool fetchImages = true,
-  }) async =>
-      const TrackExtrasResult();
+  }) async => const TrackExtrasResult();
 
   Future<Map<String, dynamic>?> _get(
     String path,
@@ -64,11 +66,10 @@ class BridgeBuluEngine implements BuluDataSource {
 
   @override
   Future<SearchOutcome> search(String keyword, {int page = 1}) async {
-    final data = await _get(
-      '/api/search',
-      {'keyword': keyword.trim(), 'page': '$page'},
-      timeout: const Duration(seconds: 18),
-    );
+    final data = await _get('/api/search', {
+      'keyword': keyword.trim(),
+      'page': '$page',
+    }, timeout: const Duration(seconds: 18));
     if (data == null) return SearchOutcome.error(sanitizeError('取数服务无响应'));
     if (data['error'] != null) {
       return SearchOutcome.error(_errorOf(data, '搜索失败，请稍后重试'));
@@ -87,12 +88,13 @@ class BridgeBuluEngine implements BuluDataSource {
   }
 
   @override
-  Future<TrackFetchResult> fetchTrack(TrackSummary summary, {bool forceRefresh = false}) async {
-    final data = await _get(
-      '/api/detail',
-      {'href': summary.href},
-      timeout: const Duration(seconds: 26),
-    );
+  Future<TrackFetchResult> fetchTrack(
+    TrackSummary summary, {
+    bool forceRefresh = false,
+  }) async {
+    final data = await _get('/api/detail', {
+      'href': summary.href,
+    }, timeout: const Duration(seconds: 26));
     if (data == null) return TrackFetchResult.error(sanitizeError('取数服务无响应'));
     if (data['needLogin'] == true) return const TrackFetchResult.needLogin();
     if (data['error'] != null) {
@@ -108,8 +110,19 @@ class BridgeBuluEngine implements BuluDataSource {
   }
 
   @override
+  Future<RouteCommentsOutcome> fetchRouteComments(
+    String routeId, {
+    int page = 1,
+    int pageSize = 3,
+  }) async => const RouteCommentsOutcome.ok([], hasMore: false);
+
+  @override
   Future<AuthStatus> checkLogin() async {
-    final data = await _get('/api/status', const {}, timeout: const Duration(seconds: 4));
+    final data = await _get(
+      '/api/status',
+      const {},
+      timeout: const Duration(seconds: 4),
+    );
     if (data == null) return const AuthStatus(loggedIn: false);
     if (data['error'] != null) {
       return AuthStatus(loggedIn: false, error: _errorOf(data, '登录态检测失败'));
@@ -123,11 +136,9 @@ class BridgeBuluEngine implements BuluDataSource {
 
   @override
   Future<AuthStatus> checkLoginFast() async {
-    final data = await _get(
-      '/api/status',
-      const {'fast': '1'},
-      timeout: const Duration(seconds: 3),
-    );
+    final data = await _get('/api/status', const {
+      'fast': '1',
+    }, timeout: const Duration(seconds: 3));
     if (data == null) return const AuthStatus(loggedIn: false);
     final username = data['username']?.toString();
     return AuthStatus(
@@ -151,12 +162,17 @@ class BridgeBuluEngine implements BuluDataSource {
 
   @override
   Future<LoginLaunch> openLogin() async {
-    final data = await _get('/api/login', const {}, timeout: const Duration(seconds: 6));
+    final data = await _get(
+      '/api/login',
+      const {},
+      timeout: const Duration(seconds: 6),
+    );
     final error = data?['error'];
     if (error != null) {
       return LoginLaunch(
         LoginKind.externalBrowser,
-        message: '自动打开登录页失败：${sanitizeError(error, fallback: '请手动打开 Edge 窗口登录')}',
+        message:
+            '自动打开登录页失败：${sanitizeError(error, fallback: '请手动打开 Edge 窗口登录')}',
       );
     }
     return const LoginLaunch(
@@ -167,7 +183,11 @@ class BridgeBuluEngine implements BuluDataSource {
 
   @override
   Future<CityResult> detectCity({double? lat, double? lng}) async {
-    final data = await _get('/api/city', const {}, timeout: const Duration(seconds: 9));
+    final data = await _get(
+      '/api/city',
+      const {},
+      timeout: const Duration(seconds: 9),
+    );
     final raw = data?['city']?.toString().trim();
     if (raw != null && raw.isNotEmpty) {
       return CityResult(_normalizeCity(raw), raw: raw);
@@ -180,8 +200,15 @@ class BridgeBuluEngine implements BuluDataSource {
     var c = city.trim();
     c = c.replaceFirst(RegExp(r'(市|地区|自治州|盟)$'), '');
     const provinces = [
-      '内蒙古自治区', '广西壮族自治区', '西藏自治区', '宁夏回族自治区', '新疆维吾尔自治区',
-      '北京', '上海', '天津', '重庆',
+      '内蒙古自治区',
+      '广西壮族自治区',
+      '西藏自治区',
+      '宁夏回族自治区',
+      '新疆维吾尔自治区',
+      '北京',
+      '上海',
+      '天津',
+      '重庆',
     ];
     for (final p in provinces) {
       if (c == p || c == '$p市') return c.replaceFirst(RegExp(r'市$'), '');
@@ -190,16 +217,16 @@ class BridgeBuluEngine implements BuluDataSource {
   }
 
   @override
-  Future<NearbyOutcome> fetchNearby(double lat, double lng, {int page = 1}) async {
-    final data = await _get(
-      '/api/nearby',
-      {
-        'lat': lat.toString(),
-        'lng': lng.toString(),
-        'page': '$page',
-      },
-      timeout: const Duration(seconds: 30),
-    );
+  Future<NearbyOutcome> fetchNearby(
+    double lat,
+    double lng, {
+    int page = 1,
+  }) async {
+    final data = await _get('/api/nearby', {
+      'lat': lat.toString(),
+      'lng': lng.toString(),
+      'page': '$page',
+    }, timeout: const Duration(seconds: 30));
     if (data == null) return NearbyOutcome.error(sanitizeError('取数服务无响应'));
     if (data['needLogin'] == true) {
       return const NearbyOutcome.error('未登录两步路，请先登录', needLogin: true);
@@ -225,19 +252,21 @@ class BridgeBuluEngine implements BuluDataSource {
         }
         if (pts.isNotEmpty) paths.add(pts);
       }
-      items.add(NearbyTrack(
-        id: (raw['id'] ?? '').toString(),
-        title: (raw['title'] ?? '未命名轨迹').toString(),
-        distanceKm: (raw['distanceKm'] as num?)?.toDouble(),
-        distanceFromPointKm: (raw['distanceFromPointKm'] as num?)?.toDouble(),
-        ascentMeters: (raw['ascentMeters'] as num?)?.toDouble(),
-        maxEle: (raw['maxEle'] as num?)?.toDouble(),
-        paths: paths,
-        publishDate: (raw['publishDate']?.toString() ?? '').isEmpty
-            ? null
-            : raw['publishDate'].toString(),
-        downloads: (raw['downloads'] as num?)?.toInt(),
-      ));
+      items.add(
+        NearbyTrack(
+          id: (raw['id'] ?? '').toString(),
+          title: (raw['title'] ?? '未命名轨迹').toString(),
+          distanceKm: (raw['distanceKm'] as num?)?.toDouble(),
+          distanceFromPointKm: (raw['distanceFromPointKm'] as num?)?.toDouble(),
+          ascentMeters: (raw['ascentMeters'] as num?)?.toDouble(),
+          maxEle: (raw['maxEle'] as num?)?.toDouble(),
+          paths: paths,
+          publishDate: (raw['publishDate']?.toString() ?? '').isEmpty
+              ? null
+              : raw['publishDate'].toString(),
+          downloads: (raw['downloads'] as num?)?.toInt(),
+        ),
+      );
     }
     return NearbyOutcome.ok(items, hasMore: data['hasMore'] == true);
   }
@@ -252,16 +281,14 @@ class BridgeBuluEngine implements BuluDataSource {
     double lng, {
     int page = 1,
     bool Function()? isStale,
-  }) =>
-      fetchNearby(lat, lng, page: page);
+  }) => fetchNearby(lat, lng, page: page);
 
   @override
   Future<bool> fetchNearbyPaths(
     List<String> ids, {
     required void Function(Map<String, List<List<TrackPoint>>?> paths) onPaths,
     bool Function()? isStale,
-  }) async =>
-      false;
+  }) async => false;
 
   TrackDetail? _parseDetail(Map raw) {
     final segments = <List<TrackPoint>>[];
@@ -274,13 +301,15 @@ class BridgeBuluEngine implements BuluDataSource {
         final lat = (rp[0] as num?)?.toDouble();
         final lng = (rp[1] as num?)?.toDouble();
         if (lat == null || lng == null) continue;
-        seg.add(TrackPoint(
-          lat: lat,
-          lng: lng,
-          ele: rp.length > 2 ? (rp[2] as num?)?.toDouble() : null,
-          timeMs: rp.length > 3 ? (rp[3] as num?)?.toInt() : null,
-          speed: rp.length > 4 ? (rp[4] as num?)?.toDouble() : null,
-        ));
+        seg.add(
+          TrackPoint(
+            lat: lat,
+            lng: lng,
+            ele: rp.length > 2 ? (rp[2] as num?)?.toDouble() : null,
+            timeMs: rp.length > 3 ? (rp[3] as num?)?.toInt() : null,
+            speed: rp.length > 4 ? (rp[4] as num?)?.toDouble() : null,
+          ),
+        );
       }
       if (seg.isNotEmpty) segments.add(seg);
     }
@@ -292,13 +321,15 @@ class BridgeBuluEngine implements BuluDataSource {
       final lat = (rm['lat'] as num?)?.toDouble();
       final lng = (rm['lng'] as num?)?.toDouble();
       if (lat == null || lng == null) continue;
-      markers.add(TrackMarker(
-        lat: lat,
-        lng: lng,
-        name: (rm['name'] ?? '标注点').toString(),
-        desc: rm['desc']?.toString(),
-        ele: (rm['ele'] as num?)?.toDouble(),
-      ));
+      markers.add(
+        TrackMarker(
+          lat: lat,
+          lng: lng,
+          name: (rm['name'] ?? '标注点').toString(),
+          desc: rm['desc']?.toString(),
+          ele: (rm['ele'] as num?)?.toDouble(),
+        ),
+      );
     }
     final images = <String>[];
     final rawImages = (raw['images'] as List?) ?? const [];

@@ -30,6 +30,10 @@ class AppIcons {
   static const IconData settings = Icons.settings_rounded;
   static const IconData back = Icons.arrow_back_rounded;
   static const IconData forward = Icons.arrow_forward_rounded;
+  static const IconData chevronRight = Icons.chevron_right_rounded;
+  static const IconData expandMore = Icons.expand_more_rounded;
+  static const IconData sort = Icons.swap_vert_rounded;
+  static const IconData more = Icons.more_horiz_rounded;
   static const IconData up = Icons.keyboard_arrow_up_rounded;
   static const IconData heading = Icons.navigation_rounded;
 
@@ -45,10 +49,22 @@ class AppIcons {
   static const IconData fullscreen = Icons.fullscreen_rounded;
   static const IconData layers = Icons.layers_rounded;
   static const IconData navigation = Icons.navigation_rounded;
+  static const IconData reverse = Icons.swap_horiz_rounded;
   static const IconData location = Icons.location_on_rounded;
   static const IconData myLocation = Icons.my_location_rounded;
   // 适应轨迹：轨迹路径图标，和“全屏”的方框箭头区分开
   static const IconData fitTrack = Icons.route_rounded;
+
+  // 原生数据补充（下降 / 最低海拔 / 平均速度 / 点数 / 标注点 / 互动）
+  static const IconData descent = Icons.trending_down_rounded;
+  static const IconData minElevation = Icons.vertical_align_bottom_rounded;
+  static const IconData speed = Icons.speed_rounded;
+  static const IconData trackPoints = Icons.scatter_plot_rounded;
+  static const IconData marker = Icons.flag_rounded;
+  static const IconData comment = Icons.chat_bubble_rounded;
+  static const IconData collect = Icons.bookmark_rounded;
+  static const IconData like = Icons.thumb_up_rounded;
+  static const IconData difficulty = Icons.local_fire_department_rounded;
 
   // 内容与占位
   static const IconData photo = Icons.photo_rounded;
