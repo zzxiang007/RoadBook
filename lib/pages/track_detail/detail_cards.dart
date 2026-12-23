@@ -524,7 +524,7 @@ class _WeatherCard extends StatelessWidget {
           ),
           const SizedBox(height: 9),
           Text(
-            '起点未来 7 天预报（非轨迹记录当天）· 更新于 ${formatShortDateTime(updatedAt)}',
+            '更新于 ${formatShortDateTime(updatedAt)}',
             style: AppText.bodySmall.copyWith(
               color: AppColors.inkTertiary,
               height: 1.35,
@@ -1001,126 +1001,6 @@ class _FactCell extends StatelessWidget {
   }
 }
 
-/// 轨迹补充数据：下降 / 最低海拔 / 平均速度 / 点数 / 收藏 / 点赞。
-class _TrackDataCard extends StatelessWidget {
-  const _TrackDataCard({required this.detail, this.meta});
-
-  final TrackDetail detail;
-  final NativeTrackMeta? meta;
-
-  @override
-  Widget build(BuildContext context) {
-    final m = meta;
-    final durationSeconds = m?.durationSeconds ?? detail.duration?.inSeconds;
-    double? avgSpeed = m?.avgSpeedKmh;
-    if (avgSpeed == null && durationSeconds != null && durationSeconds > 0) {
-      avgSpeed = detail.displayDistanceKm / (durationSeconds / 3600);
-    }
-    final cells = <_DataCellData>[];
-    void add(String label, String? value) {
-      if (value == null || value.isEmpty) return;
-      cells.add(_DataCellData(label: label, value: value));
-    }
-
-    final descent =
-        m?.descentMeters ??
-        (detail.descentMeters > 0 ? detail.descentMeters : null);
-    final minEle = m?.minEle ?? detail.minEle;
-    final points =
-        m?.pointCount ?? (detail.pointCount > 0 ? detail.pointCount : null);
-    String? positiveCount(int? n) => n != null && n > 0 ? formatCount(n) : null;
-    add('累计下降', descent == null ? null : formatMeters(descent));
-    add('最低海拔', minEle == null ? null : formatMeters(minEle));
-    add(
-      '平均速度',
-      avgSpeed == null ? null : '${avgSpeed.toStringAsFixed(1)} km/h',
-    );
-    add('轨迹点', points == null ? null : '$points');
-    add('收藏', positiveCount(m?.collects));
-    add('点赞', positiveCount(m?.likes));
-    if (cells.isEmpty) return const SizedBox.shrink();
-
-    final rows = <List<_DataCellData>>[];
-    for (var i = 0; i < cells.length; i += 4) {
-      rows.add(cells.sublist(i, math.min(i + 4, cells.length)));
-    }
-    return SectionCard(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 15),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: const [Text('轨迹数据', style: AppText.headline)],
-          ),
-          const SizedBox(height: 13),
-          for (var r = 0; r < rows.length; r++) ...[
-            if (r > 0) ...[
-              const SizedBox(height: 12),
-              const Divider(
-                height: 0.5,
-                thickness: 0.5,
-                color: AppColors.lineSoft,
-              ),
-              const SizedBox(height: 12),
-            ],
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (var c = 0; c < 4; c++)
-                  Expanded(
-                    child: c < rows[r].length
-                        ? _DataCell(data: rows[r][c])
-                        : const SizedBox.shrink(),
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _DataCellData {
-  const _DataCellData({required this.label, required this.value});
-
-  final String label;
-  final String value;
-}
-
-class _DataCell extends StatelessWidget {
-  const _DataCell({required this.data});
-
-  final _DataCellData data;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          data.label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: AppText.bodySmall.copyWith(
-            color: AppColors.inkSub,
-            height: 1.25,
-          ),
-        ),
-        const SizedBox(height: 5),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            data.value,
-            style: AppText.metricMid.copyWith(color: AppColors.ink),
-          ),
-        ),
-      ],
-    );
-  }
-}
 
 /// 线路信息 / 轨迹说明：难度、路况、视野、风险、适宜月份与原生简介。
 class _TrackInfoCard extends StatefulWidget {

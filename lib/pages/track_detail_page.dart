@@ -1403,14 +1403,6 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
-                FadeSlideIn(
-                  delay: const Duration(milliseconds: 130),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _TrackDataCard(detail: d, meta: meta),
-                  ),
-                ),
                 if ((_isOffline
                         ? d.images.where(_cachedPhotos.contains).toList()
                         : d.images)
