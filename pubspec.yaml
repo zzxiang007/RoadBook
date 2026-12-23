@@ -65,14 +65,7 @@ flutter:
   assets:
     - assets/logo.png
 
-  # 数字与拉丁读数用凝缩仪表体（SIL OFL 1.1，许可证见 assets/fonts/OFL.txt）；中文走系统黑体。
-  fonts:
-    - family: BarlowCondensed
-      fonts:
-        - asset: assets/fonts/BarlowCondensed-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/BarlowCondensed-ExtraBold.ttf
-          weight: 800
+  # 中文与数字统一走系统字体，不内置自定义字体。
 
   # To add assets to your application, add an assets section, like this:
   # assets:

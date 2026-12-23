@@ -45,11 +45,19 @@ class NativeBuluEngine implements BuluDataSource {
         hasMore: items.length >= BuluNativeApi.searchPageSize,
       );
     } on BuluApiException catch (e) {
+      if (_isLoginLimited(e.message)) {
+        // 匿名接口翻到上限后站点才提示登录：后续页当作已到底，不再向界面抛登录引导。
+        if (page > 1) return const SearchOutcome.ok([], hasMore: false);
+        return const SearchOutcome.error('暂时无法搜索该关键词，请换个关键词试试');
+      }
       return SearchOutcome.error(e.message);
     } catch (_) {
       return const SearchOutcome.error('搜索失败，请检查网络后重试');
     }
   }
+
+  static bool _isLoginLimited(String message) =>
+      message.contains('登录') || message.contains('登陆');
 
   // ---------------------------------------------------------------- 详情
 

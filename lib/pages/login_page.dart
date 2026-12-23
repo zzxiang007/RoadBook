@@ -465,7 +465,7 @@ class _LoginPageState extends State<LoginPage> {
                         const Text(
                           '使用两步路账号登录',
                           textAlign: TextAlign.center,
-                          style: AppText.caption,
+                          style: AppText.bodySmall,
                         ),
                         const SizedBox(height: 18),
                         Container(
@@ -582,7 +582,7 @@ class _LoginPageState extends State<LoginPage> {
                           children: [
                             Icon(AppIcons.lock, size: 13, color: AppColors.inkTertiary),
                             SizedBox(width: 5),
-                            Text('仅提交至两步路官方接口', style: AppText.caption),
+                            Text('仅提交至两步路官方接口', style: AppText.bodySmall),
                           ],
                         ),
                       ],

@@ -31,6 +31,12 @@ String formatDateTime(int? ms) {
   return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
 }
 
+/// 月-日 时:分（天气更新时间等紧凑场景）。
+String formatShortDateTime(DateTime? d) {
+  if (d == null) return '--';
+  return '${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+}
+
 String formatCount(int? n) {
   if (n == null) return '--';
   if (n >= 10000) return '${(n / 10000).toStringAsFixed(1)}w';

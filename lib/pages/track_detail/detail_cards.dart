@@ -1,6 +1,6 @@
 part of '../track_detail_page.dart';
 
-/// 轨迹详情页右下悬浮入口：单个圆形按钮，点开操作面板。
+/// 轨迹详情页右下悬浮入口：单个圆形按钮，浮在内容之上，点开操作面板。
 class _DetailActionButton extends StatelessWidget {
   const _DetailActionButton({required this.onTap});
 
@@ -198,7 +198,7 @@ class _DetailActionRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     subtitle,
-                    style: AppText.caption.copyWith(color: AppColors.inkSub),
+                    style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
                   ),
                 ],
               ),
@@ -285,7 +285,10 @@ class _PhotoStrip extends StatelessWidget {
             children: [
               Text('照片', style: AppText.headline),
               const Spacer(),
-              Text('${images.length} 张', style: AppText.caption),
+              Text(
+                '${images.length} 张',
+                style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -476,9 +479,10 @@ class _GalleryPageState extends State<_GalleryPage> {
 
 /// 未来一周天气卡片：7 天等宽列，每行固定高度严格对齐。
 class _WeatherCard extends StatelessWidget {
-  const _WeatherCard({required this.days});
+  const _WeatherCard({required this.days, this.updatedAt});
 
   final List<DayWeather> days;
+  final DateTime? updatedAt;
 
   @override
   Widget build(BuildContext context) {
@@ -494,7 +498,10 @@ class _WeatherCard extends StatelessWidget {
               children: [
                 Text('起点天气', style: AppText.headline),
                 const Spacer(),
-                const Text('未来 7 天', style: AppText.caption),
+                Text(
+                  '今天起 7 天',
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                ),
               ],
             ),
           ),
@@ -508,12 +515,20 @@ class _WeatherCard extends StatelessWidget {
                 if (i > 0)
                   Container(
                     width: 0.5,
-                    height: 88,
+                    height: 100,
                     color: AppColors.line.withValues(alpha: 0.6),
                   ),
                 Expanded(child: _WeatherDay(d: show[i])),
               ],
             ],
+          ),
+          const SizedBox(height: 9),
+          Text(
+            '起点未来 7 天预报（非轨迹记录当天）· 更新于 ${formatShortDateTime(updatedAt)}',
+            style: AppText.bodySmall.copyWith(
+              color: AppColors.inkTertiary,
+              height: 1.35,
+            ),
           ),
         ],
       ),
@@ -561,11 +576,15 @@ class _WeatherDay extends StatelessWidget {
           ),
         ),
         SizedBox(
-          height: lineH(11, 1.3),
+          height: lineH(13, 1.3),
           child: d.precipProb >= 30
               ? Text(
                   '${d.precipProb}%',
-                  style: AppText.caption.copyWith(color: AppColors.blue),
+                  style: AppText.bodySmall.copyWith(
+                    color: AppColors.blue,
+                    fontWeight: FontWeight.w500,
+                    height: 1.3,
+                  ),
                 )
               : const SizedBox.shrink(),
         ),
@@ -826,7 +845,7 @@ class _KeyFactsCard extends StatelessWidget {
       if (dateText != null)
         Text(
           dateText,
-          style: AppText.caption.copyWith(
+          style: AppText.bodySmall.copyWith(
             color: AppColors.mossSoft.withValues(alpha: 0.85),
             height: 1.2,
           ),
@@ -969,7 +988,7 @@ class _FactCell extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        FittedBox(fit: BoxFit.scaleDown, child: value),
+        value,
         const SizedBox(height: 4),
         Text(
           label,
@@ -1122,26 +1141,25 @@ class _DataCell extends StatelessWidget {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(data.icon, size: 12, color: AppColors.moss),
-            const SizedBox(width: 3),
+            Icon(data.icon, size: 13, color: AppColors.moss),
+            const SizedBox(width: 4),
             Flexible(
               child: Text(
                 data.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppText.caption.copyWith(color: AppColors.inkSub),
+                style: AppText.bodySmall.copyWith(
+                  color: AppColors.inkSub,
+                  height: 1.25,
+                ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 4),
         if (data.onTap == null)
-          FittedBox(
-            fit: BoxFit.scaleDown,
+          Align(
             alignment: Alignment.centerLeft,
             child: Text(
               data.value,
-              maxLines: 1,
               style: AppText.metricMid.copyWith(color: AppColors.ink),
             ),
           )
@@ -1151,14 +1169,9 @@ class _DataCell extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    data.value,
-                    maxLines: 1,
-                    style: AppText.metricMid.copyWith(color: AppColors.ink),
-                  ),
+                child: Text(
+                  data.value,
+                  style: AppText.metricMid.copyWith(color: AppColors.ink),
                 ),
               ),
               const SizedBox(width: 3),
@@ -1488,7 +1501,7 @@ class _MarkerDetailSheet extends StatelessWidget {
                                 const SizedBox(height: 3),
                                 Text(
                                   meta.join(' · '),
-                                  style: AppText.caption.copyWith(
+                                  style: AppText.bodySmall.copyWith(
                                     color: AppColors.inkSub,
                                   ),
                                 ),
@@ -1663,7 +1676,10 @@ class _MarkersListSheet extends StatelessWidget {
               children: [
                 const Text('沿途标注', style: AppText.headline),
                 const Spacer(),
-                Text('${items.length} 个', style: AppText.caption),
+                Text(
+                  '${items.length} 个',
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                ),
               ],
             ),
           ),
@@ -1739,8 +1755,9 @@ class _MarkersListSheet extends StatelessWidget {
                                   meta.join(' · '),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: AppText.caption.copyWith(
+                                  style: AppText.bodySmall.copyWith(
                                     color: AppColors.inkSub,
+                                    height: 1.3,
                                   ),
                                 ),
                               ],
@@ -1815,7 +1832,7 @@ class _RouteCommentsCard extends StatelessWidget {
                         children: [
                           AlpineLoader(size: 14),
                           SizedBox(width: 6),
-                          Text('加载中', style: AppText.caption),
+                          Text('加载中', style: AppText.bodySmall),
                         ],
                       )
                     : Text(
@@ -1898,7 +1915,7 @@ class _RouteCommentRow extends StatelessWidget {
             const SizedBox(height: 5),
             Text(
               date,
-              style: AppText.caption.copyWith(color: AppColors.inkTertiary),
+              style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
             ),
           ],
         ],

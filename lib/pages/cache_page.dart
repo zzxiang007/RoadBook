@@ -564,7 +564,7 @@ class _SettingActionRow extends StatelessWidget {
               ],
               if (showChevron) ...[
                 const SizedBox(width: 4),
-                const Icon(Icons.chevron_right_rounded, size: 22, color: AppColors.inkTertiary),
+                const Icon(AppIcons.chevronRight, size: 22, color: AppColors.inkTertiary),
               ],
             ],
           ),

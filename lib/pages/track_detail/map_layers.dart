@@ -169,7 +169,7 @@ class _BacktrackBanner extends StatelessWidget {
       blur: 10,
       child: Row(
         children: [
-          const Icon(Icons.undo_rounded, size: 15, color: _kPickTextColor),
+          const Icon(AppIcons.undo, size: 15, color: _kPickTextColor),
           const SizedBox(width: 6),
           Expanded(
             child: Text(

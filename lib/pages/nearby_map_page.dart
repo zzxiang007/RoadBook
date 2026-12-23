@@ -1881,7 +1881,7 @@ class _ListSheet extends StatelessWidget {
                           ? 'p${items.length}-$pathsDone-$pathsTotal'
                           : 'c${items.length}',
                     ),
-                    style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                    style: AppText.meta.copyWith(color: AppColors.inkSub),
                   ),
                 ),
               ],
@@ -1946,7 +1946,19 @@ class _ListSheet extends StatelessWidget {
                     ),
                     itemBuilder: (_, i) {
                       if (i == items.length) {
-                        if (!hasMore) return const SizedBox(height: 4);
+                        if (!hasMore) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Center(
+                              child: Text(
+                                '没有更多了',
+                                style: AppText.bodySmall.copyWith(
+                                  color: AppColors.inkTertiary,
+                                ),
+                              ),
+                            ),
+                          );
+                        }
                         return Padding(
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           child: Center(
@@ -2053,11 +2065,11 @@ class _LayerChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 13, color: fg),
+            Icon(icon, size: 14, color: fg),
             const SizedBox(width: 4),
             Text(
               label,
-              style: AppText.bodySmall.copyWith(color: fg, height: 1.1),
+              style: AppText.label.copyWith(color: fg, height: 1.1),
             ),
             if (onClose != null) ...[
               const SizedBox(width: 2),
@@ -2067,7 +2079,7 @@ class _LayerChip extends StatelessWidget {
                 semanticLabel: '取消附近图层',
                 child: Padding(
                   padding: const EdgeInsets.all(2),
-                  child: Icon(AppIcons.close, size: 11, color: fg),
+                  child: Icon(AppIcons.close, size: 14, color: fg),
                 ),
               ),
             ],
@@ -2100,7 +2112,6 @@ class _NearbyRow extends StatelessWidget {
     final distance = item.distanceKm == null
         ? '--'
         : formatKm(item.distanceKm!);
-    final fromPoint = item.distanceFromPointKm;
     final downloads = item.downloads;
     final meta = item.summary?.meta;
     final date =
@@ -2154,76 +2165,48 @@ class _NearbyRow extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (fromPoint != null) ...[
-                          _NearbyStat(
-                            icon: AppIcons.location,
-                            value: '距你 ${formatNearbyDistance(fromPoint)}',
-                            emphasized: true,
+                  // 元信息按正常字号换行排列，不缩放文字硬塞进一行
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _NearbyStat(icon: AppIcons.route, value: distance),
+                      if (climb != null && climb > 0)
+                        _NearbyStat(icon: AppIcons.ascent, value: formatMeters(climb)),
+                      if (durationSec != null && durationSec > 0)
+                        _NearbyStat(
+                          icon: AppIcons.clock,
+                          value: formatDuration(Duration(seconds: durationSec)),
+                        ),
+                      if (completed != null && completed > 0)
+                        _NearbyStat(
+                          icon: AppIcons.hiking,
+                          value: '${formatCount(completed)} 人完成',
+                        ),
+                      if (date.isNotEmpty)
+                        _NearbyStat(icon: AppIcons.date, value: date),
+                      if (downloads != null && downloads > 0)
+                        _NearbyStat(
+                          icon: AppIcons.downloads,
+                          value: formatCount(downloads),
+                        ),
+                      if (pathsPending) ...[
+                        const AlpineLoader(size: 14),
+                        Text(
+                          '轨迹线加载中',
+                          style: AppText.meta.copyWith(
+                            color: AppColors.inkSub,
+                            height: 1.2,
                           ),
-                          const SizedBox(width: 12),
-                        ],
-                        _NearbyStat(icon: AppIcons.route, value: distance),
-                        if (climb != null && climb > 0) ...[
-                          const SizedBox(width: 12),
-                          _NearbyStat(
-                            icon: AppIcons.ascent,
-                            value: formatMeters(climb),
-                          ),
-                        ],
-                        if (durationSec != null && durationSec > 0) ...[
-                          const SizedBox(width: 12),
-                          _NearbyStat(
-                            icon: AppIcons.clock,
-                            value: formatDuration(
-                              Duration(seconds: durationSec),
-                            ),
-                          ),
-                        ],
-                        if (completed != null && completed > 0) ...[
-                          const SizedBox(width: 12),
-                          _NearbyStat(
-                            icon: AppIcons.hiking,
-                            value: '${formatCount(completed)} 人完成',
-                          ),
-                        ],
-                        if (date.isNotEmpty) ...[
-                          const SizedBox(width: 12),
-                          _NearbyStat(icon: AppIcons.date, value: date),
-                        ],
-                        if (downloads != null && downloads > 0) ...[
-                          const SizedBox(width: 12),
-                          _NearbyStat(
-                            icon: AppIcons.downloads,
-                            value: formatCount(downloads),
-                          ),
-                        ],
-                        if (pathsPending) ...[
-                          const SizedBox(width: 12),
-                          const AlpineLoader(size: 13),
-                          const SizedBox(width: 4),
-                          Text(
-                            '轨迹线加载中',
-                            style: AppText.bodySmall.copyWith(
-                              color: AppColors.inkSub,
-                              height: 1.2,
-                            ),
-                          ),
-                        ] else if (pathsMissing) ...[
-                          const SizedBox(width: 12),
-                          const _NearbyStat(
-                            icon: AppIcons.warning,
-                            value: '无轨迹线',
-                            warning: true,
-                          ),
-                        ],
-                      ],
-                    ),
+                        ),
+                      ] else if (pathsMissing)
+                        const _NearbyStat(
+                          icon: AppIcons.warning,
+                          value: '无轨迹线',
+                          warning: true,
+                        ),
+                    ],
                   ),
                 ],
               ),
@@ -2295,13 +2278,11 @@ class _NearbyStat extends StatelessWidget {
   const _NearbyStat({
     required this.icon,
     required this.value,
-    this.emphasized = false,
     this.warning = false,
   });
 
   final IconData icon;
   final String value;
-  final bool emphasized;
   final bool warning;
 
   @override
@@ -2311,20 +2292,14 @@ class _NearbyStat extends StatelessWidget {
       children: [
         Icon(
           icon,
-          size: 14,
-          color: warning
-              ? AppColors.danger
-              : (emphasized ? AppColors.forest : AppColors.moss),
+          size: 15,
+          color: warning ? AppColors.danger : AppColors.moss,
         ),
-        const SizedBox(width: 3),
+        const SizedBox(width: 4),
         Text(
           value,
-          style: AppText.bodySmall.copyWith(
-            color: warning
-                ? AppColors.danger
-                : (emphasized ? AppColors.forest : AppColors.inkSub),
-            height: 1.2,
-            fontFeatures: const [FontFeature.tabularFigures()],
+          style: AppText.meta.copyWith(
+            color: warning ? AppColors.danger : AppColors.inkSub,
           ),
         ),
       ],

@@ -241,7 +241,7 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.undo_rounded, size: 18, color: Colors.white),
+                    Icon(AppIcons.undo, size: 18, color: Colors.white),
                     SizedBox(width: 8),
                     Text(
                       '原路返回',
@@ -591,7 +591,7 @@ class _MapInfoPanel extends StatelessWidget {
                     Row(
                       children: [
                         Icon(
-                          turn.left ? Icons.turn_left_rounded : Icons.turn_right_rounded,
+                          turn.left ? AppIcons.turnLeft : AppIcons.turnRight,
                           size: 15,
                           color: AppColors.ink,
                         ),
@@ -686,7 +686,7 @@ class _Metric extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: AppText.caption.copyWith(color: AppColors.inkSub),
+          style: AppText.bodySmall.copyWith(color: AppColors.inkSub, height: 1.3),
         ),
       ],
     );
@@ -745,7 +745,7 @@ class _RetreatRow extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(Icons.u_turn_left_rounded, size: 15, color: selected ? _kOffColor : AppColors.inkSub),
+            Icon(AppIcons.uTurnLeft, size: 15, color: selected ? _kOffColor : AppColors.inkSub),
             const SizedBox(width: 6),
             Text(
               '撤回起点',
@@ -761,7 +761,7 @@ class _RetreatRow extends StatelessWidget {
               ),
             ),
             Icon(
-              selected ? AppIcons.check : Icons.chevron_right_rounded,
+              selected ? AppIcons.check : AppIcons.chevronRight,
               size: selected ? 15 : 17,
               color: selected ? _kOffColor : AppColors.inkTertiary,
             ),
@@ -913,7 +913,7 @@ class _RadarPanel extends StatelessWidget {
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
-                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      playing ? AppIcons.pause : AppIcons.play,
                       size: 17,
                       color: AppColors.snow,
                     ),

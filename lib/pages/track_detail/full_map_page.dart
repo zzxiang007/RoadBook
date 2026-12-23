@@ -1945,10 +1945,9 @@ class _KmBadge extends StatelessWidget {
         '$km km',
         maxLines: 1,
         softWrap: false,
-        // 地图标注是固定像素尺寸，不随系统字号放大
+        // 地图标注固定像素，字号不低于全局下限 12
         textScaler: TextScaler.noScaling,
         style: AppText.captionStrong.copyWith(
-          fontSize: 10.5,
           height: 1.15,
           color: AppColors.ink,
         ),

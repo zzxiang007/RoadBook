@@ -306,6 +306,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   // 未来一周天气（按当前起点坐标）
   int _weatherSeq = 0;
   List<DayWeather> _weather = const [];
+  DateTime? _weatherAt;
 
   // 线路路评（只读，仅线路详情有 routeId 时加载）
   String? _routeId;
@@ -816,13 +817,19 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     final cached = await WeatherService.instance.peek(start.lat, start.lng);
     if (!mounted || seq != _weatherSeq) return;
     if (cached != null && cached.days.isNotEmpty) {
-      setState(() => _weather = cached.days);
+      setState(() {
+        _weather = cached.days;
+        _weatherAt = cached.at;
+      });
     }
     final online = await NativeBridge.isNetworkAvailable();
     if (!online || !mounted || seq != _weatherSeq) return;
     final snap = await WeatherService.instance.refresh(start.lat, start.lng);
     if (!mounted || seq != _weatherSeq || snap == null || snap.days.isEmpty) return;
-    setState(() => _weather = snap.days);
+    setState(() {
+      _weather = snap.days;
+      _weatherAt = snap.at;
+    });
   }
 
   void _refit() {
@@ -993,6 +1000,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
       _applyDirectionGeometry();
       _selectedDist.value = null;
       _weather = const [];
+      _weatherAt = null;
     });
     showIosToast(
       context,
@@ -1130,7 +1138,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                         const SizedBox(height: 2),
                         Text(
                           savedHint,
-                          style: AppText.caption.copyWith(
+                          style: AppText.bodySmall.copyWith(
                             color: AppColors.inkSub,
                           ),
                         ),
@@ -1479,7 +1487,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                     delay: const Duration(milliseconds: 190),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _WeatherCard(days: _weather),
+                      child: _WeatherCard(days: _weather, updatedAt: _weatherAt),
                     ),
                   ),
                 ],
@@ -1514,29 +1522,17 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                     ),
                   ),
                 ],
-                // 底部留白：滚动到末尾时最后一张卡片停在右下悬浮按钮上方
-                SizedBox(height: 68 + MediaQuery.paddingOf(context).bottom),
+                // 底部留白：末尾卡片可滚动到右下悬浮按钮上方，不被遮挡
+                SizedBox(height: 86 + MediaQuery.paddingOf(context).bottom),
               ],
             ),
           ],
         ),
-        // 底部操作区用纸色背景独立占位，滚动内容不会从按钮下方穿出遮挡卡片
+        // 右下悬浮操作入口：直接浮在内容之上，不占整行、不设底栏
         Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: Container(
-            color: AppColors.paper,
-            padding: EdgeInsets.only(
-              right: 14,
-              top: 4,
-              bottom: 4 + MediaQuery.paddingOf(context).bottom,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [_DetailActionButton(onTap: _showDetailActions)],
-            ),
-          ),
+          right: 16,
+          bottom: 16 + MediaQuery.paddingOf(context).bottom,
+          child: _DetailActionButton(onTap: _showDetailActions),
         ),
       ],
     );

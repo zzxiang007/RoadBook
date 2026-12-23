@@ -216,12 +216,6 @@ class AppRadius {
   static const double pill = 999;
 }
 
-/// 字体：中文走系统黑体（由设备提供最佳字形），数字与拉丁读数用凝缩仪表体，
-/// 靠「凝缩体 + 等宽数字」与中文拉开强对比（Barlow Condensed，SIL OFL 1.1）。
-class AppFonts {
-  static const String numeric = 'BarlowCondensed';
-}
-
 /// iOS 风格动效：短促、可打断、带轻微弹性。
 class AppMotion {
   static const Duration press = Duration(milliseconds: 140);
@@ -242,58 +236,63 @@ class AppHaptics {
   static void error() => HapticFeedback.heavyImpact();
 }
 
-/// 字号阶梯六档：34 / 22 / 17 / 15 / 13 / 11；字重只取 400 / 500 / 700 / 800。
-/// 页面与组件不手写 fontSize，一律引用这里的令牌（换色、换行高用 copyWith）。
-/// 数字读数统一用 [metricHero] / [metric] / [metricMid] / [metricSmall] / [metricLabel] / [metricCaption]（凝缩体 + 等宽数字）。
+/// 字号阶梯对齐主流中文 App（两步路等）：26 / 17 / 16 / 15 / 14 / 13 / 12；
+/// 字重取 400 / 500 / 700，避免中文合成半粗体发糊。页面与组件不手写 fontSize，一律引用这里的令牌。
+/// 可识别性优先：最小字号 12（仅徽标/角标/地图标注），常规辅助信息 ≥13，正文 ≥14；
+/// 禁止用 FittedBox / Transform 缩放把文字压到 12 以下，放不下就换行或删减信息。
+/// 数字读数统一用 [metricHero] / [metric] / [metricMid] / [metricSmall] / [metricLabel] / [metricCaption] / [meta]（等宽数字）。
 class AppText {
-  static const TextStyle largeTitle = TextStyle(
-    fontSize: 34,
-    fontWeight: FontWeight.w800,
-    letterSpacing: -0.5,
-    color: AppColors.ink,
-    height: 1.12,
-  );
-  static const TextStyle title = TextStyle(
-    fontSize: 22,
-    fontWeight: FontWeight.w800,
-    letterSpacing: -0.3,
-    color: AppColors.ink,
-    height: 1.2,
-  );
+  /// 全应用字号下限。
+  static const double minFontSize = 12;
 
-  /// 导航栏标题、弹窗标题、按钮文字：17 / 700。
-  static const TextStyle nav = TextStyle(
-    fontSize: 17,
+  static const TextStyle largeTitle = TextStyle(
+    fontSize: 26,
     fontWeight: FontWeight.w700,
     letterSpacing: -0.2,
     color: AppColors.ink,
     height: 1.25,
   );
-
-  /// 大号正文（输入框、强调说明）：17 / 400。
-  static const TextStyle bodyLarge = TextStyle(
+  static const TextStyle title = TextStyle(
     fontSize: 17,
-    fontWeight: FontWeight.w400,
-    color: AppColors.ink,
-    height: 1.4,
-  );
-  static const TextStyle headline = TextStyle(
-    fontSize: 15,
     fontWeight: FontWeight.w700,
     color: AppColors.ink,
     height: 1.3,
+  );
+
+  /// 导航栏标题、弹窗标题、按钮文字：17 / 600。
+  static const TextStyle nav = TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.w600,
+    color: AppColors.ink,
+    height: 1.3,
+  );
+
+  /// 大号正文（输入框、强调说明）：16 / 400。
+  static const TextStyle bodyLarge = TextStyle(
+    fontSize: 16,
+    fontWeight: FontWeight.w400,
+    color: AppColors.ink,
+    height: 1.5,
+  );
+
+  /// 列表卡片标题、分组标题：16 / 500。
+  static const TextStyle headline = TextStyle(
+    fontSize: 16,
+    fontWeight: FontWeight.w500,
+    color: AppColors.ink,
+    height: 1.35,
   );
   static const TextStyle body = TextStyle(
     fontSize: 15,
     fontWeight: FontWeight.w400,
     color: AppColors.ink,
-    height: 1.45,
+    height: 1.5,
   );
 
-  /// 小号强调（小按钮、标签文字）：13 / 700。
+  /// 小号强调（小按钮、标签文字）：14 / 500。
   static const TextStyle label = TextStyle(
-    fontSize: 13,
-    fontWeight: FontWeight.w700,
+    fontSize: 14,
+    fontWeight: FontWeight.w500,
     color: AppColors.ink,
     height: 1.3,
   );
@@ -303,81 +302,81 @@ class AppText {
     fontSize: 13,
     fontWeight: FontWeight.w400,
     color: AppColors.inkSub,
-    height: 1.4,
+    height: 1.45,
   );
 
-  /// 徽标 / 角标：11 / 700。
+  /// 列表元信息（距离、爬升、用时、人数）：14 / 400，等宽数字。
+  static const TextStyle meta = TextStyle(
+    fontSize: 14,
+    fontWeight: FontWeight.w400,
+    color: AppColors.inkSub,
+    height: 1.35,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// 徽标 / 角标：12 / 500。
   static const TextStyle captionStrong = TextStyle(
-    fontSize: 11,
-    fontWeight: FontWeight.w700,
-    letterSpacing: 0.2,
+    fontSize: 12,
+    fontWeight: FontWeight.w500,
     color: AppColors.ink,
     height: 1.3,
   );
   static const TextStyle caption = TextStyle(
-    fontSize: 11,
-    fontWeight: FontWeight.w500,
-    letterSpacing: 0.2,
+    fontSize: 12,
+    fontWeight: FontWeight.w400,
     color: AppColors.inkTertiary,
     height: 1.3,
   );
 
-  /// 核心读数（详情主距离）：42 / 800。
+  /// 核心读数（详情主距离）：36 / 700。
   static const TextStyle metricHero = TextStyle(
-    fontFamily: AppFonts.numeric,
-    fontSize: 42,
-    fontWeight: FontWeight.w800,
-    height: 1.0,
+    fontSize: 36,
+    fontWeight: FontWeight.w700,
+    height: 1.1,
     letterSpacing: -0.5,
     color: AppColors.ink,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
-  /// 次级读数（行进主指标、汇总数字）：22 / 800。
+  /// 次级读数（行进主指标、汇总数字）：22 / 700。
   static const TextStyle metric = TextStyle(
-    fontFamily: AppFonts.numeric,
     fontSize: 22,
-    fontWeight: FontWeight.w800,
-    height: 1.1,
-    color: AppColors.ink,
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
-
-  /// 紧凑读数（行进指标、收起态关键数据）：18 / 800。
-  static const TextStyle metricMid = TextStyle(
-    fontFamily: AppFonts.numeric,
-    fontSize: 18,
-    fontWeight: FontWeight.w800,
-    height: 1.15,
-    letterSpacing: -0.2,
-    color: AppColors.ink,
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
-
-  /// 行内读数（卡片距离、列表数值）：15 / 700。
-  static const TextStyle metricSmall = TextStyle(
-    fontFamily: AppFonts.numeric,
-    fontSize: 15,
     fontWeight: FontWeight.w700,
     height: 1.15,
     color: AppColors.ink,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
-  /// 图表刻度与单位（凝缩体）：12 / 500。
+  /// 紧凑读数（行进指标、收起态关键数据）：18 / 700。
+  static const TextStyle metricMid = TextStyle(
+    fontSize: 18,
+    fontWeight: FontWeight.w700,
+    height: 1.2,
+    color: AppColors.ink,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// 行内读数（卡片距离、列表数值）：14 / 600。
+  static const TextStyle metricSmall = TextStyle(
+    fontSize: 14,
+    fontWeight: FontWeight.w600,
+    height: 1.2,
+    color: AppColors.ink,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// 图表刻度与单位：12 / 400。
   static const TextStyle metricLabel = TextStyle(
-    fontFamily: AppFonts.numeric,
     fontSize: 12,
-    fontWeight: FontWeight.w500,
+    fontWeight: FontWeight.w400,
     color: AppColors.inkSub,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
-  /// 图表强调读数（凝缩体）：13 / 700。
+  /// 图表强调读数：13 / 500。
   static const TextStyle metricCaption = TextStyle(
-    fontFamily: AppFonts.numeric,
     fontSize: 13,
-    fontWeight: FontWeight.w700,
+    fontWeight: FontWeight.w500,
     color: AppColors.forest,
     fontFeatures: [FontFeature.tabularFigures()],
   );

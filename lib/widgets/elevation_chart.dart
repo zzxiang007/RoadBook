@@ -480,7 +480,7 @@ class _ElevationChartState extends State<ElevationChart>
                   textAlign: TextAlign.right,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppText.caption.copyWith(color: AppColors.inkTertiary),
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
                 ),
               ),
             ],
@@ -566,6 +566,8 @@ class _ElevationPainter extends CustomPainter {
   double _cacheRange = 1;
   double _cacheTotalDist = 0;
   double _cacheVisibleEnd = 0;
+  int _cacheMaxIdx = 0;
+  int _cacheMinIdx = 0;
   final List<double> _tickXs = [];
 
   double _xOf(double d) {
@@ -610,14 +612,6 @@ class _ElevationPainter extends CustomPainter {
         (samples[i].remainAsc - samples[i - 1].remainAsc) * t;
   }
 
-  // 以 ±40 米窗口估算当前坡度，避免单点高程噪声导致读数乱跳
-  double _slopeAt(double d) {
-    final a = math.max(0.0, d - 40);
-    final b = math.min(_cacheTotalDist, d + 40);
-    if (b - a < 4) return 0;
-    return (_eleAt(b) - _eleAt(a)) / (b - a) * 100;
-  }
-
   void _buildStaticCache(Size size) {
     final chartH = size.height - topPad - bottomPad;
     final chartW = size.width - leftPad;
@@ -636,6 +630,14 @@ class _ElevationPainter extends CustomPainter {
       totalDist,
       (viewStart + visibleSpan) * totalDist,
     );
+    var maxIdx = 0;
+    var minIdx = 0;
+    for (var i = 1; i < samples.length; i++) {
+      if (samples[i].ele > samples[maxIdx].ele) maxIdx = i;
+      if (samples[i].ele < samples[minIdx].ele) minIdx = i;
+    }
+    _cacheMaxIdx = maxIdx;
+    _cacheMinIdx = minIdx;
     _staticLabels.clear();
     _staticLabelPositions.clear();
     _tickXs.clear();
@@ -789,6 +791,23 @@ class _ElevationPainter extends CustomPainter {
       canvas.drawCircle(tip, 3.4, Paint()..color = AppColors.sunrise);
     }
 
+    // 最高点 / 最低点：在曲线上标出极值位置与读数；拖动游标时让位给气泡
+    final hasSelection = selectedDist?.value != null;
+    _drawExtremeMarker(
+      canvas,
+      size,
+      _cacheMaxIdx,
+      isMax: true,
+      showLabel: !hasSelection,
+    );
+    _drawExtremeMarker(
+      canvas,
+      size,
+      _cacheMinIdx,
+      isMax: false,
+      showLabel: !hasSelection,
+    );
+
     // 我的位置：蓝色竖线 + 圆点（与地图上的定位蓝点一致）
     if (userDist != null && userDist! >= 0 && userDist! <= totalDist) {
       final ux = _xOf(userDist!);
@@ -850,20 +869,77 @@ class _ElevationPainter extends CustomPainter {
             ..strokeWidth = 2.2,
         );
 
-        // 信息气泡：第一行距离 + 海拔，第二行坡度 + 剩余爬升，拖动即读，无需切换
-        final slope = _slopeAt(selDist);
-        final slopeText =
-            '${slope >= 0 ? '+' : ''}${slope.toStringAsFixed(slope.abs() >= 10 ? 0 : 1)}%';
+        // 信息气泡：第一行距离 + 海拔，第二行剩余爬升，拖动即读，无需切换
         _drawInfoBubble(
           canvas,
           sx,
           sy,
-          '${(selDist / 1000).toStringAsFixed(2)} km · ${sEle.round()} m',
-          '坡度 $slopeText · 剩余爬升 ${_remainAscAt(selDist).round()} m',
+          '${(selDist / 1000).toStringAsFixed(2)} km · 海拔 ${sEle.round()} m',
+          '剩余爬升 ${_remainAscAt(selDist).round()} m',
           size.width,
         );
       }
     }
+  }
+
+  void _drawExtremeMarker(
+    Canvas canvas,
+    Size size,
+    int index, {
+    required bool isMax,
+    bool showLabel = true,
+  }) {
+    if (index < 0 || index >= samples.length) return;
+    final s = samples[index];
+    final x = _xOf(s.dist);
+    if (x < leftPad || x > size.width) return;
+    final y = _yOf(s.ele);
+    final color = isMax ? AppColors.sunriseInk : AppColors.forest;
+
+    canvas.drawCircle(Offset(x, y), 6, Paint()..color = AppColors.surface);
+    canvas.drawCircle(Offset(x, y), 3.6, Paint()..color = color);
+    if (!showLabel) return;
+
+    final tp = TextPainter(
+      text: TextSpan(
+        text: '${isMax ? '最高' : '最低'} ${s.ele.round()} m',
+        style: AppText.caption.copyWith(
+          color: color,
+          fontWeight: FontWeight.w700,
+          height: 1.0,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    const padH = 5.0;
+    const padV = 3.0;
+    final w = tp.width + padH * 2;
+    final h = tp.height + padV * 2;
+    var left = x + 7;
+    if (left + w > size.width - 2) left = x - 7 - w;
+    left = left.clamp(leftPad, math.max(leftPad, size.width - w));
+    final bottom = topPad + _cacheChartH;
+    var top = isMax ? y - h - 6 : y + 6;
+    if (isMax && top < topPad) top = y + 8;
+    if (!isMax && top + h > bottom) top = y - h - 8;
+    top = top.clamp(topPad, math.max(topPad, bottom - h));
+
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(left, top, w, h),
+      const Radius.circular(5),
+    );
+    canvas.drawRRect(
+      rect,
+      Paint()..color = AppColors.surface.withValues(alpha: 0.94),
+    );
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..color = color.withValues(alpha: 0.35)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+    tp.paint(canvas, Offset(left + padH, top + padV));
   }
 
   static void _drawDashedLine(
@@ -908,7 +984,9 @@ class _ElevationPainter extends CustomPainter {
       textDirection: TextDirection.ltr,
     )..layout();
     final bubbleW = math.max(tp1.width, tp2.width) + 16;
-    const bubbleH = 35.0;
+    const padV = 6.0;
+    const lineGap = 2.0;
+    final bubbleH = padV + tp1.height + lineGap + tp2.height + padV;
     var left = x - bubbleW / 2;
     if (left < leftPad) left = leftPad;
     if (left + bubbleW > maxWidth) left = maxWidth - bubbleW;
@@ -929,8 +1007,8 @@ class _ElevationPainter extends CustomPainter {
       ..lineTo(x + 4, top + bubbleH)
       ..close();
     canvas.drawPath(tri, Paint()..color = AppColors.forestDeep.withValues(alpha: 0.94));
-    tp1.paint(canvas, Offset(left + 8, top + 4));
-    tp2.paint(canvas, Offset(left + 8, top + 4 + tp1.height + 1));
+    tp1.paint(canvas, Offset(left + 8, top + padV));
+    tp2.paint(canvas, Offset(left + 8, top + padV + tp1.height + lineGap));
   }
 
   /// 选一个“好看”的刻度间隔（1/2/5 × 10^n），使刻度数落在 4~6。

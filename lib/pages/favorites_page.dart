@@ -77,6 +77,33 @@ class FavoritesPage extends StatelessWidget {
                     ],
                   ),
                 ),
+                confirmDismiss: (_) async {
+                  final ok = await showCupertinoDialog<bool>(
+                    context: context,
+                    builder: (ctx) => CupertinoAlertDialog(
+                      title: const Text('取消收藏'),
+                      content: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          '将《${item.displayTitle}》移出收藏，已下载的离线包会保留。',
+                          style: AppText.bodySmall,
+                        ),
+                      ),
+                      actions: [
+                        CupertinoDialogAction(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('保留'),
+                        ),
+                        CupertinoDialogAction(
+                          isDestructiveAction: true,
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('取消收藏'),
+                        ),
+                      ],
+                    ),
+                  );
+                  return ok == true;
+                },
                 onDismissed: (_) {
                   AppHaptics.light();
                   unawaited(FavoritesStore.remove(item.href));

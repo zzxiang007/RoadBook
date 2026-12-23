@@ -507,30 +507,28 @@ class _RidgeGlyphPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final w = size.width;
     final h = size.height;
-    // 圆润山形：主峰和侧峰都用曲线过渡，缩小后也不显得尖利
+    // 与全局图标规范一致：线型山形轮廓，圆润峰顶，不填充
     final path = buildSoftRidgePath(
       const [
-        Offset(0.0, 1.0),
+        Offset(0.0, 0.92),
         Offset(0.40, 0.10),
         Offset(0.60, 0.50),
         Offset(0.73, 0.30),
-        Offset(1.0, 1.0),
+        Offset(1.0, 0.92),
       ],
       size,
       roundness: 0.46,
-    )..close();
-    canvas.drawPath(path, Paint()..color = color);
-    // 雪顶：顺着圆润主峰走势画一个柔和的小雪帽
-    final snow = Path()
-      ..moveTo(w * 0.29, h * 0.38)
-      ..quadraticBezierTo(w * 0.35, h * 0.22, w * 0.40, h * 0.13)
-      ..quadraticBezierTo(w * 0.45, h * 0.20, w * 0.50, h * 0.30)
-      ..quadraticBezierTo(w * 0.44, h * 0.26, w * 0.40, h * 0.24)
-      ..quadraticBezierTo(w * 0.35, h * 0.28, w * 0.29, h * 0.38)
-      ..close();
-    canvas.drawPath(snow, Paint()..color = Colors.white.withValues(alpha: 0.85));
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.4, h * 0.11)
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round,
+    );
   }
 
   @override

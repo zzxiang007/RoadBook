@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import '../models/track_models.dart';
 import '../services/bulu_data_source.dart';
 import '../services/engine_scope.dart';
+import '../services/favorites_store.dart';
 import '../services/thumb_cache.dart';
 import '../services/track_preview_cache.dart';
 import '../theme.dart';
@@ -25,7 +26,10 @@ class TrackCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // 标题固定两行高度：单行标题也占满两行，列表卡片高度保持一致
     final titleHeight =
-        MediaQuery.textScalerOf(context).scale(15) * 1.32 * 2 + 1;
+        MediaQuery.textScalerOf(context).scale(AppText.headline.fontSize!) *
+            AppText.headline.height! *
+            2 +
+        1;
     final nativeDifficulty = (item.meta?.difficultyName ?? '').trim();
     final grade = nativeDifficulty.isNotEmpty
         ? '难度·$nativeDifficulty'
@@ -49,7 +53,7 @@ class TrackCard extends StatelessWidget {
         padding: const EdgeInsets.all(10),
         child: Row(
           children: [
-            _Thumb(item: item),
+            _ThumbWithBadges(item: item),
             const SizedBox(width: 13),
             Expanded(
               child: Column(
@@ -64,11 +68,7 @@ class TrackCard extends StatelessWidget {
                       maxLines: 2,
                       softWrap: true,
                       overflow: TextOverflow.ellipsis,
-                      style: AppText.headline.copyWith(
-                        color: AppColors.ink,
-                        height: 1.32,
-                        letterSpacing: -0.1,
-                      ),
+                      style: AppText.headline.copyWith(color: AppColors.ink),
                     ),
                   ),
                   const SizedBox(height: 5),
@@ -126,13 +126,11 @@ class TrackCard extends StatelessWidget {
                   ),
                   if (item.ascentMeters != null ||
                       item.maxEle != null ||
-                      (item.publishDate?.isNotEmpty ?? false) ||
                       item.downloads != null) ...[
                     const SizedBox(height: 7),
                     TrackStatsRow(
                       ascentMeters: item.ascentMeters,
                       maxEle: item.maxEle,
-                      publishDate: item.meta?.recordDate ?? item.publishDate,
                       downloads: item.downloads,
                     ),
                   ],
@@ -142,6 +140,66 @@ class TrackCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ThumbWithBadges extends StatelessWidget {
+  const _ThumbWithBadges({required this.item});
+
+  final TrackSummary item;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: _ThumbState._w,
+      height: _ThumbState._h,
+      child: Stack(
+        children: [
+          Positioned.fill(child: _Thumb(item: item)),
+          Positioned.fill(
+            child: IgnorePointer(child: _TrackStatusOverlay(item: item)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 卡片缩略图上的收藏角标（右上）。
+class _TrackStatusOverlay extends StatelessWidget {
+  const _TrackStatusOverlay({required this.item});
+
+  final TrackSummary item;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: FavoritesStore.changes,
+      builder: (_, __) {
+        if (!FavoritesStore.contains(item.href)) {
+          return const SizedBox.shrink();
+        }
+        return Align(
+          alignment: Alignment.topRight,
+          child: Container(
+            width: 22,
+            height: 22,
+            margin: const EdgeInsets.all(4),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.surface.withValues(alpha: 0.94),
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.lineSoft, width: 0.6),
+            ),
+            child: const Icon(
+              AppIcons.favorite,
+              size: 12,
+              color: AppColors.sunrise,
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -255,19 +313,18 @@ class _ThumbState extends State<_Thumb> {
   }
 }
 
-/// 轨迹概览数据：爬升 / 最高海拔 / 下载量 / 日期（SF 风格小图标 + 数值）。
+/// 轨迹概览数据：爬升 / 最高海拔 / 下载量（线型小图标 + 14 号数值，一行放得下）。
+/// 记录日期等次要信息留在详情页，不挤占列表卡片。
 class TrackStatsRow extends StatelessWidget {
   const TrackStatsRow({
     super.key,
     required this.ascentMeters,
     required this.maxEle,
-    required this.publishDate,
     this.downloads,
   });
 
   final double? ascentMeters;
   final double? maxEle;
-  final String? publishDate;
   final int? downloads;
 
   @override
@@ -277,24 +334,15 @@ class TrackStatsRow extends StatelessWidget {
         _MiniStat(icon: AppIcons.ascent, value: '${ascentMeters!.round()} m'),
       if (maxEle != null)
         _MiniStat(icon: AppIcons.elevation, value: '${maxEle!.round()} m'),
-      if (publishDate != null && publishDate!.isNotEmpty)
-        _MiniStat(icon: AppIcons.date, value: publishDate!),
       if (downloads != null)
         _MiniStat(icon: AppIcons.downloads, value: formatCount(downloads)),
     ];
     if (stats.isEmpty) return const SizedBox.shrink();
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < stats.length; i++) ...[
-            if (i > 0) const SizedBox(width: 12),
-            stats[i],
-          ],
-        ],
-      ),
+    return Wrap(
+      spacing: 12,
+      runSpacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: stats,
     );
   }
 }
@@ -310,12 +358,9 @@ class _MiniStat extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: AppColors.moss),
-        const SizedBox(width: 3),
-        Text(
-          value,
-          style: AppText.metricSmall.copyWith(color: AppColors.inkSub),
-        ),
+        Icon(icon, size: 15, color: AppColors.moss),
+        const SizedBox(width: 4),
+        Text(value, style: AppText.meta.copyWith(color: AppColors.inkSub)),
       ],
     );
   }

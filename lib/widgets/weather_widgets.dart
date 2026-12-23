@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../services/weather_service.dart';
 import '../theme.dart';
+import '../utils/formatters.dart';
 import 'alpine_motion.dart';
 import 'outdoor_icons.dart';
 import 'ui_kit.dart';
@@ -53,11 +54,11 @@ class HourlyWeatherStrip extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
-                  height: lineH(17, 11, 1.3),
+                  height: lineH(18, 13, 1.3),
                   child: Text(
                     i == 0 ? '现在' : hours[i].hourLabel,
                     maxLines: 1,
-                    style: AppText.caption.copyWith(color: sub),
+                    style: AppText.bodySmall.copyWith(color: sub, height: 1.3),
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -78,11 +79,15 @@ class HourlyWeatherStrip extends StatelessWidget {
                   ),
                 ),
                 SizedBox(
-                  height: lineH(15, 11, 1.3),
+                  height: lineH(18, 13, 1.3),
                   child: hours[i].precipProb >= 30
                       ? Text(
                           '${hours[i].precipProb}%',
-                          style: AppText.captionStrong.copyWith(color: AppColors.blue),
+                          style: AppText.bodySmall.copyWith(
+                            color: AppColors.blue,
+                            fontWeight: FontWeight.w500,
+                            height: 1.3,
+                          ),
                         )
                       : const SizedBox.shrink(),
                 ),
@@ -178,7 +183,10 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                       style: AppText.label.copyWith(color: AppColors.ink),
                     ),
                   ),
-                  const Text('未来 7 天', style: AppText.caption),
+                  Text(
+                    '今天起 7 天',
+                    style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                  ),
                 ],
               ),
               if (advice.isNotEmpty) ...[
@@ -214,6 +222,14 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                       Expanded(child: _DayCell(d: days[i])),
                     ],
                   ],
+                ),
+                const SizedBox(height: 9),
+                Text(
+                  '未来 7 天预报 · 更新于 ${formatShortDateTime(snap.at)}',
+                  style: AppText.bodySmall.copyWith(
+                    color: AppColors.inkTertiary,
+                    height: 1.35,
+                  ),
                 ),
               ],
             ],
