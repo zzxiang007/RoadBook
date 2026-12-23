@@ -369,6 +369,9 @@ class CachedBuluEngine implements BuluDataSource {
   }
 
   @override
+  Future<NativeTrackMeta?> fetchTrackMeta(String id) => _inner.fetchTrackMeta(id);
+
+  @override
   Future<RouteCommentsOutcome> fetchRouteComments(
     String routeId, {
     int page = 1,

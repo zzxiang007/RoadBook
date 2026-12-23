@@ -151,6 +151,9 @@ abstract class BuluDataSource {
     bool Function()? isStale,
   }) async => false;
 
+  /// 按轨迹编号补拉原生基础信息（下载量、发布时间、最高海拔等）；默认无数据。
+  Future<NativeTrackMeta?> fetchTrackMeta(String id) async => null;
+
   /// 两步路线路路评（只读）；仅线路详情可用，默认返回空列表。
   Future<RouteCommentsOutcome> fetchRouteComments(
     String routeId, {

@@ -12,6 +12,7 @@ import '../utils/track_preview.dart';
 import 'alpine_decor.dart';
 import 'alpine_motion.dart';
 import 'outdoor_icons.dart';
+import 'track_grade_badge.dart';
 import 'track_route_preview.dart';
 import 'ui_kit.dart';
 
@@ -30,16 +31,16 @@ class TrackCard extends StatelessWidget {
             AppText.headline.height! *
             2 +
         1;
-    final nativeDifficulty = (item.meta?.difficultyName ?? '').trim();
-    final grade = nativeDifficulty.isNotEmpty
-        ? '难度·$nativeDifficulty'
-        : () {
-            final inferred = intensityLabelOf(
-              distanceKm: item.distanceKm,
-              ascentMeters: item.ascentMeters,
-            );
-            return inferred == null ? null : '强度·$inferred';
-          }();
+    final meta = item.meta;
+    final grade = TrackGradeBadge.resolve(
+      difficultyName: meta?.difficultyName,
+      distanceKm:
+          item.distanceKm ??
+          (meta?.distanceMeters != null ? meta!.distanceMeters! / 1000 : null),
+      ascentMeters: item.ascentMeters ?? meta?.climbMeters,
+    );
+    final publishDate =
+        (item.publishDate ?? meta?.publishDate ?? meta?.recordDate ?? '').trim();
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.card),
@@ -60,16 +61,35 @@ class TrackCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // 固定两行高度：单行标题也占满两行，列表卡片高度保持一致
-                  SizedBox(
-                    height: titleHeight,
-                    child: Text(
-                      item.displayTitle,
-                      maxLines: 2,
-                      softWrap: true,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.headline.copyWith(color: AppColors.ink),
-                    ),
+                  // 固定两行高度：单行标题也占满两行，列表卡片高度保持一致；强度徽标固定在右上角
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: titleHeight,
+                          child: Text(
+                            item.displayTitle,
+                            maxLines: 2,
+                            softWrap: true,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.headline.copyWith(
+                              color: AppColors.ink,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (grade != null) ...[
+                        const SizedBox(width: 6),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: TrackGradeBadge(
+                            label: grade.label,
+                            color: grade.color,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 5),
                   Row(
@@ -81,47 +101,28 @@ class TrackCard extends StatelessWidget {
                             color: AppColors.forest,
                           ),
                         ),
-                        Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 5),
-                          child: Text(
-                            '·',
-                            style: AppText.bodySmall.copyWith(
-                              color: AppColors.inkTertiary,
+                        if (publishDate.isNotEmpty)
+                          Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 5),
+                            child: Text(
+                              '·',
+                              style: AppText.bodySmall.copyWith(
+                                color: AppColors.inkTertiary,
+                              ),
                             ),
                           ),
-                        ),
                       ],
-                      Expanded(
-                        child: Text(
-                          item.displayRegion,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.bodySmall.copyWith(
-                            color: AppColors.inkSub,
-                          ),
-                        ),
-                      ),
-                      if (grade != null) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceAlt,
-                            borderRadius: BorderRadius.circular(AppRadius.pill),
-                          ),
+                      if (publishDate.isNotEmpty)
+                        Expanded(
                           child: Text(
-                            grade,
+                            publishDate,
                             maxLines: 1,
-                            style: AppText.captionStrong.copyWith(
-                              color: AppColors.forest,
-                              height: 1.2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.bodySmall.copyWith(
+                              color: AppColors.inkSub,
                             ),
                           ),
                         ),
-                      ],
                     ],
                   ),
                   if (item.ascentMeters != null ||
@@ -321,11 +322,13 @@ class TrackStatsRow extends StatelessWidget {
     required this.ascentMeters,
     required this.maxEle,
     this.downloads,
+    this.trailing,
   });
 
   final double? ascentMeters;
   final double? maxEle;
   final int? downloads;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -336,6 +339,7 @@ class TrackStatsRow extends StatelessWidget {
         _MiniStat(icon: AppIcons.elevation, value: '${maxEle!.round()} m'),
       if (downloads != null)
         _MiniStat(icon: AppIcons.downloads, value: formatCount(downloads)),
+      if (trailing != null) trailing!,
     ];
     if (stats.isEmpty) return const SizedBox.shrink();
     return Wrap(

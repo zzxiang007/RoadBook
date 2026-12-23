@@ -722,6 +722,8 @@ NearbyTrack? nativeRouteToNearby(
     distanceKm: distanceKm,
     ascentMeters: climb,
     maxEle: meta.maxEle,
+    downloads: meta.downloads,
+    publishDate: meta.publishDate,
     collects: meta.collects,
     meta: meta,
     routeId: _intString(raw['id']),
@@ -732,7 +734,10 @@ NearbyTrack? nativeRouteToNearby(
     distanceKm: distanceKm,
     distanceFromPointKm: fromPointKm,
     ascentMeters: climb,
+    maxEle: meta.maxEle,
     paths: const [],
+    publishDate: meta.publishDate,
+    downloads: meta.downloads,
     summary: summary,
   );
 }

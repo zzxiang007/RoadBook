@@ -113,6 +113,9 @@ class _FakeEngine implements BuluDataSource {
   }) async => false;
 
   @override
+  Future<NativeTrackMeta?> fetchTrackMeta(String id) async => null;
+
+  @override
   Future<RouteCommentsOutcome> fetchRouteComments(
     String routeId, {
     int page = 1,

@@ -1001,13 +1001,12 @@ class _FactCell extends StatelessWidget {
   }
 }
 
-/// 轨迹补充数据：下降 / 最低海拔 / 平均速度 / 点数 / 标注点 / 互动数据。
+/// 轨迹补充数据：下降 / 最低海拔 / 平均速度 / 点数 / 收藏 / 点赞。
 class _TrackDataCard extends StatelessWidget {
-  const _TrackDataCard({required this.detail, this.meta, this.onMarkersTap});
+  const _TrackDataCard({required this.detail, this.meta});
 
   final TrackDetail detail;
   final NativeTrackMeta? meta;
-  final VoidCallback? onMarkersTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1018,16 +1017,9 @@ class _TrackDataCard extends StatelessWidget {
       avgSpeed = detail.displayDistanceKm / (durationSeconds / 3600);
     }
     final cells = <_DataCellData>[];
-    void add(
-      IconData icon,
-      String label,
-      String? value, {
-      VoidCallback? onTap,
-    }) {
+    void add(String label, String? value) {
       if (value == null || value.isEmpty) return;
-      cells.add(
-        _DataCellData(icon: icon, label: label, value: value, onTap: onTap),
-      );
+      cells.add(_DataCellData(label: label, value: value));
     }
 
     final descent =
@@ -1036,39 +1028,16 @@ class _TrackDataCard extends StatelessWidget {
     final minEle = m?.minEle ?? detail.minEle;
     final points =
         m?.pointCount ?? (detail.pointCount > 0 ? detail.pointCount : null);
-    final nativeMarkers = m?.markPointCount ?? 0;
-    final kmlMarkers = detail.markersLoaded ? detail.markers.length : 0;
-    final markers = nativeMarkers > 0
-        ? nativeMarkers
-        : (kmlMarkers > 0 ? kmlMarkers : null);
     String? positiveCount(int? n) => n != null && n > 0 ? formatCount(n) : null;
+    add('累计下降', descent == null ? null : formatMeters(descent));
+    add('最低海拔', minEle == null ? null : formatMeters(minEle));
     add(
-      AppIcons.descent,
-      '累计下降',
-      descent == null ? null : formatMeters(descent),
-    );
-    add(
-      AppIcons.minElevation,
-      '最低海拔',
-      minEle == null ? null : formatMeters(minEle),
-    );
-    add(
-      AppIcons.speed,
       '平均速度',
       avgSpeed == null ? null : '${avgSpeed.toStringAsFixed(1)} km/h',
     );
-    add(AppIcons.trackPoints, '轨迹点', points == null ? null : '$points');
-    add(
-      AppIcons.marker,
-      '标注点',
-      markers == null ? null : '$markers',
-      onTap: onMarkersTap != null && detail.markers.isNotEmpty
-          ? onMarkersTap
-          : null,
-    );
-    add(AppIcons.collect, '收藏', positiveCount(m?.collects));
-    add(AppIcons.like, '点赞', positiveCount(m?.likes));
-    add(AppIcons.comment, '评论', positiveCount(m?.comments));
+    add('轨迹点', points == null ? null : '$points');
+    add('收藏', positiveCount(m?.collects));
+    add('点赞', positiveCount(m?.likes));
     if (cells.isEmpty) return const SizedBox.shrink();
 
     final rows = <List<_DataCellData>>[];
@@ -1115,17 +1084,10 @@ class _TrackDataCard extends StatelessWidget {
 }
 
 class _DataCellData {
-  const _DataCellData({
-    required this.icon,
-    required this.label,
-    required this.value,
-    this.onTap,
-  });
+  const _DataCellData({required this.label, required this.value});
 
-  final IconData icon;
   final String label;
   final String value;
-  final VoidCallback? onTap;
 }
 
 class _DataCell extends StatelessWidget {
@@ -1135,61 +1097,27 @@ class _DataCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final content = Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(data.icon, size: 13, color: AppColors.moss),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                data.label,
-                style: AppText.bodySmall.copyWith(
-                  color: AppColors.inkSub,
-                  height: 1.25,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        if (data.onTap == null)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              data.value,
-              style: AppText.metricMid.copyWith(color: AppColors.ink),
-            ),
-          )
-        else
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Flexible(
-                child: Text(
-                  data.value,
-                  style: AppText.metricMid.copyWith(color: AppColors.ink),
-                ),
-              ),
-              const SizedBox(width: 3),
-              const Icon(
-                AppIcons.chevronRight,
-                size: 17,
-                color: AppColors.moss,
-              ),
-            ],
+        Text(
+          data.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppText.bodySmall.copyWith(
+            color: AppColors.inkSub,
+            height: 1.25,
           ),
+        ),
+        const SizedBox(height: 5),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            data.value,
+            style: AppText.metricMid.copyWith(color: AppColors.ink),
+          ),
+        ),
       ],
-    );
-    if (data.onTap == null) return content;
-    return AppPressable(
-      onTap: data.onTap!,
-      borderRadius: BorderRadius.circular(8),
-      pressedScale: 0.96,
-      child: content,
     );
   }
 }
@@ -1621,163 +1549,6 @@ class _MarkerPhoto extends StatelessWidget {
             errorBuilder: (_, __, ___) => fallback,
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _MarkerListItem {
-  const _MarkerListItem({
-    required this.index,
-    required this.marker,
-    required this.distanceMeters,
-  });
-
-  final int index;
-  final TrackMarker marker;
-  final double? distanceMeters;
-}
-
-class _MarkersListSheet extends StatelessWidget {
-  const _MarkersListSheet({required this.items, required this.onPick});
-
-  final List<_MarkerListItem> items;
-  final ValueChanged<int> onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final height = MediaQuery.sizeOf(context).height * 0.72;
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    return Container(
-      height: height,
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppRadius.card),
-        ),
-      ),
-      padding: EdgeInsets.only(bottom: bottom),
-      child: Column(
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppColors.line,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                const Text('沿途标注', style: AppText.headline),
-                const Spacer(),
-                Text(
-                  '${items.length} 个',
-                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-              physics: const BouncingScrollPhysics(),
-              itemCount: items.length,
-              separatorBuilder: (_, __) => const Divider(
-                height: 0.5,
-                thickness: 0.5,
-                indent: 58,
-                endIndent: 10,
-                color: AppColors.lineSoft,
-              ),
-              itemBuilder: (_, i) {
-                final item = items[i];
-                final name = item.marker.name.trim().isEmpty
-                    ? '标注点'
-                    : item.marker.name.trim();
-                final meta = <String>[
-                  if (item.distanceMeters != null)
-                    '距起点 ${formatNearbyDistance(item.distanceMeters! / 1000)}',
-                  if (item.marker.ele != null && item.marker.ele!.isFinite)
-                    '海拔 ${item.marker.ele!.round()} m',
-                  if (item.marker.photos.isNotEmpty)
-                    '${item.marker.photos.length} 张照片',
-                ];
-                return AppPressable(
-                  onTap: () => onPick(item.index),
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                  pressedScale: 0.99,
-                  haptic: false,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 11,
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 28,
-                          height: 28,
-                          alignment: Alignment.center,
-                          decoration: const BoxDecoration(
-                            color: AppColors.surfaceAlt,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Text(
-                            '${i + 1}',
-                            style: AppText.captionStrong.copyWith(
-                              color: AppColors.forest,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppText.body.copyWith(
-                                  color: AppColors.ink,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              if (meta.isNotEmpty) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  meta.join(' · '),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppText.bodySmall.copyWith(
-                                    color: AppColors.inkSub,
-                                    height: 1.3,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        const Icon(
-                          AppIcons.chevronRight,
-                          size: 18,
-                          color: AppColors.moss,
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
       ),
     );
   }

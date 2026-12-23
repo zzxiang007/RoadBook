@@ -27,6 +27,8 @@ import '../utils/track_filter.dart';
 import '../widgets/alpine_motion.dart';
 import '../widgets/outdoor_icons.dart';
 import '../widgets/outdoor_states.dart';
+import '../widgets/track_card.dart';
+import '../widgets/track_grade_badge.dart';
 import '../widgets/ui_kit.dart';
 import 'login_page.dart';
 import 'track_detail_page.dart';
@@ -662,6 +664,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       _pathsFailed.clear();
       _syncCombined();
     });
+    unawaited(_loadNearbyMeta(engine, sorted, point, seq));
     if (_items.isNotEmpty) _collapseSheet();
     if (needPaths.isEmpty) {
       unawaited(
@@ -729,7 +732,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
             distanceKm: t.distanceKm,
             distanceFromPointKm: d.isFinite ? d / 1000 : t.distanceFromPointKm,
             ascentMeters: t.ascentMeters,
-            maxEle: t.maxEle,
+            maxEle: t.maxEle ?? _maxEleOfPaths(paths),
             paths: paths,
             publishDate: t.publishDate,
             downloads: t.downloads,
@@ -748,6 +751,54 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         _syncCombined(keepSelectedId: selectedId);
       }
     });
+  }
+
+  /// 路网列表接口不带下载量、发布时间与最高海拔，按轨迹编号补拉基础信息。
+  Future<void> _loadNearbyMeta(
+    BuluDataSource engine,
+    List<NearbyTrack> items,
+    LatLng point,
+    int seq,
+  ) async {
+    if (items.isEmpty) return;
+    final queue = List<NearbyTrack>.from(items);
+    Future<void> worker() async {
+      while (queue.isNotEmpty) {
+        if (!mounted || seq != _seq) return;
+        final t = queue.removeAt(0);
+        final meta = await engine.fetchTrackMeta(t.id);
+        if (meta == null || !mounted || seq != _seq) continue;
+        final nearbyIdx = _nearbyItems.indexWhere((e) => e.id == t.id);
+        if (nearbyIdx < 0) continue;
+        final cur = _nearbyItems[nearbyIdx];
+        final updated = NearbyTrack(
+          id: cur.id,
+          title: cur.title,
+          distanceKm: cur.distanceKm,
+          distanceFromPointKm: cur.distanceFromPointKm,
+          ascentMeters: cur.ascentMeters ?? meta.climbMeters,
+          maxEle: cur.maxEle ?? meta.maxEle,
+          paths: cur.paths,
+          publishDate: cur.publishDate ?? meta.publishDate ?? meta.recordDate,
+          downloads: cur.downloads ?? meta.downloads,
+          summary: cur.summary,
+        );
+        final nextNearby = [..._nearbyItems]..[nearbyIdx] = updated;
+        final itemIdx = _items.indexWhere((e) => e.id == t.id);
+        final nextItems = [..._items];
+        if (itemIdx >= 0) nextItems[itemIdx] = updated;
+        setState(() {
+          _nearbyItems = nextNearby;
+          _items = nextItems;
+        });
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 4; i++) worker()]);
+    if (!mounted || seq != _seq || _nearbyItems.isEmpty) return;
+    unawaited(
+      NearbyCache.save(point.latitude, point.longitude, _nearbyItems, _hasMore),
+    );
   }
 
   /// 点位海拔：优先等高线缓存，无缓存时联网取一次。
@@ -796,6 +847,17 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       downloads: s.downloads,
       summary: s,
     );
+  }
+
+  double? _maxEleOfPaths(List<List<TrackPoint>> paths) {
+    double? max;
+    for (final seg in paths) {
+      for (final p in seg) {
+        final e = p.ele;
+        if (e != null && e.isFinite && (max == null || e > max)) max = e;
+      }
+    }
+    return max;
   }
 
   double _nearestMetersFromPaths(List<List<TrackPoint>> paths, LatLng origin) {
@@ -2109,18 +2171,44 @@ class _NearbyRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final distance = item.distanceKm == null
-        ? '--'
-        : formatKm(item.distanceKm!);
-    final downloads = item.downloads;
     final meta = item.summary?.meta;
-    final date =
-        (meta?.recordDate ?? item.publishDate ?? meta?.publishDate ?? '')
-            .trim();
-    final difficulty = (meta?.difficultyName ?? '').trim();
+    final date = (item.publishDate ??
+            item.summary?.publishDate ??
+            meta?.publishDate ??
+            meta?.recordDate ??
+            '')
+        .trim();
     final climb = item.ascentMeters ?? meta?.climbMeters;
-    final durationSec = meta?.durationSeconds;
-    final completed = meta?.completedCount;
+    final maxEle = item.maxEle ?? item.summary?.maxEle ?? meta?.maxEle;
+    final downloads =
+        item.downloads ?? item.summary?.downloads ?? meta?.downloads;
+    final grade = TrackGradeBadge.resolve(
+      difficultyName: meta?.difficultyName,
+      distanceKm: item.distanceKm,
+      ascentMeters: climb,
+    );
+    final Widget? pathStatus = pathsPending
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AlpineLoader(size: 14),
+              const SizedBox(width: 4),
+              Text(
+                '轨迹线加载中',
+                style: AppText.meta.copyWith(
+                  color: AppColors.inkSub,
+                  height: 1.2,
+                ),
+              ),
+            ],
+          )
+        : (pathsMissing
+              ? const _NearbyStat(
+                  icon: AppIcons.warning,
+                  value: '无轨迹线',
+                  warning: true,
+                )
+              : null);
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.control),
@@ -2158,56 +2246,59 @@ class _NearbyRow extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (difficulty.isNotEmpty) ...[
+                      if (grade != null) ...[
                         const SizedBox(width: 8),
-                        _DifficultyTag(label: difficulty),
+                        TrackGradeBadge(label: grade.label, color: grade.color),
                       ],
                     ],
                   ),
                   const SizedBox(height: 6),
-                  // 元信息按正常字号换行排列，不缩放文字硬塞进一行
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  // 与首页卡片保持同一套数据：距离 · 发布时间
+                  Row(
                     children: [
-                      _NearbyStat(icon: AppIcons.route, value: distance),
-                      if (climb != null && climb > 0)
-                        _NearbyStat(icon: AppIcons.ascent, value: formatMeters(climb)),
-                      if (durationSec != null && durationSec > 0)
-                        _NearbyStat(
-                          icon: AppIcons.clock,
-                          value: formatDuration(Duration(seconds: durationSec)),
+                      Text(
+                        item.distanceKm == null
+                            ? '--'
+                            : formatKm(item.distanceKm!),
+                        style: AppText.metricSmall.copyWith(
+                          color: AppColors.forest,
                         ),
-                      if (completed != null && completed > 0)
-                        _NearbyStat(
-                          icon: AppIcons.hiking,
-                          value: '${formatCount(completed)} 人完成',
-                        ),
+                      ),
                       if (date.isNotEmpty)
-                        _NearbyStat(icon: AppIcons.date, value: date),
-                      if (downloads != null && downloads > 0)
-                        _NearbyStat(
-                          icon: AppIcons.downloads,
-                          value: formatCount(downloads),
-                        ),
-                      if (pathsPending) ...[
-                        const AlpineLoader(size: 14),
-                        Text(
-                          '轨迹线加载中',
-                          style: AppText.meta.copyWith(
-                            color: AppColors.inkSub,
-                            height: 1.2,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          child: Text(
+                            '·',
+                            style: AppText.bodySmall.copyWith(
+                              color: AppColors.inkTertiary,
+                            ),
                           ),
                         ),
-                      ] else if (pathsMissing)
-                        const _NearbyStat(
-                          icon: AppIcons.warning,
-                          value: '无轨迹线',
-                          warning: true,
+                      if (date.isNotEmpty)
+                        Expanded(
+                          child: Text(
+                            date,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.bodySmall.copyWith(
+                              color: AppColors.inkSub,
+                            ),
+                          ),
                         ),
                     ],
                   ),
+                  if (climb != null ||
+                      maxEle != null ||
+                      downloads != null ||
+                      pathStatus != null) ...[
+                    const SizedBox(height: 7),
+                    TrackStatsRow(
+                      ascentMeters: climb,
+                      maxEle: maxEle,
+                      downloads: downloads,
+                      trailing: pathStatus,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -2239,36 +2330,6 @@ class _NearbyRow extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// 线路难度标签：轻松（松绿）/ 标准（日出橙）/ 困难（砖红），浅底描边保证对比度。
-class _DifficultyTag extends StatelessWidget {
-  const _DifficultyTag({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    Color fg = AppColors.sunriseInk;
-    if (label.contains('轻松') || label.contains('入门')) {
-      fg = AppColors.forest;
-    } else if (label.contains('困难') || label.contains('挑战')) {
-      fg = AppColors.danger;
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-        border: Border.all(color: fg.withValues(alpha: 0.38), width: 0.8),
-      ),
-      child: Text(
-        label,
-        maxLines: 1,
-        style: AppText.captionStrong.copyWith(color: fg, height: 1.2),
       ),
     );
   }

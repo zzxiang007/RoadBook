@@ -913,6 +913,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(width: 8),
               _FilterChip(
                 label: '清空',
+                action: true,
                 onTap: _resetFilter,
               ),
             ],
@@ -1789,7 +1790,10 @@ class _HomeSearchField extends StatelessWidget {
         focusedBorder: InputBorder.none,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         hintText: hint,
-        hintStyle: AppText.body.copyWith(color: AppColors.inkTertiary),
+        hintStyle: AppText.bodySmall.copyWith(
+          color: AppColors.inkTertiary,
+          letterSpacing: -0.1,
+        ),
         prefixIconConstraints: const BoxConstraints(
           minWidth: 38,
           minHeight: 38,
@@ -1950,7 +1954,7 @@ class _QuickAction extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: AppText.bodySmall.copyWith(
+              style: AppText.caption.copyWith(
                 color: AppColors.inkSub,
                 height: 1.15,
               ),
@@ -2005,21 +2009,25 @@ class _EmptyActionButton extends StatelessWidget {
   }
 }
 
-/// 首页筛选 / 排序胶囊按钮。
+/// 首页筛选 / 排序胶囊按钮；[action] 用于「清空」这类操作入口，弱化为无边框浅底文字按钮。
 class _FilterChip extends StatelessWidget {
   const _FilterChip({
     required this.label,
     this.active = false,
+    this.action = false,
     required this.onTap,
   });
 
   final String label;
   final bool active;
+  final bool action;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final fg = active ? AppColors.snow : AppColors.inkSub;
+    final fg = active
+        ? AppColors.snow
+        : (action ? AppColors.forest : AppColors.inkSub);
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -2027,17 +2035,30 @@ class _FilterChip extends StatelessWidget {
       semanticLabel: label,
       child: Container(
         height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: EdgeInsets.symmetric(horizontal: action ? 10 : 12),
         decoration: BoxDecoration(
-          color: active ? AppColors.forest : AppColors.surface,
+          color: active
+              ? AppColors.forest
+              : (action
+                    ? AppColors.forest.withValues(alpha: 0.08)
+                    : AppColors.surface),
           borderRadius: BorderRadius.circular(AppRadius.pill),
           border: Border.all(
-            color: active ? AppColors.forest : AppColors.lineSoft,
+            color: active
+                ? AppColors.forest
+                : (action ? Colors.transparent : AppColors.lineSoft),
             width: 1,
           ),
         ),
         alignment: Alignment.center,
-        child: Text(label, style: AppText.label.copyWith(color: fg, height: 1.2)),
+        child: Text(
+          label,
+          style: AppText.label.copyWith(
+            color: fg,
+            height: 1.2,
+            fontWeight: action ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
       ),
     );
   }

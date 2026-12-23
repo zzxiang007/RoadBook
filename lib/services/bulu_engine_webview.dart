@@ -681,6 +681,9 @@ class WebViewBuluEngine implements BuluDataSource {
   // ---------------------------------------------------------------- 登录态 / 城市 / 登录入口
 
   @override
+  Future<NativeTrackMeta?> fetchTrackMeta(String id) async => null;
+
+  @override
   Future<RouteCommentsOutcome> fetchRouteComments(
     String routeId, {
     int page = 1,

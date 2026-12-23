@@ -134,6 +134,9 @@ class DemoBuluEngine implements BuluDataSource {
   }
 
   @override
+  Future<NativeTrackMeta?> fetchTrackMeta(String id) async => null;
+
+  @override
   Future<RouteCommentsOutcome> fetchRouteComments(
     String routeId, {
     int page = 1,

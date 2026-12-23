@@ -917,57 +917,8 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     return index < dists.length ? dists[index] : null;
   }
 
-  List<_MarkerListItem> _orderedMarkers() {
-    final markers = widget.detail.markers;
-    final dists = _markerDistances();
-    final items = [
-      for (var i = 0; i < markers.length; i++)
-        _MarkerListItem(index: i, marker: markers[i], distanceMeters: dists[i]),
-    ];
-    final indexed = items.asMap().entries.toList()
-      ..sort((a, b) {
-        final da = a.value.distanceMeters;
-        final db = b.value.distanceMeters;
-        if (da == null && db == null) return a.key.compareTo(b.key);
-        if (da == null) return 1;
-        if (db == null) return -1;
-        return da.compareTo(db);
-      });
-    return [for (final e in indexed) e.value];
-  }
-
   void _showMarker(TrackMarker m) {
     _showMarkerDetailSheet(context, m, distanceMeters: _distanceOfMarker(m));
-  }
-
-  void _openMarkersList() {
-    if (widget.detail.markers.isEmpty) return;
-    final items = _orderedMarkers();
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => _MarkersListSheet(
-        items: items,
-        onPick: (index) {
-          Navigator.of(ctx).pop();
-          if (index < 0 || index >= widget.detail.markers.length) return;
-          final marker = widget.detail.markers[index];
-          _focusMarker(marker);
-        },
-      ),
-    );
-  }
-
-  void _focusMarker(TrackMarker m) {
-    try {
-      _map.move(LatLng(m.lat, m.lng), math.max(_map.camera.zoom, 15));
-      if (!_mapMoved) setState(() => _mapMoved = true);
-    } catch (_) {}
-    Future<void>.delayed(const Duration(milliseconds: 240), () {
-      if (!mounted) return;
-      _showMarker(m);
-    });
   }
 
   void _showDetailActions() {
@@ -1457,11 +1408,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                   delay: const Duration(milliseconds: 130),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _TrackDataCard(
-                      detail: d,
-                      meta: meta,
-                      onMarkersTap: _openMarkersList,
-                    ),
+                    child: _TrackDataCard(detail: d, meta: meta),
                   ),
                 ),
                 if ((_isOffline

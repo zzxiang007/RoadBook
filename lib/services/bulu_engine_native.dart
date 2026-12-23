@@ -409,6 +409,13 @@ class NativeBuluEngine implements BuluDataSource {
     return true;
   }
 
+  @override
+  Future<NativeTrackMeta?> fetchTrackMeta(String id) async {
+    final clean = id.trim();
+    if (clean.isEmpty) return null;
+    return _safeSimpleMeta(clean);
+  }
+
   // ---------------------------------------------------------------- 登录态 / 城市
 
   @override

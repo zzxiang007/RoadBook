@@ -60,6 +60,12 @@ class AppColors {
   static const Color blue = Color(0xFF1B6FBF);
   static const Color danger = Color(0xFFB23B2D);
 
+  // 强度标识色阶（入门 → 挑战）：松绿 / 岩蓝 / 赭金 / 砖红，浅底深字。
+  static const Color gradeEasy = forest;
+  static const Color gradeModerate = Color(0xFF2C5F7A);
+  static const Color gradeAdvanced = Color(0xFF8A5A00);
+  static const Color gradeHard = danger;
+
   static const Color line = Color(0xFFD8CFBB);
   static const Color lineSoft = Color(0xFFE6DECC);
 
