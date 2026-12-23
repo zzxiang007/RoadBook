@@ -192,6 +192,26 @@ void main() {
       expect(d.segments.length, 2);
       expect(d.flatPoints.length, 4);
     });
+
+    test('旧版 TbuluKmlVersion2 的 LineString 轨迹能解析成 segments', () {
+      const kml = '''
+<Document><name>旧版轨迹</name>
+<Folder id="TbuluLineStringFolder"><name>导航线</name>
+<Placemark><styleUrl>#LineStringStyle</styleUrl><LineString><coordinates>
+114.580310,30.490860,45.396339 114.580228,30.490801,44.742247
+114.580119,30.490785,45.304247
+</coordinates></LineString></Placemark>
+<Placemark><styleUrl>#LineStringStyle</styleUrl><LineString><coordinates>114.581000,30.491000,50 114.581200,30.491200,51</coordinates></LineString></Placemark>
+</Folder></Document>''';
+      final d = parseTrackKml(kml, trackId: '9', fallbackTitle: '旧版轨迹');
+      expect(d.segments.length, 2);
+      expect(d.flatPoints.length, 5);
+      expect(d.flatPoints.first.lat, 30.490860);
+      expect(d.flatPoints.first.lng, 114.580310);
+      expect(d.flatPoints.first.ele, 45.396339);
+      expect(d.flatPoints.last.ele, 51);
+      expect(d.markers, isEmpty);
+    });
   });
 
   group('字段映射', () {

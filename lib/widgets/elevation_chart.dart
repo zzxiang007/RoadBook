@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 
 import '../models/track_models.dart';
 import '../theme.dart';
-import 'alpine_motion.dart';
 import 'ui_kit.dart';
 
 /// 海拔剖面图：横轴为累计距离，纵轴为海拔。
@@ -90,6 +89,7 @@ class _ElevationChartState extends State<ElevationChart>
     _reveal = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 900),
+      animationBehavior: AnimationBehavior.preserve,
     );
     _prepare();
   }
@@ -102,12 +102,8 @@ class _ElevationChartState extends State<ElevationChart>
     _startReveal();
   }
 
-  /// 未开启动效时直接显示完整剖面；换轨迹（points 变化）才重播。
+  /// 换轨迹（points 变化）时重播描线动效。
   void _startReveal({bool restart = false}) {
-    if (!motionAllowed(context)) {
-      _reveal.value = 1;
-      return;
-    }
     if (restart) {
       _reveal.forward(from: 0);
     } else {

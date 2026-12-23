@@ -4,11 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 import 'alpine_decor.dart';
-import 'alpine_motion.dart';
 import 'outdoor_icons.dart';
 
 /// 山野风加载指示：深林徽章里日出呼吸 + 山脊 + 沿小径向上移动的白点。
-/// 只重绘画布，不重建组件；遵循系统“移除动画”设置。
+/// 只重绘画布，不重建组件。
 class AlpineLoader extends StatefulWidget {
   const AlpineLoader({super.key, this.size = 56, this.onDark = false});
 
@@ -24,7 +23,6 @@ class AlpineLoader extends StatefulWidget {
 class _AlpineLoaderState extends State<AlpineLoader>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
-  bool _running = false;
 
   @override
   void initState() {
@@ -33,21 +31,8 @@ class _AlpineLoaderState extends State<AlpineLoader>
       vsync: this,
       duration: const Duration(milliseconds: 2000),
       value: 0.35,
-    );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final allow = motionAllowed(context);
-    if (allow && !_running) {
-      _running = true;
-      _ctrl.repeat();
-    } else if (!allow && _running) {
-      _running = false;
-      _ctrl.stop();
-      _ctrl.value = 0.35;
-    }
+      animationBehavior: AnimationBehavior.preserve,
+    )..repeat();
   }
 
   @override
@@ -245,7 +230,6 @@ class TrackListSkeleton extends StatefulWidget {
 class _TrackListSkeletonState extends State<TrackListSkeleton>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
-  bool _running = false;
 
   @override
   void initState() {
@@ -254,21 +238,8 @@ class _TrackListSkeletonState extends State<TrackListSkeleton>
       vsync: this,
       duration: const Duration(milliseconds: 1400),
       value: 0.5,
-    );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final allow = motionAllowed(context);
-    if (allow && !_running) {
-      _running = true;
-      _ctrl.repeat(reverse: true);
-    } else if (!allow && _running) {
-      _running = false;
-      _ctrl.stop();
-      _ctrl.value = 0.5;
-    }
+      animationBehavior: AnimationBehavior.preserve,
+    )..repeat(reverse: true);
   }
 
   @override
@@ -284,7 +255,7 @@ class _TrackListSkeletonState extends State<TrackListSkeleton>
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (_, __) {
-          final t = _running ? Curves.easeInOut.transform(_ctrl.value) : 0.5;
+          final t = Curves.easeInOut.transform(_ctrl.value);
           return Opacity(
             opacity: 0.62 + 0.38 * t,
             child: Column(

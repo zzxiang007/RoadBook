@@ -968,6 +968,31 @@ TrackDetail parseTrackKml(
     if (seg.isNotEmpty) segments.add(seg);
   }
 
+  // 旧版 TbuluKmlVersion2 用 <LineString> 存轨迹点，没有 gx:Track/逐点时间
+  if (segments.isEmpty) {
+    final lineRe = RegExp(
+      r'<LineString(?:\s[^>]*)?>([\s\S]*?)</LineString>',
+    );
+    final lineCoordRe = RegExp(
+      r'<coordinates>([\s\S]*?)</coordinates>',
+    );
+    for (final lm in lineRe.allMatches(kml)) {
+      final rawCoords = _firstGroup(lm.group(1)!, lineCoordRe);
+      if (rawCoords == null) continue;
+      final seg = <TrackPoint>[];
+      for (final token in rawCoords.trim().split(RegExp(r'\s+'))) {
+        final parts = token.split(',');
+        if (parts.length < 2) continue;
+        final lng = double.tryParse(parts[0]);
+        final lat = double.tryParse(parts[1]);
+        if (lat == null || lng == null) continue;
+        final ele = parts.length > 2 ? double.tryParse(parts[2]) : null;
+        seg.add(TrackPoint(lat: lat, lng: lng, ele: ele));
+      }
+      if (seg.isNotEmpty) segments.add(seg);
+    }
+  }
+
   // 没有逐点时间时，用文档 BeginTime/EndTime 给首尾点补上总时长
   final hasPointTime = segments.any((s) => s.any((p) => p.timeMs != null));
   if (!hasPointTime && segments.isNotEmpty) {
@@ -1029,7 +1054,9 @@ TrackDetail parseTrackKml(
         attrs.contains('endPoint') ||
         style.contains('startPoint') ||
         style.contains('endPoint') ||
-        style.contains('TrackStyle')) {
+        style.contains('TrackStyle') ||
+        style.contains('LineString') ||
+        body.contains('<LineString')) {
       continue;
     }
     final coordRaw = _firstGroup(body, coordRe2);

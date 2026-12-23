@@ -32,12 +32,35 @@ class AppPressable extends StatefulWidget {
   State<AppPressable> createState() => _AppPressableState();
 }
 
-class _AppPressableState extends State<AppPressable> {
+class _AppPressableState extends State<AppPressable>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _press;
   bool _down = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _press = AnimationController(
+      vsync: this,
+      duration: AppMotion.press,
+      animationBehavior: AnimationBehavior.preserve,
+    );
+  }
+
+  @override
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
 
   void _setDown(bool v) {
     if (_down == v) return;
-    setState(() => _down = v);
+    _down = v;
+    if (v) {
+      _press.forward();
+    } else {
+      _press.reverse();
+    }
   }
 
   @override
@@ -63,16 +86,19 @@ class _AppPressableState extends State<AppPressable> {
                 if (widget.haptic) AppHaptics.light();
                 widget.onLongPress!.call();
               },
-        child: AnimatedScale(
-          scale: _down && enabled ? widget.pressedScale : 1.0,
-          duration: AppMotion.press,
-          curve: AppMotion.easeOut,
-          child: AnimatedOpacity(
-            opacity: _down && enabled ? 0.92 : 1.0,
-            duration: AppMotion.press,
-            curve: AppMotion.easeOut,
-            child: widget.child,
-          ),
+        child: AnimatedBuilder(
+          animation: _press,
+          child: widget.child,
+          builder: (_, child) {
+            final t = Curves.easeOut.transform(_press.value);
+            final targetScale = _down && enabled ? widget.pressedScale : 1.0;
+            final scale = 1.0 + (targetScale - 1.0) * t;
+            final opacity = 1.0 - 0.08 * t;
+            return Opacity(
+              opacity: opacity,
+              child: Transform.scale(scale: scale, child: child),
+            );
+          },
         ),
       ),
     );

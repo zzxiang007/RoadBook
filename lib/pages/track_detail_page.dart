@@ -601,7 +601,9 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     final forwardLatLngs = [
       for (final p in _forwardFlat) LatLng(p.lat, p.lng),
     ];
-    _bounds = LatLngBounds.fromPoints(forwardLatLngs);
+    _bounds = forwardLatLngs.isEmpty
+        ? LatLngBounds.fromPoints(const [LatLng(30.5928, 114.3055)])
+        : LatLngBounds.fromPoints(forwardLatLngs);
 
     _mapOptions = forwardLatLngs.length > 1
         ? MapOptions(

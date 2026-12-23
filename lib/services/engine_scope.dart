@@ -14,6 +14,9 @@ class EngineScope extends InheritedWidget {
     return scope!.engine;
   }
 
+  static BuluDataSource? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<EngineScope>()?.engine;
+
   @override
   bool updateShouldNotify(EngineScope oldWidget) => oldWidget.engine != engine;
 }

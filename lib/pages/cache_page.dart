@@ -13,6 +13,7 @@ import '../services/native_bridge.dart';
 import '../services/offline_manager.dart';
 import '../services/photo_cache.dart';
 import '../services/thumb_cache.dart';
+import '../services/track_preview_cache.dart';
 import '../services/update_service.dart';
 import '../theme.dart';
 import '../widgets/outdoor_icons.dart';
@@ -187,6 +188,7 @@ class _CachePageState extends State<CachePage> {
       _busyLabel = '清理中…';
     });
     await ThumbCache.clear();
+    await TrackPreviewCache.clear();
     await PhotoCache.clear();
     await MapTileCache.clear();
     await ContourService.clear();
@@ -215,6 +217,7 @@ class _CachePageState extends State<CachePage> {
     });
     await DetailCache.clear();
     await ThumbCache.clear();
+    await TrackPreviewCache.clear();
     await PhotoCache.clear();
     await MapTileCache.clear();
     await ContourService.clear();

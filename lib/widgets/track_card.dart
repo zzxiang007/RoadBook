@@ -1,12 +1,17 @@
 import 'package:flutter/cupertino.dart';
 
 import '../models/track_models.dart';
+import '../services/bulu_data_source.dart';
+import '../services/engine_scope.dart';
 import '../services/thumb_cache.dart';
+import '../services/track_preview_cache.dart';
 import '../theme.dart';
 import '../utils/formatters.dart';
+import '../utils/track_preview.dart';
 import 'alpine_decor.dart';
 import 'alpine_motion.dart';
 import 'outdoor_icons.dart';
+import 'track_route_preview.dart';
 import 'ui_kit.dart';
 
 /// 轨迹卡片：纸张卡片样式，标题 / 距离 / 地区 / 概览数据。
@@ -141,27 +146,81 @@ class TrackCard extends StatelessWidget {
   }
 }
 
-class _Thumb extends StatelessWidget {
+class _Thumb extends StatefulWidget {
   const _Thumb({required this.item});
 
   final TrackSummary item;
 
   @override
+  State<_Thumb> createState() => _ThumbState();
+}
+
+class _ThumbState extends State<_Thumb> {
+  static const double _w = 92;
+  static const double _h = 80;
+
+  BuluDataSource? _engine;
+  TrackPreview? _preview;
+  String? _requestHref;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _engine = EngineScope.maybeOf(context);
+    _ensurePreview();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Thumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.href != widget.item.href ||
+        oldWidget.item.thumb != widget.item.thumb) {
+      _preview = TrackPreviewCache.peek(widget.item.href);
+      _requestHref = null;
+      _ensurePreview();
+    }
+  }
+
+  void _ensurePreview() {
+    final thumb = widget.item.thumb;
+    if (thumb != null && thumb.isNotEmpty && thumb.length <= 2000) return;
+    final cached = TrackPreviewCache.peek(widget.item.href);
+    if (cached != null) {
+      _preview = cached;
+      return;
+    }
+    final href = widget.item.href;
+    if (_requestHref == href) return;
+    final engine = _engine;
+    if (engine == null) return;
+    _requestHref = href;
+    TrackPreviewCache.load(item: widget.item, engine: engine).then((preview) {
+      if (!mounted || widget.item.href != href || preview == null) return;
+      setState(() => _preview = preview);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    const double w = 92;
-    const double h = 80;
     const fallback = ClipRRect(
       borderRadius: BorderRadius.all(Radius.circular(AppRadius.control)),
-      child: AlpineThumbFallback(width: w, height: h),
+      child: AlpineThumbFallback(width: _w, height: _h),
     );
-
+    final item = widget.item;
     final thumb = item.thumb;
-    if (thumb == null || thumb.isEmpty || thumb.length > 2000) return fallback;
+    if (thumb == null || thumb.isEmpty || thumb.length > 2000) {
+      final preview = _preview;
+      if (preview == null) return fallback;
+      return ClipRRect(
+        borderRadius: const BorderRadius.all(Radius.circular(AppRadius.control)),
+        child: TrackRoutePreview(preview: preview, width: _w, height: _h),
+      );
+    }
 
     // 按实际物理像素解码，避免放大后的缩略图发虚
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cacheW = (w * dpr).ceil();
-    final cacheH = (h * dpr).ceil();
+    final cacheW = (_w * dpr).ceil();
+    final cacheH = (_h * dpr).ceil();
 
     return ClipRRect(
       borderRadius: const BorderRadius.all(Radius.circular(AppRadius.control)),
@@ -172,8 +231,8 @@ class _Thumb extends StatelessWidget {
           decodeWidth: cacheW,
           decodeHeight: cacheH,
         ),
-        width: w,
-        height: h,
+        width: _w,
+        height: _h,
         fit: BoxFit.cover,
         // 限制解码尺寸：弱网 / 低端机上避免解码全尺寸大图，降低内存与卡顿。
         gaplessPlayback: true,
@@ -185,15 +244,9 @@ class _Thumb extends StatelessWidget {
             return Opacity(opacity: 0.85, child: fallback);
           }
           // 缩略图加载完成时轻柔浮现，避免生硬跳变
-          if (!motionAllowed(context)) return child;
-          return TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: 1),
+          return FadeInScale(
             duration: AppMotion.fast,
-            curve: AppMotion.easeOut,
-            builder: (_, t, c) => Opacity(
-              opacity: t.clamp(0.0, 1.0),
-              child: Transform.scale(scale: 0.94 + 0.06 * t, child: c),
-            ),
+            beginScale: 0.94,
             child: child,
           );
         },

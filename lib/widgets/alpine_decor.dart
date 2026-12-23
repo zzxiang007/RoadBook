@@ -42,7 +42,7 @@ Path buildSoftRidgePath(
 }
 
 /// 首页山野头图：深林渐变 + 日出光晕 + 等高线 + 层叠山脊 + 蜿蜒小径。
-/// 叠加极轻的呼吸日出、薄雾、归鸟与微尘，让画面有生气；只重绘画布，不重建组件。
+/// 叠加呼吸晨光、薄雾、归鸟、微尘与沿小径上行的光点；只重绘画布，不重建组件。
 class AlpineHeaderArt extends StatefulWidget {
   const AlpineHeaderArt({super.key});
 
@@ -53,26 +53,15 @@ class AlpineHeaderArt extends StatefulWidget {
 class _AlpineHeaderArtState extends State<AlpineHeaderArt>
     with SingleTickerProviderStateMixin {
   late final AnimationController _life;
-  bool _running = false;
 
   @override
   void initState() {
     super.initState();
-    _life = AnimationController(vsync: this, duration: const Duration(seconds: 26));
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final allow = !(MediaQuery.maybeOf(context)?.disableAnimations ?? false);
-    if (allow && !_running) {
-      _running = true;
-      _life.repeat();
-    } else if (!allow && _running) {
-      _running = false;
-      _life.stop();
-      _life.value = 0;
-    }
+    _life = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 26),
+      animationBehavior: AnimationBehavior.preserve,
+    )..repeat();
   }
 
   @override
@@ -96,18 +85,17 @@ class _AlpineHeaderArtState extends State<AlpineHeaderArt>
             ),
             child: SizedBox.expand(),
           ),
-          if (_running)
-            CustomPaint(
-              painter: _HeaderLifePainter(_life),
-              child: const SizedBox.expand(),
-            ),
+          CustomPaint(
+            painter: _HeaderLifePainter(_life),
+            child: const SizedBox.expand(),
+          ),
         ],
       ),
     );
   }
 }
 
-/// 头图氛围层：呼吸晨光、飘动薄雾、掠过的归鸟与缓缓上浮的暖色微尘。
+/// 头图氛围层：呼吸晨光、飘动薄雾、掠过的归鸟、上浮微尘与沿小径移动的光点。
 class _HeaderLifePainter extends CustomPainter {
   _HeaderLifePainter(this.t) : super(repaint: t);
 
@@ -195,10 +183,39 @@ class _HeaderLifePainter extends CustomPainter {
       dustPaint.color = AppArt.dust.withValues(alpha: alpha);
       canvas.drawCircle(Offset(x, y), 1.2 + (i % 3) * 0.45, dustPaint);
     }
+
+    // 5. 沿白色小径缓慢上行的光点，指向日出
+    final trailPhase = (time * 2) % 1.0;
+    if (trailPhase < 0.56) {
+      final p = trailPhase / 0.56;
+      final fade = math.sin(p * math.pi).clamp(0.0, 1.0);
+      final metric = AlpineScenePainter.headerTrailPath(size).computeMetrics().first;
+      final tangent = metric.getTangentForOffset(metric.length * p);
+      if (tangent != null) {
+        final pos = tangent.position;
+        canvas.drawCircle(
+          pos,
+          10,
+          Paint()
+            ..shader = RadialGradient(
+              colors: [
+                AppArt.sunHalo.withValues(alpha: 0.38 * fade),
+                AppColors.sunrise.withValues(alpha: 0),
+              ],
+            ).createShader(Rect.fromCircle(center: pos, radius: 10)),
+        );
+        canvas.drawCircle(
+          pos,
+          2.0,
+          Paint()..color = AppArt.sunCore.withValues(alpha: 0.95 * fade),
+        );
+      }
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _HeaderLifePainter oldDelegate) => !identical(oldDelegate.t, t);
+  bool shouldRepaint(covariant _HeaderLifePainter oldDelegate) =>
+      !identical(oldDelegate.t, t);
 }
 
 /// 通用山野场景画笔：头图 / 登录页横幅 / 详情核心卡共用同一套语言。
@@ -272,6 +289,16 @@ class AlpineScenePainter extends CustomPainter {
     AppArt.ridgeMid,
     AppArt.ridgeDark,
   ];
+
+  /// 首页头图小径路径，供静态层与沿路径移动的光点共用。
+  static Path headerTrailPath(Size size) {
+    final w = size.width;
+    final h = size.height;
+    return Path()
+      ..moveTo(w * 0.62, h * 1.04)
+      ..cubicTo(w * 0.48, h * 0.88, w * 0.78, h * 0.80, w * 0.67, h * 0.68)
+      ..cubicTo(w * 0.59, h * 0.60, w * 0.79, h * 0.56, w * 0.80, h * 0.44);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -365,10 +392,7 @@ class AlpineScenePainter extends CustomPainter {
 
     // 5. 白色小径（源自 logo 的蜿蜒山路），从近山穿过山脊指向太阳
     if (showTrail) {
-      final trail = Path()
-        ..moveTo(w * 0.62, h * 1.04)
-        ..cubicTo(w * 0.48, h * 0.88, w * 0.78, h * 0.80, w * 0.67, h * 0.68)
-        ..cubicTo(w * 0.59, h * 0.60, w * 0.79, h * 0.56, w * 0.80, h * 0.44);
+      final trail = headerTrailPath(size);
       final trailPaint = Paint()
         ..color = AppColors.snow.withValues(alpha: trailOpacity)
         ..style = PaintingStyle.stroke

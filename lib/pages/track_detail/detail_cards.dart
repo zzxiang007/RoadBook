@@ -313,18 +313,9 @@ class _PhotoStrip extends StatelessWidget {
                       frameBuilder: (c, child, frame, wasSynchronouslyLoaded) {
                         if (wasSynchronouslyLoaded) return child;
                         if (frame == null) return const SizedBox.shrink();
-                        if (!motionAllowed(c)) return child;
-                        return TweenAnimationBuilder<double>(
-                          tween: Tween(begin: 0, end: 1),
+                        return FadeInScale(
                           duration: AppMotion.normal,
-                          curve: AppMotion.easeOut,
-                          builder: (_, t, ch) => Opacity(
-                            opacity: t.clamp(0.0, 1.0),
-                            child: Transform.scale(
-                              scale: 0.96 + 0.04 * t,
-                              child: ch,
-                            ),
-                          ),
+                          beginScale: 0.96,
                           child: child,
                         );
                       },
@@ -1605,13 +1596,9 @@ class _MarkerPhoto extends StatelessWidget {
             frameBuilder: (c, child, frame, wasSynchronouslyLoaded) {
               if (wasSynchronouslyLoaded) return child;
               if (frame == null) return fallback;
-              if (!motionAllowed(c)) return child;
-              return TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: 1),
+              return FadeInScale(
                 duration: AppMotion.normal,
-                curve: AppMotion.easeOut,
-                builder: (_, t, ch) =>
-                    Opacity(opacity: t.clamp(0.0, 1.0), child: ch),
+                beginScale: 1.0,
                 child: child,
               );
             },

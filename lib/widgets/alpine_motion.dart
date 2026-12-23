@@ -4,52 +4,44 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 
-/// 是否允许动效：遵循系统“移除动画”设置，减少晕动不适。
-bool motionAllowed(BuildContext context) =>
-    !(MediaQuery.maybeOf(context)?.disableAnimations ?? false);
+/// 动效使用 `AnimationBehavior.preserve`：系统关闭动画时仍保留低幅度生命力，
+/// 所有动效只改 opacity / transform，避免触发布局与重绘。
 
-/// 入场动效：淡入 + 轻微上移，仅在首次挂载时执行一次。
-/// 仅使用 opacity / transform，避免触发布局与重绘。
-class FadeSlideIn extends StatefulWidget {
-  const FadeSlideIn({
-    super.key,
+class _MotionReveal extends StatefulWidget {
+  const _MotionReveal({
     required this.child,
     this.delay = Duration.zero,
     this.duration = AppMotion.normal,
-    this.offset = 10,
+    this.offset = 0,
+    this.beginScale = 1.0,
   });
 
   final Widget child;
   final Duration delay;
   final Duration duration;
   final double offset;
+  final double beginScale;
 
   @override
-  State<FadeSlideIn> createState() => _FadeSlideInState();
+  State<_MotionReveal> createState() => _MotionRevealState();
 }
 
-class _FadeSlideInState extends State<FadeSlideIn>
+class _MotionRevealState extends State<_MotionReveal>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final CurvedAnimation _curve;
   Timer? _timer;
-  bool _started = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: widget.duration);
+    _controller = AnimationController(
+      vsync: this,
+      duration: widget.duration,
+      animationBehavior: AnimationBehavior.preserve,
+    );
     _curve = CurvedAnimation(parent: _controller, curve: AppMotion.easeOut);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_started) return;
-    _started = true;
-    if (!motionAllowed(context)) {
-      _controller.value = 1;
-    } else if (widget.delay == Duration.zero) {
+    if (widget.delay == Duration.zero) {
       _controller.forward();
     } else {
       _timer = Timer(widget.delay, () {
@@ -72,23 +64,81 @@ class _FadeSlideInState extends State<FadeSlideIn>
       animation: _curve,
       child: widget.child,
       builder: (_, child) {
-        final t = _curve.value;
-        // 始终保留相同的包装结构：动画结束时不能直接返回 child，
-        // 否则子树层级变化会导致后代 State（如海拔剖面、地图）被销毁重建。
-        return Opacity(
-          opacity: t.clamp(0.0, 1.0),
-          child: Transform.translate(
+        final t = _curve.value.clamp(0.0, 1.0);
+        // 始终保留相同包装结构，避免动画结束后子树 State 被重建。
+        Widget content = child!;
+        if (widget.beginScale != 1.0) {
+          content = Transform.scale(
+            scale: widget.beginScale + (1 - widget.beginScale) * t,
+            child: content,
+          );
+        }
+        if (widget.offset != 0) {
+          content = Transform.translate(
             offset: Offset(0, widget.offset * (1 - t)),
-            child: child,
-          ),
-        );
+            child: content,
+          );
+        }
+        return Opacity(opacity: t, child: content);
       },
     );
   }
 }
 
-/// 数字滚动：首次出现或数值变化时平滑过渡，用 format 决定展示格式。
-class CountUpText extends StatelessWidget {
+/// 入场动效：淡入 + 轻微上移，仅在首次挂载时执行一次。
+class FadeSlideIn extends StatelessWidget {
+  const FadeSlideIn({
+    super.key,
+    required this.child,
+    this.delay = Duration.zero,
+    this.duration = AppMotion.normal,
+    this.offset = 10,
+  });
+
+  final Widget child;
+  final Duration delay;
+  final Duration duration;
+  final double offset;
+
+  @override
+  Widget build(BuildContext context) {
+    return _MotionReveal(
+      delay: delay,
+      duration: duration,
+      offset: offset,
+      child: child,
+    );
+  }
+}
+
+/// 图片等异步内容出现时轻柔淡入放大。
+class FadeInScale extends StatelessWidget {
+  const FadeInScale({
+    super.key,
+    required this.child,
+    this.duration = AppMotion.normal,
+    this.beginScale = 0.96,
+    this.offset = 0,
+  });
+
+  final Widget child;
+  final Duration duration;
+  final double beginScale;
+  final double offset;
+
+  @override
+  Widget build(BuildContext context) {
+    return _MotionReveal(
+      duration: duration,
+      beginScale: beginScale,
+      offset: offset,
+      child: child,
+    );
+  }
+}
+
+/// 数字滚动：首次出现或数值变化时平滑过渡。
+class CountUpText extends StatefulWidget {
   const CountUpText({
     super.key,
     required this.value,
@@ -109,25 +159,80 @@ class CountUpText extends StatelessWidget {
   final TextAlign? textAlign;
 
   @override
+  State<CountUpText> createState() => _CountUpTextState();
+}
+
+class _CountUpTextState extends State<CountUpText>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  double _from = 0;
+  double _to = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: widget.duration,
+      animationBehavior: AnimationBehavior.preserve,
+    );
+    _to = widget.value;
+    if (_to.isFinite && _to != 0) {
+      _controller.forward();
+    } else {
+      _controller.value = 1;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CountUpText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value == oldWidget.value) return;
+    _from = oldWidget.value.isFinite ? oldWidget.value : 0;
+    _to = widget.value;
+    if (!_to.isFinite) {
+      _controller.value = 1;
+      return;
+    }
+    _controller
+      ..duration = widget.duration
+      ..forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final finalText = format(value);
-    if (!motionAllowed(context) || !value.isFinite) {
-      return Text(finalText, style: style, maxLines: maxLines, overflow: overflow, textAlign: textAlign);
+    final finalText = widget.format(widget.value);
+    if (!widget.value.isFinite) {
+      return Text(
+        finalText,
+        style: widget.style,
+        maxLines: widget.maxLines,
+        overflow: widget.overflow,
+        textAlign: widget.textAlign,
+      );
     }
     return Semantics(
       label: finalText,
       excludeSemantics: true,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: value),
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        builder: (_, v, __) => Text(
-          format(v),
-          style: style,
-          maxLines: maxLines,
-          overflow: overflow,
-          textAlign: textAlign,
-        ),
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (_, __) {
+          final t = Curves.easeOutCubic.transform(_controller.value);
+          final value = _from + (_to - _from) * t;
+          return Text(
+            widget.format(value),
+            style: widget.style,
+            maxLines: widget.maxLines,
+            overflow: widget.overflow,
+            textAlign: widget.textAlign,
+          );
+        },
       ),
     );
   }
@@ -159,26 +264,15 @@ class BreathingHalo extends StatefulWidget {
 class _BreathingHaloState extends State<BreathingHalo>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  bool _running = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: widget.period);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final allow = motionAllowed(context);
-    if (allow && !_running) {
-      _running = true;
-      _controller.repeat(reverse: true);
-    } else if (!allow && _running) {
-      _running = false;
-      _controller.stop();
-      _controller.value = 0;
-    }
+    _controller = AnimationController(
+      vsync: this,
+      duration: widget.period,
+      animationBehavior: AnimationBehavior.preserve,
+    )..repeat(reverse: true);
   }
 
   @override
@@ -189,15 +283,14 @@ class _BreathingHaloState extends State<BreathingHalo>
 
   @override
   Widget build(BuildContext context) {
-    if (!_running) return widget.child;
     return AnimatedBuilder(
       animation: _controller,
       child: widget.child,
       builder: (_, child) {
-        // 平滑的 0..1..0 起伏
         final p = Curves.easeInOut.transform(_controller.value);
         final scale = widget.minScale + (widget.maxScale - widget.minScale) * p;
-        final opacity = widget.minOpacity + (widget.maxOpacity - widget.minOpacity) * p;
+        final opacity =
+            widget.minOpacity + (widget.maxOpacity - widget.minOpacity) * p;
         return Opacity(
           opacity: opacity,
           child: Transform.scale(scale: scale, child: child),
