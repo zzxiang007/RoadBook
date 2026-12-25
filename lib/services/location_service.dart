@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -39,13 +40,52 @@ class LocationFailure {
 
 /// 封装定位：一次性取当前位置 + 持续跟踪。
 ///
-/// 不保存、不记录定位历史；只在页面打开期间实时使用，离开页面就丢弃。
+/// 不保存、不记录定位历史，也不写入本地；仅在进程内存中保留最近一次定位，
+/// 用于重新进入页面时立即显示并继续后台刷新，进程结束即清除。
 /// Web 预览环境通常没有 GPS 或用户未授权，会明确返回失败，绝不返回假数据。
 class LocationService {
-  LocationService({GeolocatorPlatform? platform})
-      : _platform = platform ?? GeolocatorPlatform.instance;
+  LocationService({
+    GeolocatorPlatform? platform,
+    Duration lookupTimeout = const Duration(seconds: 2),
+  })  : _platform = platform ?? GeolocatorPlatform.instance,
+        _lookupTimeout = lookupTimeout;
 
   final GeolocatorPlatform _platform;
+  final Duration _lookupTimeout;
+
+  static MyLocation? _recent;
+  static DateTime? _recentAt;
+
+  @visibleForTesting
+  static void resetRecentForTest() {
+    _recent = null;
+    _recentAt = null;
+  }
+
+  void _remember(MyLocation loc) {
+    _recent = loc;
+    _recentAt = loc.timestamp ?? DateTime.now();
+  }
+
+  MyLocation? _recentWithin(Duration maxAge) {
+    final loc = _recent;
+    final at = _recentAt;
+    if (loc == null || at == null) return null;
+    if (DateTime.now().difference(at) > maxAge) return null;
+    return loc;
+  }
+
+  Future<T> _withLookupTimeout<T>(Future<T> future) =>
+      future.timeout(_lookupTimeout);
+
+  MyLocation _fromPosition(Position pos) => MyLocation(
+        lat: pos.latitude,
+        lng: pos.longitude,
+        accuracy: pos.accuracy,
+        heading: _validHeading(pos),
+        speed: pos.speed,
+        timestamp: pos.timestamp,
+      );
 
   // 旧版本曾把位置写入本地，保留键名用于清理历史残留
   static const _kLat = 'last_location_lat';
@@ -68,11 +108,12 @@ class LocationService {
     bool askPermission = true,
   }) async {
     try {
-      final serviceEnabled = await _platform.isLocationServiceEnabled();
+      final serviceEnabled =
+          await _withLookupTimeout(_platform.isLocationServiceEnabled());
       if (!serviceEnabled) {
         return (location: null, failure: const LocationFailure('设备定位服务未开启，请在系统设置中打开 GPS。'));
       }
-      var permission = await _platform.checkPermission();
+      var permission = await _withLookupTimeout(_platform.checkPermission());
       if (permission == LocationPermission.denied && askPermission) {
         permission = await _platform.requestPermission();
       }
@@ -86,42 +127,37 @@ class LocationService {
           timeLimit: timeLimit,
         ),
       );
-      final loc = MyLocation(
-        lat: pos.latitude,
-        lng: pos.longitude,
-        accuracy: pos.accuracy,
-        heading: _validHeading(pos),
-        speed: pos.speed,
-        timestamp: pos.timestamp,
-      );
+      final loc = _fromPosition(pos);
+      _remember(loc);
       return (location: loc, failure: null);
+    } on TimeoutException {
+      return (location: null, failure: const LocationFailure('定位服务响应超时，请重试。'));
     } catch (e) {
       return (location: null, failure: LocationFailure('定位失败：$e'));
     }
   }
 
-  /// 读取系统缓存的上一次定位；超过 [maxAge] 视为无效。
+  /// 读取最近一次定位：优先进程内缓存，其次系统缓存；超过 [maxAge] 视为无效。
   Future<MyLocation?> lastKnown({
     Duration maxAge = const Duration(minutes: 30),
   }) async {
     try {
-      if (!await _platform.isLocationServiceEnabled()) return null;
-      final permission = await _platform.checkPermission();
+      if (!await _withLookupTimeout(_platform.isLocationServiceEnabled())) {
+        return null;
+      }
+      final permission = await _withLookupTimeout(_platform.checkPermission());
       if (permission != LocationPermission.always &&
           permission != LocationPermission.whileInUse) {
         return null;
       }
-      final pos = await _platform.getLastKnownPosition();
+      final recent = _recentWithin(maxAge);
+      if (recent != null) return recent;
+      final pos = await _withLookupTimeout(_platform.getLastKnownPosition());
       if (pos == null) return null;
       if (DateTime.now().difference(pos.timestamp) > maxAge) return null;
-      return MyLocation(
-        lat: pos.latitude,
-        lng: pos.longitude,
-        accuracy: pos.accuracy,
-        heading: _validHeading(pos),
-        speed: pos.speed,
-        timestamp: pos.timestamp,
-      );
+      final loc = _fromPosition(pos);
+      _remember(loc);
+      return loc;
     } catch (_) {
       return null;
     }
@@ -131,10 +167,10 @@ class LocationService {
   /// 需要尽快开始持续定位时先调它，避免上千毫秒等一次 getCurrentPosition。
   Future<({bool ok, LocationFailure? failure})> ensurePermission({bool ask = true}) async {
     try {
-      if (!await _platform.isLocationServiceEnabled()) {
+      if (!await _withLookupTimeout(_platform.isLocationServiceEnabled())) {
         return (ok: false, failure: const LocationFailure('设备定位服务未开启，请在系统设置中打开 GPS。'));
       }
-      var permission = await _platform.checkPermission();
+      var permission = await _withLookupTimeout(_platform.checkPermission());
       if (permission == LocationPermission.denied && ask) {
         permission = await _platform.requestPermission();
       }
@@ -143,6 +179,8 @@ class LocationService {
         return (ok: false, failure: const LocationFailure('没有定位权限，请在系统设置中允许本应用获取位置。'));
       }
       return (ok: true, failure: null);
+    } on TimeoutException {
+      return (ok: false, failure: const LocationFailure('定位服务响应超时，请重试。'));
     } catch (e) {
       return (ok: false, failure: LocationFailure('定位失败：$e'));
     }
@@ -151,13 +189,23 @@ class LocationService {
   /// 仅在已授予定位权限时取一次当前位置，不弹权限请求；未授权返回 null。
   Future<MyLocation?> currentIfGranted() async {
     try {
-      if (!await _platform.isLocationServiceEnabled()) return null;
-      final permission = await _platform.checkPermission();
+      if (!await _withLookupTimeout(_platform.isLocationServiceEnabled())) {
+        return null;
+      }
+      final permission = await _withLookupTimeout(_platform.checkPermission());
       if (permission != LocationPermission.always &&
           permission != LocationPermission.whileInUse) {
         return null;
       }
-      Position? pos = await _platform.getLastKnownPosition();
+      const maxAge = Duration(minutes: 10);
+      final recent = _recentWithin(maxAge);
+      if (recent != null) return recent;
+      Position? pos;
+      try {
+        pos = await _withLookupTimeout(_platform.getLastKnownPosition());
+      } catch (_) {
+        pos = null;
+      }
       // 缓存位置超过 10 分钟视为过期，避免拿旧位置反查出错误城市
       if (pos != null &&
           DateTime.now().difference(pos.timestamp) > const Duration(minutes: 10)) {
@@ -169,13 +217,9 @@ class LocationService {
           timeLimit: Duration(seconds: 5),
         ),
       );
-      return MyLocation(
-        lat: pos.latitude,
-        lng: pos.longitude,
-        accuracy: pos.accuracy,
-        speed: pos.speed,
-        timestamp: pos.timestamp,
-      );
+      final loc = _fromPosition(pos);
+      _remember(loc);
+      return loc;
     } catch (_) {
       return null;
     }
@@ -209,14 +253,11 @@ class LocationService {
         distanceFilter: distanceFilter,
       );
     }
-    return _platform.getPositionStream(locationSettings: settings).map((p) => MyLocation(
-          lat: p.latitude,
-          lng: p.longitude,
-          accuracy: p.accuracy,
-          heading: _validHeading(p),
-          speed: p.speed,
-          timestamp: p.timestamp,
-        ));
+    return _platform.getPositionStream(locationSettings: settings).map((p) {
+      final loc = _fromPosition(p);
+      _remember(loc);
+      return loc;
+    });
   }
 
   /// 只有移动中系统给出的方位才可靠；静止时返回 null，由上层用连续定位推算。

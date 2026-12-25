@@ -2,34 +2,83 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../theme.dart';
 import '../utils/error_sanitizer.dart';
 import 'outdoor_icons.dart';
 import 'ui_kit.dart';
 
-/// 统一的接口错误状态视图：
-/// - 未登录：只引导去登录，不混入重试；
-/// - 网络异常 / 其他失败：只提供重试；
-/// - 被站点限流：显示等待倒计时，倒计时结束前禁止重试。
-class ApiErrorView extends StatefulWidget {
-  const ApiErrorView({
-    super.key,
-    required this.error,
-    required this.onRetry,
-    required this.onLogin,
-    this.scrollable = true,
+class _ApiErrorPresentation {
+  const _ApiErrorPresentation({
+    required this.icon,
+    required this.title,
+    required this.message,
+    required this.canRetry,
   });
 
-  final ApiErrorInfo error;
-  final VoidCallback onRetry;
-  final VoidCallback onLogin;
-  final bool scrollable;
-
-  @override
-  State<ApiErrorView> createState() => _ApiErrorViewState();
+  final IconData icon;
+  final String title;
+  final String message;
+  final bool canRetry;
 }
 
-class _ApiErrorViewState extends State<ApiErrorView> {
+const _neutralLoginError = _ApiErrorPresentation(
+  icon: AppIcons.warning,
+  title: '暂时无法加载',
+  message: '当前内容暂时无法加载，请稍后重试',
+  canRetry: true,
+);
+
+_ApiErrorPresentation _describeApiError(
+  ApiErrorInfo error, {
+  int remainingSeconds = 0,
+}) {
+  final lower = error.message.toLowerCase();
+  // 匿名只读模式：任何登录类异常都不透出登录引导，统一收敛为可重试的加载失败。
+  if (error.kind == ApiErrorKind.needLogin ||
+      error.message.contains('登录') ||
+      lower.contains('login')) {
+    return _neutralLoginError;
+  }
+  switch (error.kind) {
+    case ApiErrorKind.needLogin:
+      return _neutralLoginError;
+    case ApiErrorKind.rateLimited:
+      final waiting = remainingSeconds > 0;
+      return _ApiErrorPresentation(
+        icon: AppIcons.clock,
+        title: '请求过于频繁',
+        message: waiting
+            ? '站点限制了访问频率，请 $remainingSeconds 秒后重试'
+            : '等待结束，可以重试了',
+        canRetry: !waiting,
+      );
+    case ApiErrorKind.network:
+      return _ApiErrorPresentation(
+        icon: AppIcons.wifiOff,
+        title: '网络异常',
+        message: error.message,
+        canRetry: true,
+      );
+    case ApiErrorKind.other:
+      return _ApiErrorPresentation(
+        icon: AppIcons.warning,
+        title: '加载失败',
+        message: error.message,
+        canRetry: true,
+      );
+  }
+}
+
+class _ApiErrorCountdown extends StatefulWidget {
+  const _ApiErrorCountdown({required this.error, required this.builder});
+
+  final ApiErrorInfo error;
+  final Widget Function(BuildContext context, int remainingSeconds) builder;
+
+  @override
+  State<_ApiErrorCountdown> createState() => _ApiErrorCountdownState();
+}
+
+class _ApiErrorCountdownState extends State<_ApiErrorCountdown> {
   Timer? _timer;
   int _remaining = 0;
 
@@ -40,11 +89,13 @@ class _ApiErrorViewState extends State<ApiErrorView> {
   }
 
   @override
-  void didUpdateWidget(covariant ApiErrorView oldWidget) {
+  void didUpdateWidget(covariant _ApiErrorCountdown oldWidget) {
     super.didUpdateWidget(oldWidget);
     final a = oldWidget.error;
     final b = widget.error;
-    if (a.kind != b.kind || a.message != b.message || a.waitSeconds != b.waitSeconds) {
+    if (a.kind != b.kind ||
+        a.message != b.message ||
+        a.waitSeconds != b.waitSeconds) {
       _startCountdown();
     }
   }
@@ -75,64 +126,84 @@ class _ApiErrorViewState extends State<ApiErrorView> {
     super.dispose();
   }
 
-  Widget _retryButton({required bool enabled, required String label}) {
-    return FilledButton(
-      onPressed: enabled ? widget.onRetry : null,
-      style: FilledButton.styleFrom(minimumSize: const Size(120, 44)),
-      child: Text(label),
-    );
-  }
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _remaining);
+}
+
+/// 统一的接口错误状态视图：
+/// - 所有错误都只陈述原因并给出重试／等待路径，不出现登录引导；
+/// - 被站点限流时显示等待倒计时，倒计时结束前禁止重试。
+class ApiErrorView extends StatelessWidget {
+  const ApiErrorView({
+    super.key,
+    required this.error,
+    required this.onRetry,
+    this.scrollable = true,
+  });
+
+  final ApiErrorInfo error;
+  final VoidCallback onRetry;
+  final bool scrollable;
 
   @override
   Widget build(BuildContext context) {
-    final e = widget.error;
-    switch (e.kind) {
-      case ApiErrorKind.needLogin:
+    return _ApiErrorCountdown(
+      error: error,
+      builder: (_, remaining) {
+        final view = _describeApiError(
+          error,
+          remainingSeconds: remaining,
+        );
         return IosStateView(
-          icon: AppIcons.lock,
-          iconColor: AppColors.forest,
-          title: '未登录',
-          message: '请先登录两步路账号',
-          scrollable: widget.scrollable,
+          icon: view.icon,
+          title: view.title,
+          message: view.message,
+          scrollable: scrollable,
           actions: [
-            FilledButton(
-              onPressed: widget.onLogin,
-              style: FilledButton.styleFrom(minimumSize: const Size(140, 46)),
-              child: const Text('去登录'),
+            AppStateButton(
+              label: '重试',
+              primary: true,
+              onPressed: view.canRetry ? onRetry : null,
             ),
           ],
         );
-      case ApiErrorKind.rateLimited:
-        final waiting = _remaining > 0;
-        return IosStateView(
-          icon: AppIcons.clock,
-          title: '请求过于频繁',
-          message: waiting ? '站点限制了访问频率，请 $_remaining 秒后重试' : '等待结束，可以重试了',
-          scrollable: widget.scrollable,
-          actions: [
-            _retryButton(enabled: !waiting, label: '重试'),
-          ],
+      },
+    );
+  }
+}
+
+/// 页面内嵌 / 地图浮层使用的统一接口错误条，与全屏错误共用文案、图标和倒计时逻辑。
+class ApiErrorNotice extends StatelessWidget {
+  const ApiErrorNotice({
+    super.key,
+    required this.error,
+    this.onRetry,
+    this.floating = false,
+  });
+
+  final ApiErrorInfo error;
+  final VoidCallback? onRetry;
+  final bool floating;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ApiErrorCountdown(
+      error: error,
+      builder: (_, remaining) {
+        final view = _describeApiError(
+          error,
+          remainingSeconds: remaining,
         );
-      case ApiErrorKind.network:
-        return IosStateView(
-          icon: AppIcons.wifiOff,
-          title: '网络异常',
-          message: e.message,
-          scrollable: widget.scrollable,
-          actions: [
-            _retryButton(enabled: true, label: '重试'),
-          ],
+        return AppStateNotice(
+          icon: view.icon,
+          title: view.title,
+          message: view.message,
+          tone: AppStateTone.error,
+          actionLabel: '重试',
+          onAction: view.canRetry ? onRetry : null,
+          floating: floating,
         );
-      case ApiErrorKind.other:
-        return IosStateView(
-          icon: AppIcons.warning,
-          title: '加载失败',
-          message: e.message,
-          scrollable: widget.scrollable,
-          actions: [
-            _retryButton(enabled: true, label: '重试'),
-          ],
-        );
-    }
+      },
+    );
   }
 }

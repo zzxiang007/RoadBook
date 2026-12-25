@@ -186,4 +186,394 @@ void main() {
     expect(gate.update(25, 50), isFalse);
     expect(gate.update(60, 50), isTrue);
   });
+
+  group('定位面板重试入口', () {
+    test('只有无定位、定位过期或存在错误时才展示重试入口', () {
+      for (final hasLocation in [false, true]) {
+        for (final stale in [false, true]) {
+          for (final hasError in [false, true]) {
+            final expected = !hasLocation || stale || hasError;
+            expect(
+              shouldShowLocationRetry(
+                hasLocation: hasLocation,
+                stale: stale,
+                hasError: hasError,
+              ),
+              expected,
+              reason:
+                  'hasLocation=$hasLocation stale=$stale hasError=$hasError',
+            );
+          }
+        }
+      }
+      // 已有新鲜定位时，后台刷新中的 locating 不应把“定位中…”挂回界面
+      expect(
+        shouldShowLocationRetry(
+          hasLocation: true,
+          stale: false,
+          hasError: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('重试文案区分定位中与可重新定位', () {
+      expect(locationRetryLabel(true), '定位中…');
+      expect(locationRetryLabel(false), '重新定位');
+    });
+  });
+
+  group('LocationAttempt 状态机', () {
+    test('首次开始；定位中重复开始被忽略', () {
+      final a = LocationAttempt();
+      expect(a.start(silent: false), 1);
+      expect(a.locating, isTrue);
+      expect(a.error, isNull);
+      expect(a.start(silent: true), isNull);
+      expect(a.start(silent: false), isNull);
+      expect(a.generation, 1);
+      expect(a.locating, isTrue);
+    });
+
+    test('非静默开始清旧错误；静默开始保留旧错误', () {
+      final a = LocationAttempt();
+      final g1 = a.start(silent: false)!;
+      a.oneShotFailed(g1, '失败A', currentFresh: false);
+      expect(a.error, '失败A');
+      expect(a.locating, isFalse);
+
+      final g2 = a.start(silent: true)!;
+      expect(a.locating, isTrue);
+      expect(a.error, '失败A');
+      a.fixArrived(g2);
+      expect(a.error, isNull);
+
+      final g3 = a.start(silent: false)!;
+      a.oneShotFailed(g3, '失败B', currentFresh: false);
+      final g4 = a.start(silent: false)!;
+      expect(a.error, isNull);
+      expect(a.locating, isTrue);
+      expect(a.isCurrent(g4), isTrue);
+    });
+
+    test('新鲜旧位置立即结束定位中；过期旧位置继续等待', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.primeApplied(g, fresh: false);
+      expect(a.locating, isTrue);
+      expect(a.error, isNull);
+      a.primeApplied(g, fresh: true);
+      expect(a.locating, isFalse);
+      expect(a.error, isNull);
+    });
+
+    test('新鲜旧位置垫底可清除静默开始保留的旧错误', () {
+      final a = LocationAttempt();
+      final g1 = a.start(silent: false)!;
+      a.oneShotFailed(g1, '旧失败', currentFresh: false);
+      final g2 = a.start(silent: true)!;
+      expect(a.error, '旧失败');
+      a.primeApplied(g2, fresh: true);
+      expect(a.locating, isFalse);
+      expect(a.error, isNull);
+    });
+
+    test('权限失败：非静默无定位给错误；无消息时使用兜底文案', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.permissionFailed(g, null, silent: false, hasFix: false);
+      expect(a.locating, isFalse);
+      expect(a.error, '无法获取当前位置，请检查系统定位设置');
+    });
+
+    test('权限失败：静默且已有定位不报错；静默且无定位仍报错', () {
+      final withFix = LocationAttempt();
+      final gf = withFix.start(silent: true)!;
+      withFix.permissionFailed(gf, '无权限', silent: true, hasFix: true);
+      expect(withFix.locating, isFalse);
+      expect(withFix.error, isNull);
+
+      final noFix = LocationAttempt();
+      final gn = noFix.start(silent: true)!;
+      noFix.permissionFailed(gn, '无权限', silent: true, hasFix: false);
+      expect(noFix.locating, isFalse);
+      expect(noFix.error, '无权限');
+    });
+
+    test('持续定位报错收口并给原因；后续新点到达清除错误', () {
+      final a = LocationAttempt();
+      final g1 = a.start(silent: false)!;
+      a.watchFailed(g1, '定位中断：请检查 GPS 是否开启、定位权限是否被收回');
+      expect(a.locating, isFalse);
+      expect(a.error, '定位中断：请检查 GPS 是否开启、定位权限是否被收回');
+
+      final g2 = a.start(silent: false)!;
+      expect(a.error, isNull);
+      a.fixArrived(g2);
+      expect(a.locating, isFalse);
+      expect(a.error, isNull);
+    });
+
+    test('单点结果晚于当前实时点：新鲜时收口，不新鲜继续等', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.oneShotSuperseded(g, currentFresh: false);
+      expect(a.locating, isTrue);
+      a.oneShotSuperseded(g, currentFresh: true);
+      expect(a.locating, isFalse);
+      expect(a.error, isNull);
+    });
+
+    test('单点失败：无新鲜定位必须结束并报错', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.oneShotFailed(g, '定位失败：timeout', currentFresh: false);
+      expect(a.locating, isFalse);
+      expect(a.error, '定位失败：timeout');
+    });
+
+    test('单点失败且无消息时使用兜底文案', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.oneShotFailed(g, null, currentFresh: false);
+      expect(a.locating, isFalse);
+      expect(a.error, '无法获取当前位置，请检查系统定位设置');
+    });
+
+    test('单点失败：已有新鲜定位只收口不报错', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.oneShotFailed(g, '定位失败', currentFresh: true);
+      expect(a.locating, isFalse);
+      expect(a.error, isNull);
+    });
+
+    test('超时：无新鲜定位结束并报错；已结束后重复超时无副作用', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.timedOut(g, '定位较慢：到开阔处或检查 GPS 后再试', currentFresh: false);
+      expect(a.locating, isFalse);
+      expect(a.error, '定位较慢：到开阔处或检查 GPS 后再试');
+      a.timedOut(g, '另一个超时', currentFresh: false);
+      expect(a.error, '定位较慢：到开阔处或检查 GPS 后再试');
+    });
+
+    test('超时：已有新鲜定位只清理定位中标记，不显示错误', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.timedOut(g, '定位较慢', currentFresh: true);
+      expect(a.locating, isFalse);
+      expect(a.error, isNull);
+    });
+
+    test('旧 generation 的延迟回调不能污染新尝试', () {
+      final a = LocationAttempt();
+      final g1 = a.start(silent: false)!;
+      a.primeApplied(g1, fresh: true);
+      expect(a.locating, isFalse);
+      final g2 = a.start(silent: false)!;
+      expect(a.locating, isTrue);
+
+      a.fixArrived(g1);
+      a.watchFailed(g1, '旧错误');
+      a.oneShotFailed(g1, '旧单点失败', currentFresh: false);
+      a.timedOut(g1, '旧超时', currentFresh: false);
+      a.primeApplied(g1, fresh: true);
+      a.oneShotSuperseded(g1, currentFresh: true);
+
+      expect(a.isCurrent(g1), isFalse);
+      expect(a.isCurrent(g2), isTrue);
+      expect(a.locating, isTrue);
+      expect(a.error, isNull);
+    });
+
+    test('回归：旧位置先垫底后单点失败，定位中必须结束并有错误出口', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.primeApplied(g, fresh: false);
+      expect(a.locating, isTrue);
+      a.oneShotFailed(g, '定位失败：timeout', currentFresh: false);
+      expect(a.locating, isFalse);
+      expect(a.error, '定位失败：timeout');
+      expect(
+        shouldShowLocationRetry(
+          hasLocation: true,
+          stale: true,
+          hasError: a.error != null,
+        ),
+        isTrue,
+      );
+    });
+
+    test('回归：新鲜旧位置垫底后后台刷新，不残留定位中入口', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.primeApplied(g, fresh: true);
+      expect(a.locating, isFalse);
+      expect(
+        shouldShowLocationRetry(
+          hasLocation: true,
+          stale: false,
+          hasError: a.error != null,
+        ),
+        isFalse,
+      );
+    });
+
+    test('回归：只有过期旧位置且无新点时，超时能收口到重试', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.primeApplied(g, fresh: false);
+      a.oneShotFailed(g, '无新点', currentFresh: false);
+      a.timedOut(g, '定位较慢', currentFresh: false);
+      expect(a.locating, isFalse);
+      expect(a.error, '无新点');
+      expect(
+        shouldShowLocationRetry(
+          hasLocation: true,
+          stale: true,
+          hasError: a.error != null,
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('顶部状态条：每个状态都有明确标签与说明', () {
+    test('定位中与定位失败', () {
+      final locating = trackStatusInfo(
+        hasLocation: false,
+        locating: true,
+        locErr: null,
+        stale: false,
+        nearTrack: false,
+        offTrack: false,
+        onTrack: false,
+        offsetMeters: null,
+      );
+      expect(locating.kind, TrackStatusKind.locating);
+      expect(locating.label, '定位中');
+      expect(locating.detail, '正在获取当前位置…');
+
+      final failed = trackStatusInfo(
+        hasLocation: false,
+        locating: false,
+        locErr: '定位服务响应超时，请重试。',
+        stale: false,
+        nearTrack: false,
+        offTrack: false,
+        onTrack: false,
+        offsetMeters: null,
+      );
+      expect(failed.kind, TrackStatusKind.locFailed);
+      expect(failed.label, '定位失败');
+      expect(failed.detail, '定位服务响应超时，请重试。');
+    });
+
+    test('定位过期优先于轨迹距离状态', () {
+      final info = trackStatusInfo(
+        hasLocation: true,
+        locating: false,
+        locErr: null,
+        stale: true,
+        nearTrack: true,
+        offTrack: true,
+        onTrack: false,
+        offsetMeters: 260,
+        rejoinDirection: '东',
+      );
+      expect(info.kind, TrackStatusKind.stale);
+      expect(info.label, '定位已过期');
+      expect(info.detail, '位置可能已变化，请重新定位');
+    });
+
+    test('偏离轨迹给出距离和回轨迹方向', () {
+      final info = trackStatusInfo(
+        hasLocation: true,
+        locating: false,
+        locErr: null,
+        stale: false,
+        nearTrack: true,
+        offTrack: true,
+        onTrack: false,
+        offsetMeters: 356.4,
+        rejoinDirection: '东',
+      );
+      expect(info.kind, TrackStatusKind.offTrack);
+      expect(info.label, '偏离轨迹');
+      expect(info.detail, '距轨迹 356 m · 往东方向回轨迹');
+    });
+
+    test('在轨迹上区分贴合与轨迹范围内的横向偏差', () {
+      final on = trackStatusInfo(
+        hasLocation: true,
+        locating: false,
+        locErr: null,
+        stale: false,
+        nearTrack: true,
+        offTrack: false,
+        onTrack: true,
+        offsetMeters: 12,
+      );
+      expect(on.kind, TrackStatusKind.onTrack);
+      expect(on.label, '在轨迹上');
+      expect(on.detail, isNull);
+
+      final offset = trackStatusInfo(
+        hasLocation: true,
+        locating: false,
+        locErr: null,
+        stale: false,
+        nearTrack: true,
+        offTrack: false,
+        onTrack: true,
+        offsetMeters: 62.4,
+      );
+      expect(offset.kind, TrackStatusKind.onTrack);
+      expect(offset.label, '在轨迹上');
+      expect(offset.detail, '距轨迹 62 m');
+    });
+
+    test('轨迹附近与不在轨迹附近', () {
+      final near = trackStatusInfo(
+        hasLocation: true,
+        locating: false,
+        locErr: null,
+        stale: false,
+        nearTrack: true,
+        offTrack: false,
+        onTrack: false,
+        offsetMeters: 1280,
+      );
+      expect(near.kind, TrackStatusKind.nearTrack);
+      expect(near.label, '轨迹附近');
+      expect(near.detail, '距轨迹 1.28 km');
+
+      final away = trackStatusInfo(
+        hasLocation: true,
+        locating: false,
+        locErr: null,
+        stale: false,
+        nearTrack: false,
+        offTrack: false,
+        onTrack: false,
+        offsetMeters: 2300,
+      );
+      expect(away.kind, TrackStatusKind.away);
+      expect(away.label, '不在轨迹附近');
+      expect(away.detail, '距轨迹 2.30 km');
+
+      final far = trackStatusInfo(
+        hasLocation: true,
+        locating: false,
+        locErr: null,
+        stale: false,
+        nearTrack: false,
+        offTrack: false,
+        onTrack: false,
+        offsetMeters: 230000,
+      );
+      expect(far.detail, '距轨迹 100 km 外');
+    });
+  });
 }

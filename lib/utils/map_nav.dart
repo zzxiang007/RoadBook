@@ -12,6 +12,195 @@ const Duration kFixStaleAfter = Duration(seconds: 90);
 bool isFixStale(DateTime? fixAt, DateTime now) =>
     fixAt != null && now.difference(fixAt) > kFixStaleAfter;
 
+/// 健康的新鲜定位仍在后台刷新时，不展示“重新定位/定位中”入口。
+bool shouldShowLocationRetry({
+  required bool hasLocation,
+  required bool stale,
+  required bool hasError,
+}) =>
+    !hasLocation || stale || hasError;
+
+String locationRetryLabel(bool locating) => locating ? '定位中…' : '重新定位';
+
+/// 徒步详情页顶部状态条的语义分类。
+enum TrackStatusKind {
+  locating,
+  locFailed,
+  stale,
+  offTrack,
+  onTrack,
+  nearTrack,
+  away,
+}
+
+/// 顶部状态条的主状态标签与说明，保证每个状态都有明确名称和下一步含义。
+class TrackStatusInfo {
+  const TrackStatusInfo({
+    required this.kind,
+    required this.label,
+    this.detail,
+  });
+
+  final TrackStatusKind kind;
+  final String label;
+  final String? detail;
+}
+
+TrackStatusInfo trackStatusInfo({
+  required bool hasLocation,
+  required bool locating,
+  required String? locErr,
+  required bool stale,
+  required bool nearTrack,
+  required bool offTrack,
+  required bool onTrack,
+  required double? offsetMeters,
+  String? rejoinDirection,
+}) {
+  if (!hasLocation) {
+    final rawErr = locErr?.trim();
+    if (rawErr != null && rawErr.isNotEmpty) {
+      return TrackStatusInfo(
+        kind: TrackStatusKind.locFailed,
+        label: '定位失败',
+        detail: rawErr,
+      );
+    }
+    return TrackStatusInfo(
+      kind: TrackStatusKind.locating,
+      label: '定位中',
+      detail: locating ? '正在获取当前位置…' : '等待获取当前位置',
+    );
+  }
+  if (stale) {
+    final rawErr = locErr?.trim();
+    return TrackStatusInfo(
+      kind: TrackStatusKind.stale,
+      label: '定位已过期',
+      detail: rawErr != null && rawErr.isNotEmpty
+          ? rawErr
+          : '位置可能已变化，请重新定位',
+    );
+  }
+  final offset = offsetMeters;
+  if (offTrack) {
+    final parts = <String>[
+      if (offset != null) '距轨迹 ${_fmtStatusDistance(offset)}',
+      if (rejoinDirection != null && rejoinDirection.isNotEmpty)
+        '往$rejoinDirection方向回轨迹',
+    ];
+    return TrackStatusInfo(
+      kind: TrackStatusKind.offTrack,
+      label: '偏离轨迹',
+      detail: parts.isEmpty ? null : parts.join(' · '),
+    );
+  }
+  if (nearTrack) {
+    if (onTrack) {
+      return TrackStatusInfo(
+        kind: TrackStatusKind.onTrack,
+        label: '在轨迹上',
+        detail: (offset != null && offset > 15)
+            ? '距轨迹 ${_fmtStatusDistance(offset)}'
+            : null,
+      );
+    }
+    return TrackStatusInfo(
+      kind: TrackStatusKind.nearTrack,
+      label: '轨迹附近',
+      detail: offset == null
+          ? null
+          : '距轨迹 ${_fmtStatusDistance(offset)}',
+    );
+  }
+  return TrackStatusInfo(
+    kind: TrackStatusKind.away,
+    label: '不在轨迹附近',
+    detail: offset == null
+        ? null
+        : (offset > 100000
+            ? '距轨迹 100 km 外'
+            : '距轨迹 ${_fmtStatusDistance(offset)}'),
+  );
+}
+
+String _fmtStatusDistance(double meters) {
+  if (meters < 1000) return '${meters.round()} m';
+  final km = meters / 1000;
+  return '${km >= 10 ? km.toStringAsFixed(1) : km.toStringAsFixed(2)} km';
+}
+
+/// 管理一次定位尝试的 `locating` / `error` 收口：旧位置垫底、单点兜底、
+/// 超时和异常都必须有明确出口，旧尝试的延迟回调不能覆盖新尝试。
+class LocationAttempt {
+  bool locating = false;
+  String? error;
+  int _generation = 0;
+
+  int get generation => _generation;
+
+  bool isCurrent(int gen) => gen == _generation;
+
+  int? start({required bool silent}) {
+    if (locating) return null;
+    locating = true;
+    if (!silent) error = null;
+    return ++_generation;
+  }
+
+  void primeApplied(int gen, {required bool fresh}) {
+    if (!isCurrent(gen)) return;
+    if (fresh) {
+      locating = false;
+      error = null;
+    }
+  }
+
+  void permissionFailed(
+    int gen,
+    String? message, {
+    required bool silent,
+    required bool hasFix,
+  }) {
+    if (!isCurrent(gen)) return;
+    locating = false;
+    if (!silent || !hasFix) {
+      error = message ?? '无法获取当前位置，请检查系统定位设置';
+    }
+  }
+
+  void fixArrived(int gen) {
+    if (!isCurrent(gen)) return;
+    locating = false;
+    error = null;
+  }
+
+  void watchFailed(int gen, String message) {
+    if (!isCurrent(gen)) return;
+    locating = false;
+    error = message;
+  }
+
+  void oneShotSuperseded(int gen, {required bool currentFresh}) {
+    if (!isCurrent(gen)) return;
+    if (currentFresh) locating = false;
+  }
+
+  void oneShotFailed(int gen, String? message, {required bool currentFresh}) {
+    if (!isCurrent(gen)) return;
+    locating = false;
+    error = currentFresh
+        ? null
+        : (message ?? error ?? '无法获取当前位置，请检查系统定位设置');
+  }
+
+  void timedOut(int gen, String message, {required bool currentFresh}) {
+    if (!isCurrent(gen) || !locating) return;
+    locating = false;
+    error = currentFresh ? null : (error ?? message);
+  }
+}
+
 /// “人在轨迹中（已出发）”的偏差阈值：随 GPS 精度放宽，50–100 m。
 double inTrackThresholdMeters(double? accuracy) =>
     ((accuracy ?? 5.0) * 3).clamp(50.0, 100.0).toDouble();

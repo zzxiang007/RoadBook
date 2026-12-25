@@ -172,7 +172,12 @@ class _HomePageState extends State<HomePage> {
       AppHaptics.selection();
       setState(() => _checkingAuth = true);
     }
-    final status = await engine.checkLogin();
+    AuthStatus status;
+    try {
+      status = await engine.checkLogin();
+    } catch (_) {
+      status = const AuthStatus(loggedIn: false, error: '登录态检测失败');
+    }
     if (!mounted) return;
     final explicit = status.error == null; // 网络异常等未知结果不覆盖已知登录态
     if (explicit) unawaited(AuthStore.save(status));
@@ -295,7 +300,10 @@ class _HomePageState extends State<HomePage> {
     // 1) 上次定位的城市 + 该城市热门缓存：同步/毫秒级填充首屏
     String startCity = _city;
     var showedCached = false;
-    final saved = await SearchCache.lastCityInfo();
+    ({String city, DateTime at})? saved;
+    try {
+      saved = await SearchCache.lastCityInfo();
+    } catch (_) {}
     if (!mounted) return;
     final savedCity = _normalizeCityName(saved?.city);
     if (saved != null && savedCity != null) {
@@ -305,7 +313,10 @@ class _HomePageState extends State<HomePage> {
       _cityConfirmed =
           DateTime.now().difference(saved.at) < SearchCache.cityFreshAge;
       final key = '$startCity$_defaultKeyword';
-      final cached = await SearchCache.get(key);
+      CachedSearch? cached;
+      try {
+        cached = await SearchCache.get(key);
+      } catch (_) {}
       if (!mounted) return;
       final usable = cached == null
           ? const <TrackSummary>[]
@@ -314,7 +325,7 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           _lastKeyword = key;
           _items = _sortByPopularity(usable, key);
-          _hasMore = cached.hasMore;
+          _hasMore = cached!.hasMore;
           _page = 1;
           _searched = true;
           _loading = false;
@@ -416,6 +427,18 @@ class _HomePageState extends State<HomePage> {
 
   // ---------------------------------------------------------------- 搜索
 
+  /// 首屏搜索统一把异常转成可重试错误，避免 loading 永久卡住。
+  Future<SearchOutcome> _searchFirstPage(
+    BuluDataSource engine,
+    String keyword,
+  ) async {
+    try {
+      return await engine.search(keyword, page: 1);
+    } catch (_) {
+      return const SearchOutcome.error('搜索失败，请稍后重试');
+    }
+  }
+
   Future<void> _runSearch({
     String? keyword,
     bool silent = false,
@@ -458,7 +481,9 @@ class _HomePageState extends State<HomePage> {
     // 1) 缓存优先：同步读内存，未命中再读持久化（仅几十毫秒） → 秒出列表
     CachedSearch? cached = SearchCache.peek(kw);
     if (cached == null) {
-      cached = await SearchCache.get(kw);
+      try {
+        cached = await SearchCache.get(kw);
+      } catch (_) {}
       if (!mounted || seq != _searchSeq) return;
     }
     final cachedItems = cached == null
@@ -508,7 +533,7 @@ class _HomePageState extends State<HomePage> {
     });
     if (!silent) _jumpTop();
 
-    final outcome = await engine.search(kw, page: 1);
+    final outcome = await _searchFirstPage(engine, kw);
     if (!mounted || seq != _searchSeq) return; // 过期响应直接丢弃
 
     if (outcome.error != null) {
@@ -586,7 +611,12 @@ class _HomePageState extends State<HomePage> {
     _loadMoreError = null;
     _loadMoreTick.value++;
     final engine = EngineScope.of(context);
-    final outcome = await engine.search(keyword, page: next);
+    SearchOutcome outcome;
+    try {
+      outcome = await engine.search(keyword, page: next);
+    } catch (_) {
+      outcome = const SearchOutcome.error('加载更多失败，请重试');
+    }
     if (!mounted) return;
     if (seq != _searchSeq || keyword != _lastKeyword) {
       // 请求已过期（用户切换了关键词/城市）：必须复位加载态，
@@ -1416,7 +1446,6 @@ class _HomePageState extends State<HomePage> {
             key: ValueKey(_error),
             error: _error!,
             onRetry: () => _runSearch(keyword: _lastKeyword),
-            onLogin: _handleLogin,
           ),
         ),
       ];
@@ -1473,15 +1502,15 @@ class _HomePageState extends State<HomePage> {
             title: '这片山野还没找到轨迹',
             message: '换个山名、地名或关键词再试试\n也可以去路网按位置查找轨迹',
             actions: [
-              _EmptyActionButton(
+              AppStateButton(
                 label: '清空并返回热门',
                 primary: true,
-                onTap: () {
+                onPressed: () {
                   _ctrl.clear();
                   _runSearch(keyword: '$_city$_defaultKeyword');
                 },
               ),
-              _EmptyActionButton(label: '去路网看看', onTap: _openNearbyMap),
+              AppStateButton(label: '去路网看看', onPressed: _openNearbyMap),
             ],
           ),
         ),
@@ -1497,7 +1526,13 @@ class _HomePageState extends State<HomePage> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-            child: _OfflineBanner(onRetry: _retryAfterOffline),
+            child: AppStateNotice(
+              icon: AppIcons.wifiOff,
+              title: '山里没信号，先看离线轨迹',
+              tone: AppStateTone.info,
+              actionLabel: '重试',
+              onAction: _retryAfterOffline,
+            ),
           ),
         ),
       SliverToBoxAdapter(
@@ -1552,31 +1587,21 @@ class _HomePageState extends State<HomePage> {
         ),
       if (visible.isEmpty)
         SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 26, 24, 18),
-            child: Column(
-              children: [
-                const Icon(
-                  AppIcons.search,
-                  size: 34,
-                  color: AppColors.mossSoft,
-                ),
-                const SizedBox(height: 10),
-                const Text('没有符合筛选条件的轨迹', style: AppText.headline),
-                const SizedBox(height: 4),
-                Text(
-                  _hasMore ? '放宽条件，或加载更多结果再看看' : '放宽距离、用时或强度条件再试试',
-                  textAlign: TextAlign.center,
-                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-                ),
-                const SizedBox(height: 12),
-                _EmptyActionButton(
-                  label: '清空筛选',
-                  primary: true,
-                  onTap: _resetFilter,
-                ),
-              ],
-            ),
+          child: IosStateView(
+            compact: true,
+            scrollable: false,
+            icon: AppIcons.search,
+            title: '没有符合筛选条件的轨迹',
+            message: _hasMore
+                ? '放宽条件，或加载更多结果再看看'
+                : '放宽距离、用时或强度条件再试试',
+            actions: [
+              AppStateButton(
+                label: '清空筛选',
+                primary: true,
+                onPressed: _resetFilter,
+              ),
+            ],
           ),
         )
       else
@@ -1617,60 +1642,14 @@ class _HomePageState extends State<HomePage> {
           ),
           child: ValueListenableBuilder<int>(
             valueListenable: _loadMoreTick,
-            builder: (_, __, ___) => SizedBox(
-              height: 40,
-              child: Center(
-                child: !_hasMore
-                    ? (visible.isEmpty
-                          ? const SizedBox.shrink()
-                          : Text(
-                              '没有更多了',
-                              style: AppText.bodySmall.copyWith(
-                                color: AppColors.inkTertiary,
-                              ),
-                            ))
-                    : (_loadingMore
-                          ? const AlpineLoader(size: 20)
-                          : (_loadMoreError != null
-                                ? Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          _loadMoreError!.message,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: AppText.bodySmall.copyWith(
-                                            color: AppColors.danger,
-                                          ),
-                                        ),
-                                      ),
-                                      if (_loadMoreError!.canRetry)
-                                        TextButton(
-                                          onPressed: _loadMore,
-                                          style: TextButton.styleFrom(
-                                            minimumSize: const Size(0, 36),
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                            ),
-                                            tapTargetSize:
-                                                MaterialTapTargetSize.shrinkWrap,
-                                          ),
-                                          child: const Text(
-                                            '重试',
-                                            style: AppText.body,
-                                          ),
-                                        ),
-                                    ],
-                                  )
-                                : TextButton(
-                                    onPressed: _loadMore,
-                                    child: const Text(
-                                      '加载更多',
-                                      style: AppText.body,
-                                    ),
-                                  ))),
-              ),
+            builder: (_, __, ___) => AppLoadMoreFooter(
+              hasMore: _hasMore,
+              loading: _loadingMore,
+              errorMessage: _loadMoreError?.message,
+              canRetry: _loadMoreError?.canRetry ?? true,
+              showDone: visible.isNotEmpty,
+              onLoadMore: _loadMore,
+              onRetry: _loadMore,
             ),
           ),
         ),
@@ -1704,7 +1683,13 @@ class _HomePageState extends State<HomePage> {
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-          child: _OfflineBanner(onRetry: _retryAfterOffline),
+          child: AppStateNotice(
+            icon: AppIcons.wifiOff,
+            title: '山里没信号，先看离线轨迹',
+            tone: AppStateTone.info,
+            actionLabel: '重试',
+            onAction: _retryAfterOffline,
+          ),
         ),
       ),
       SliverToBoxAdapter(
@@ -1756,8 +1741,7 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// 无网络提示条：告知已使用本地缓存/离线库，并可一键重试联网。
-/// 首页搜索输入框：统一使用面型搜索/清空图标，避免依赖 Cupertino 线型图标字体。
+/// 首页搜索输入框：使用统一线型图标。
 class _HomeSearchField extends StatelessWidget {
   const _HomeSearchField({
     required this.controller,
@@ -1837,60 +1821,6 @@ class _HomeSearchField extends StatelessWidget {
   }
 }
 
-class _OfflineBanner extends StatelessWidget {
-  const _OfflineBanner({required this.onRetry});
-
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
-      decoration: BoxDecoration(
-        color: AppColors.forest.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: AppColors.forest.withValues(alpha: 0.16),
-          width: 1,
-        ),
-      ),
-      child: Row(
-        children: [
-          const Icon(AppIcons.wifiOff, size: 15, color: AppColors.forest),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '山里没信号，先看离线轨迹',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.label.copyWith(color: AppColors.forest),
-            ),
-          ),
-          AppPressable(
-            onTap: onRetry,
-            borderRadius: BorderRadius.circular(8),
-            pressedScale: 0.95,
-            semanticLabel: '重试联网',
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(AppIcons.refresh, size: 13, color: AppColors.forest),
-                  SizedBox(width: 3),
-                  Text(
-                    '重试',
-                    style: AppText.label.copyWith(color: AppColors.forest),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 /// 首页核心入口按钮：山野渐变图标 + 主标题 + 副标题，三个并排。
 class _QuickAction extends StatelessWidget {
@@ -1966,48 +1896,6 @@ class _QuickAction extends StatelessWidget {
   }
 }
 
-/// 空态里的可点按钮：主操作松林绿实色，次操作纸张描边，44 高触控区。
-class _EmptyActionButton extends StatelessWidget {
-  const _EmptyActionButton({
-    required this.label,
-    required this.onTap,
-    this.primary = false,
-  });
-
-  final String label;
-  final VoidCallback onTap;
-  final bool primary;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppPressable(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadius.pill),
-      pressedScale: 0.97,
-      semanticLabel: label,
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: primary ? AppColors.forest : AppColors.surface,
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-          border: Border.all(
-            color: primary ? AppColors.forest : AppColors.lineSoft,
-            width: 1,
-          ),
-        ),
-        child: Text(
-          label,
-          style: AppText.label.copyWith(
-            color: primary ? AppColors.snow : AppColors.forest,
-            height: 1.2,
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// 首页筛选 / 排序胶囊按钮；[action] 用于「清空」这类操作入口，弱化为无边框浅底文字按钮。
 class _FilterChip extends StatelessWidget {

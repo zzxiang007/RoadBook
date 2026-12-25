@@ -287,7 +287,7 @@ class IosBackButton extends StatelessWidget {
   }
 }
 
-/// iOS 风格空态 / 错误 / 加载态。
+/// iOS 风格空态 / 错误 / 加载态：全屏与紧凑内嵌共用同一套字号、图标与操作按钮。
 class IosStateView extends StatelessWidget {
   const IosStateView({
     super.key,
@@ -298,6 +298,7 @@ class IosStateView extends StatelessWidget {
     this.message,
     this.actions = const [],
     this.scrollable = true,
+    this.compact = false,
   });
 
   final bool loading;
@@ -308,49 +309,402 @@ class IosStateView extends StatelessWidget {
   final List<Widget> actions;
   final bool scrollable;
 
+  /// 列表内嵌 / 卡片内使用的紧凑空态：不占整屏，仍保留统一图标、标题与操作。
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (loading)
-            const AlpineLoader(size: 64)
-          else if (icon != null)
-            AlpineEmblem(icon: icon, iconColor: iconColor),
-          const SizedBox(height: 18),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: AppText.nav.copyWith(color: AppColors.ink),
-          ),
-          if (message != null) ...[
-            const SizedBox(height: 6),
+    final Widget content;
+    if (compact) {
+      content = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (loading)
+              const AlpineLoader(size: 36)
+            else if (icon != null)
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceAlt,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.lineSoft, width: 0.8),
+                ),
+                child: Icon(icon, size: 25, color: iconColor),
+              ),
+            const SizedBox(height: 12),
             Text(
-              message!,
+              title,
               textAlign: TextAlign.center,
-              style: AppText.body.copyWith(color: AppColors.inkSub, height: 1.45),
+              style: AppText.title.copyWith(color: AppColors.ink),
             ),
+            if (message != null) ...[
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
+                child: Text(
+                  message!,
+                  textAlign: TextAlign.center,
+                  style: AppText.body.copyWith(
+                    color: AppColors.inkSub,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+            ],
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actions,
+              ),
+            ],
           ],
-          if (actions.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: actions,
+        ),
+      );
+    } else {
+      content = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (loading)
+              const AlpineLoader(size: 64)
+            else if (icon != null)
+              AlpineEmblem(icon: icon, iconColor: iconColor),
+            const SizedBox(height: 18),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: AppText.title.copyWith(color: AppColors.ink),
             ),
+            if (message != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                message!,
+                textAlign: TextAlign.center,
+                style: AppText.body.copyWith(
+                  color: AppColors.inkSub,
+                  height: 1.45,
+                ),
+              ),
+            ],
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actions,
+              ),
+            ],
           ],
-        ],
-      ),
-    );
+        ),
+      );
+    }
     if (!scrollable) return Center(child: content);
     return Center(
       child: SingleChildScrollView(
         physics: const BouncingScrollPhysics(),
         child: content,
+      ),
+    );
+  }
+}
+
+/// 空态 / 错误态里的统一操作按钮：主操作松林绿实色，次操作纸张描边，44 高触控区。
+class AppStateButton extends StatelessWidget {
+  const AppStateButton({
+    super.key,
+    required this.label,
+    this.onPressed,
+    this.primary = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: AppPressable(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        pressedScale: 0.97,
+        haptic: enabled,
+        semanticLabel: label,
+        child: AnimatedOpacity(
+          duration: AppMotion.fast,
+          opacity: enabled ? 1 : 0.45,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: primary ? AppColors.forest : AppColors.surface,
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+              border: Border.all(
+                color: primary ? AppColors.forest : AppColors.lineSoft,
+                width: 1,
+              ),
+            ),
+            child: Text(
+              label,
+              style: AppText.label.copyWith(
+                color: primary ? AppColors.snow : AppColors.forest,
+                height: 1.2,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 内嵌提示的语义色：中性说明 / 离线与提示 / 警示 / 失败。
+enum AppStateTone { neutral, info, warning, error }
+
+/// 内嵌状态条：统一承载离线提示、局部错误、地图空结果与底图降级说明。
+class AppStateNotice extends StatelessWidget {
+  const AppStateNotice({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.message,
+    this.tone = AppStateTone.neutral,
+    this.actionLabel,
+    this.onAction,
+    this.floating = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? message;
+  final AppStateTone tone;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  /// 地图浮层使用玻璃表面，页面内嵌使用纸面浅底。
+  final bool floating;
+
+  Color get _iconColor => switch (tone) {
+    AppStateTone.neutral => AppColors.inkSub,
+    AppStateTone.info => AppColors.forest,
+    AppStateTone.warning => AppColors.offRoute,
+    AppStateTone.error => AppColors.danger,
+  };
+
+  Color get _titleColor => switch (tone) {
+    AppStateTone.neutral => AppColors.ink,
+    AppStateTone.info => AppColors.forestDeep,
+    AppStateTone.warning => AppColors.offRoute,
+    AppStateTone.error => AppColors.danger,
+  };
+
+  Color get _actionColor => switch (tone) {
+    AppStateTone.warning => AppColors.offRoute,
+    AppStateTone.error => AppColors.danger,
+    AppStateTone.neutral || AppStateTone.info => AppColors.forest,
+  };
+
+  Color get _borderColor => switch (tone) {
+    AppStateTone.neutral => AppColors.lineSoft,
+    AppStateTone.info => AppColors.forest.withValues(alpha: 0.18),
+    AppStateTone.warning => AppColors.offRoute.withValues(alpha: 0.24),
+    AppStateTone.error => AppColors.danger.withValues(alpha: 0.22),
+  };
+
+  Color get _backgroundColor => switch (tone) {
+    AppStateTone.neutral => AppColors.surface,
+    AppStateTone.info => AppColors.forest.withValues(alpha: 0.08),
+    AppStateTone.warning => AppColors.offRouteSoft,
+    AppStateTone.error => AppColors.danger.withValues(alpha: 0.07),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final hasAction = actionLabel != null;
+    final row = Row(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: Icon(icon, size: 18, color: _iconColor),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                style: AppText.label.copyWith(color: _titleColor),
+              ),
+              if (message != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  message!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (hasAction) ...[
+          const SizedBox(width: 4),
+          AppPressable(
+            onTap: onAction,
+            borderRadius: BorderRadius.circular(10),
+            semanticLabel: actionLabel,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Center(
+                  child: Text(
+                    actionLabel!,
+                    style: AppText.label.copyWith(
+                      color: onAction == null
+                          ? AppColors.inkTertiary
+                          : _actionColor,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+
+    if (floating) {
+      return GlassSurface(
+        borderRadius: BorderRadius.circular(18),
+        blur: 10,
+        tint: _backgroundColor.withValues(alpha: 0.94),
+        borderColor: _borderColor,
+        padding: EdgeInsets.fromLTRB(12, 8, hasAction ? 4 : 12, 8),
+        child: row,
+      );
+    }
+    return Container(
+      padding: EdgeInsets.fromLTRB(12, 8, hasAction ? 4 : 12, 8),
+      decoration: BoxDecoration(
+        color: _backgroundColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _borderColor, width: 1),
+      ),
+      child: row,
+    );
+  }
+}
+
+/// 列表分页页脚：加载更多、加载中、失败重试、没有更多共用同一视觉与触控区。
+class AppLoadMoreFooter extends StatelessWidget {
+  const AppLoadMoreFooter({
+    super.key,
+    required this.hasMore,
+    required this.loading,
+    this.errorMessage,
+    this.canRetry = true,
+    this.showDone = true,
+    required this.onLoadMore,
+    required this.onRetry,
+  });
+
+  final bool hasMore;
+  final bool loading;
+  final String? errorMessage;
+  final bool canRetry;
+  final bool showDone;
+  final VoidCallback onLoadMore;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget content;
+    if (loading) {
+      content = const AlpineLoader(size: 20);
+    } else if (errorMessage != null) {
+      content = Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(AppIcons.warning, size: 15, color: AppColors.danger),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              errorMessage!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+            ),
+          ),
+          if (canRetry)
+            AppPressable(
+              onTap: onRetry,
+              borderRadius: BorderRadius.circular(10),
+              semanticLabel: '重试加载更多',
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      '重试',
+                      style: AppText.label.copyWith(color: AppColors.forest),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    } else if (!hasMore) {
+      content = showDone
+          ? Text(
+              '没有更多了',
+              style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
+            )
+          : const SizedBox.shrink();
+    } else {
+      content = AppPressable(
+        onTap: onLoadMore,
+        borderRadius: BorderRadius.circular(10),
+        semanticLabel: '加载更多',
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                '加载更多',
+                style: AppText.label.copyWith(color: AppColors.forest),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return SizedBox(
+      height: 48,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: content,
+        ),
       ),
     );
   }

@@ -123,10 +123,12 @@ class _FullMapPageState extends State<_FullMapPage>
   static const double _nearTrackMeters = 3000;
 
   // 定位状态：重新定位中 / 失败原因
-  bool _locating = false;
-  String? _locErr;
+  final LocationAttempt _locAttempt = LocationAttempt();
+  bool get _locating => _locAttempt.locating;
+  String? get _locErr => _locAttempt.error;
   DateTime? _lastAutoRetry;
   Timer? _locatingTimeout;
+  static const Duration _locateTimeout = Duration(seconds: 10);
   // 整条轨迹的 LatLng 与累计距离只算一次，高亮折线复用其中的坐标对象
   late final List<LatLng> _trackLatLngs = [
     for (final p in widget.points) LatLng(p.lat, p.lng),
@@ -632,21 +634,75 @@ class _FullMapPageState extends State<_FullMapPage>
     if ((showLoading || _lastContourLines == null) && !_contourLoading) {
       setState(() => _contourLoading = true);
     }
-    final online = await NativeBridge.isNetworkAvailable();
-    if (!mounted || seq != _contourSeq) return;
-    final res = await ContourService.load(
-      south: bounds.south,
-      north: bounds.north,
-      west: bounds.west,
-      east: bounds.east,
-      zoom: zoom,
-      allowNetwork: online,
-    );
-    if (!mounted || seq != _contourSeq) return;
-    if (res.failed) {
+    try {
+      final online = await NativeBridge.isNetworkAvailable();
+      if (!mounted || seq != _contourSeq) return;
+      final res = await ContourService.load(
+        south: bounds.south,
+        north: bounds.north,
+        west: bounds.west,
+        east: bounds.east,
+        zoom: zoom,
+        allowNetwork: online,
+      );
+      if (!mounted || seq != _contourSeq) return;
+      if (res.failed) {
+        _lastContourLines = null;
+        _contourCovered = null;
+        // 未缓存/离线时安静降级为仅轨迹，不弹窗打扰，由顶部状态条统一标明
+        setState(() {
+          _contourLoading = false;
+          _contourFailed = true;
+          _contourLayer = const PolylineLayer(polylines: []);
+          _contourLabels = const [];
+          _contourLabelMax = 0;
+        });
+        return;
+      }
+      // 记录与 service 相同的 10% 外扩覆盖范围，自动跟随移动时据此判断是否需要重算
+      final padLat = (bounds.north - bounds.south) * 0.10 + 0.0004;
+      final padLng = (bounds.east - bounds.west) * 0.10 + 0.0004;
+      _contourCovered = (
+        s: bounds.south - padLat,
+        n: bounds.north + padLat,
+        w: bounds.west - padLng,
+        e: bounds.east + padLng,
+      );
+      _contourZoomLoaded = zoom;
+      final bucket = _contourBucketFor(zoom);
+      final unchanged =
+          identical(res.lines, _lastContourLines) &&
+          bucket == _contourLabelBucket;
+      if (unchanged) {
+        if (_contourLoading || _contourFailed) {
+          setState(() {
+            _contourLoading = false;
+            _contourFailed = false;
+          });
+        }
+        return;
+      }
+      _lastContourLines = res.lines;
+      _contourLabelBucket = bucket;
+      final polylines = <Polyline>[
+        for (final line in res.lines)
+          Polyline(
+            points: line.points,
+            strokeWidth: line.isIndex ? 1.5 : 0.9,
+            color: line.isIndex ? AppColors.contourIndex : AppColors.contourLine,
+          ),
+      ];
+      setState(() {
+        _contourLoading = false;
+        _contourFailed = false;
+        _contourLayer = PolylineLayer(polylines: polylines);
+        _contourLabels = _buildContourLabels(res.lines, zoom, bounds);
+        _contourLabelMax = _contourLabelCapFor(zoom);
+      });
+    } catch (_) {
+      if (!mounted || seq != _contourSeq) return;
       _lastContourLines = null;
       _contourCovered = null;
-      // 未缓存/离线时安静降级为仅轨迹，不弹窗打扰，由顶部状态条统一标明
       setState(() {
         _contourLoading = false;
         _contourFailed = true;
@@ -654,48 +710,7 @@ class _FullMapPageState extends State<_FullMapPage>
         _contourLabels = const [];
         _contourLabelMax = 0;
       });
-      return;
     }
-    // 记录与 service 相同的 10% 外扩覆盖范围，自动跟随移动时据此判断是否需要重算
-    final padLat = (bounds.north - bounds.south) * 0.10 + 0.0004;
-    final padLng = (bounds.east - bounds.west) * 0.10 + 0.0004;
-    _contourCovered = (
-      s: bounds.south - padLat,
-      n: bounds.north + padLat,
-      w: bounds.west - padLng,
-      e: bounds.east + padLng,
-    );
-    _contourZoomLoaded = zoom;
-    final bucket = _contourBucketFor(zoom);
-    final unchanged =
-        identical(res.lines, _lastContourLines) &&
-        bucket == _contourLabelBucket;
-    if (unchanged) {
-      if (_contourLoading || _contourFailed) {
-        setState(() {
-          _contourLoading = false;
-          _contourFailed = false;
-        });
-      }
-      return;
-    }
-    _lastContourLines = res.lines;
-    _contourLabelBucket = bucket;
-    final polylines = <Polyline>[
-      for (final line in res.lines)
-        Polyline(
-          points: line.points,
-          strokeWidth: line.isIndex ? 1.5 : 0.9,
-          color: line.isIndex ? AppColors.contourIndex : AppColors.contourLine,
-        ),
-    ];
-    setState(() {
-      _contourLoading = false;
-      _contourFailed = false;
-      _contourLayer = PolylineLayer(polylines: polylines);
-      _contourLabels = _buildContourLabels(res.lines, zoom, bounds);
-      _contourLabelMax = _contourLabelCapFor(zoom);
-    });
   }
 
   /// 屏幕上最多保留的等高线数字个数（候选更多，由图层按屏幕避让后截断）。
@@ -928,67 +943,87 @@ class _FullMapPageState extends State<_FullMapPage>
 
   Future<void> _startLocation() => _refreshLocation();
 
+  bool _hasFreshFix() {
+    final v = _live.value;
+    return v.me != null && !isFixStale(v.fixAt, DateTime.now());
+  }
+
+  void _cancelLocatingTimeout() {
+    _locatingTimeout?.cancel();
+    _locatingTimeout = null;
+  }
+
   /// 取一次实时定位并持续跟随（进入页面、回到前台、手动重试都调用）。
   /// 顺序刻意是「权限 → 订阅持续定位 → 单点兜底」：GPS 首个点直接上图，
   /// 不再像以前那样先等一次可能超时 12 秒的 getCurrentPosition。
   /// [silent] 为自动重试：不再弹权限申请，失败也不打断用户。
   Future<void> _refreshLocation({bool silent = false}) async {
-    if (_locating) return;
-    if (mounted) {
-      setState(() {
-        _locating = true;
-        if (!silent) _locErr = null;
-      });
-    }
+    final gen = _locAttempt.start(silent: silent);
+    if (gen == null) return;
+    if (mounted) setState(() {});
 
-    // 系统缓存位置先点亮地图，毫秒级返回，不阻塞后面
-    if (_live.value.me == null) unawaited(_primeFromLastKnown());
+    // 进程内/系统缓存位置先点亮地图，不阻塞后面
+    if (_live.value.me == null) unawaited(_primeFromLastKnown(gen));
 
     final perm = await _location.ensurePermission(ask: !silent);
-    if (!mounted) return;
+    if (!mounted || !_locAttempt.isCurrent(gen)) return;
     if (!perm.ok) {
-      if (!silent || _live.value.me == null) {
-        setState(() {
-          _locating = false;
-          _locErr = perm.failure?.message ?? '无法获取当前位置，请检查系统定位设置';
-        });
-        if (!silent) AppHaptics.warning();
-      } else {
-        setState(() => _locating = false);
-      }
+      setState(() {
+        _locAttempt.permissionFailed(
+          gen,
+          perm.failure?.message,
+          silent: silent,
+          hasFix: _live.value.me != null,
+        );
+      });
+      if (!silent) AppHaptics.warning();
       return;
     }
 
     _startWatching();
     unawaited(NativeBridge.setMapTracking(true));
 
-    // 15 秒还拿不到点就不再一直转圈，给出可重试的说明
-    _locatingTimeout?.cancel();
-    _locatingTimeout = Timer(const Duration(seconds: 15), () {
-      if (!mounted || _live.value.me != null) return;
+    // 超过 10 秒仍拿不到新鲜定位就不再一直转圈，给出可重试的说明
+    _cancelLocatingTimeout();
+    _locatingTimeout = Timer(_locateTimeout, () {
+      if (!mounted || !_locAttempt.isCurrent(gen)) return;
       setState(() {
-        _locating = false;
-        _locErr ??= '定位较慢：到开阔处或检查 GPS 后再试';
+        _locAttempt.timedOut(
+          gen,
+          '定位较慢：到开阔处或检查 GPS 后再试',
+          currentFresh: _hasFreshFix(),
+        );
       });
+      if (!_locAttempt.locating) _cancelLocatingTimeout();
     });
 
     // 弱信号兜底：持续定位迟迟不出点时，补一次单点
-    unawaited(_oneShotFix(silent: silent));
+    unawaited(_oneShotFix(gen: gen));
   }
 
-  Future<void> _primeFromLastKnown() async {
+  Future<void> _primeFromLastKnown(int gen) async {
     final last = await _location.lastKnown();
-    if (!mounted || last == null || _live.value.me != null) return;
+    if (!mounted ||
+        last == null ||
+        !_locAttempt.isCurrent(gen) ||
+        _live.value.me != null) {
+      return;
+    }
+    final fresh = !isFixStale(last.timestamp, DateTime.now());
+    if (fresh) _cancelLocatingTimeout();
+    _locAttempt.primeApplied(gen, fresh: fresh);
+    setState(() {});
     _applyFix(last);
   }
 
-  Future<void> _oneShotFix({bool silent = false}) async {
+  Future<void> _oneShotFix({required int gen}) async {
     final r = await _location.current(
       askPermission: false,
       timeLimit: const Duration(seconds: 6),
     );
-    if (!mounted) return;
+    if (!mounted || !_locAttempt.isCurrent(gen)) return;
     final got = r.location;
+    final freshNow = _hasFreshFix();
     if (got != null) {
       final v = _live.value;
       // 持续定位已经给了更新的点，就不要用单点结果覆盖
@@ -996,18 +1031,26 @@ class _FullMapPageState extends State<_FullMapPage>
           v.fixAt != null &&
           got.timestamp != null &&
           got.timestamp!.isBefore(v.fixAt!)) {
+        if (freshNow) _cancelLocatingTimeout();
+        setState(
+          () => _locAttempt.oneShotSuperseded(gen, currentFresh: freshNow),
+        );
         return;
       }
-      if (_locErr != null) setState(() => _locErr = null);
-      if (_locating) setState(() => _locating = false);
-      _locatingTimeout?.cancel();
+      _cancelLocatingTimeout();
+      _locAttempt.fixArrived(gen);
+      setState(() {});
       _applyFix(got);
-    } else if (_live.value.me == null && !silent) {
-      setState(() {
-        _locating = false;
-        _locErr = r.failure?.message ?? '无法获取当前位置，请检查系统定位设置';
-      });
+      return;
     }
+    _cancelLocatingTimeout();
+    setState(() {
+      _locAttempt.oneShotFailed(
+        gen,
+        r.failure?.message,
+        currentFresh: freshNow,
+      );
+    });
   }
 
   /// 持续定位只订阅一次：首个点到达即刻清掉「定位中」并上图。
@@ -1019,17 +1062,25 @@ class _FullMapPageState extends State<_FullMapPage>
         .listen(
           (loc) {
             if (!mounted) return;
-            if (_locErr != null) setState(() => _locErr = null);
-            if (_locating) setState(() => _locating = false);
-            _locatingTimeout?.cancel();
+            final gen = _locAttempt.generation;
+            if (_locating || _locErr != null) {
+              setState(() => _locAttempt.fixArrived(gen));
+            } else {
+              _locAttempt.fixArrived(gen);
+            }
+            _cancelLocatingTimeout();
             _applyFix(loc);
           },
           onError: (Object _) {
             if (!mounted) return;
+            final gen = _locAttempt.generation;
             setState(() {
-              _locating = false;
-              _locErr = '定位中断：请检查 GPS 是否开启、定位权限是否被收回';
+              _locAttempt.watchFailed(
+                gen,
+                '定位中断：请检查 GPS 是否开启、定位权限是否被收回',
+              );
             });
+            _cancelLocatingTimeout();
           },
           cancelOnError: false,
         );
@@ -1270,7 +1321,7 @@ class _FullMapPageState extends State<_FullMapPage>
       _map.fitCamera(
         CameraFit.bounds(
           bounds: widget.bounds,
-          padding: EdgeInsets.fromLTRB(24, 128, 24, _bottomPanelInset),
+          padding: EdgeInsets.fromLTRB(24, 148, 24, _bottomPanelInset),
         ),
       );
     } catch (_) {}
@@ -1589,7 +1640,7 @@ class _FullMapPageState extends State<_FullMapPage>
                           for (final m in widget.markers) LatLng(m.lat, m.lng),
                         ],
                         maxLabels: _contourLabelMax,
-                        topInset: 118,
+                        topInset: 138,
                         bottomInset: _bottomPanelInset + 6,
                       ),
                     _baseMarkerLayer,
@@ -1610,7 +1661,7 @@ class _FullMapPageState extends State<_FullMapPage>
                         return _TrackDirectionLayer(
                           points: widget.points,
                           fromDist: near ? p.distanceFromStart : null,
-                          topInset: 118,
+                          topInset: 138,
                           bottomInset: _bottomPanelInset + 6,
                           avoidPoints: [
                             if (widget.points.isNotEmpty)
@@ -1733,36 +1784,15 @@ class _FullMapPageState extends State<_FullMapPage>
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               if (_tileError || _contourFailed) ...[
-                                Center(
-                                  child: GlassSurface(
-                                    borderRadius: BorderRadius.circular(18),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 7,
-                                    ),
-                                    blur: 0,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          AppIcons.wifiOff,
-                                          size: 14,
-                                          color: AppColors.offRoute,
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          _tileError && _contourFailed
-                                              ? '底图与等高线未缓存 · 仅显示轨迹与定位'
-                                              : (_tileError
-                                                    ? '底图未加载 · 仅显示轨迹与定位'
-                                                    : '等高线未缓存 · 仅显示轨迹'),
-                                          style: AppText.label.copyWith(
-                                            color: AppColors.offRoute,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+                                AppStateNotice(
+                                  floating: true,
+                                  tone: AppStateTone.warning,
+                                  icon: AppIcons.wifiOff,
+                                  title: _tileError && _contourFailed
+                                      ? '底图与等高线未缓存 · 仅显示轨迹与定位'
+                                      : (_tileError
+                                            ? '底图未加载 · 仅显示轨迹与定位'
+                                            : '等高线未缓存 · 仅显示轨迹'),
                                 ),
                                 const SizedBox(height: 6),
                               ],
@@ -1783,6 +1813,7 @@ class _FullMapPageState extends State<_FullMapPage>
                                 stale: fix.stale,
                                 locating: _locating,
                                 locErr: _locErr,
+                                inTrack: _inTrack,
                                 selected: _decision.value,
                                 onDecisionTap: _onDecisionTap,
                                 onRejoin: _rejoinTrack,

@@ -55,6 +55,7 @@ class _CachePageState extends State<CachePage> {
   static _CacheSnapshot? _lastSnapshot;
 
   bool _loading = true;
+  bool _statsFailed = false;
   bool _busy = false;
   bool _autoRetryStarted = false;
   String _busyLabel = '';
@@ -87,6 +88,7 @@ class _CachePageState extends State<CachePage> {
     _photoFiles = s.photoFiles;
     _photoBytes = s.photoBytes;
     _loading = false;
+    _statsFailed = false;
   }
 
   Future<void> _checkUpdate() async {
@@ -108,31 +110,48 @@ class _CachePageState extends State<CachePage> {
   void _onPacksChanged() => _load();
 
   Future<void> _load() async {
-    // 大目录在后台 Isolate 一次扫完；缩略图/照片读维护中的计数，秒出结果
-    final dirs = CacheDirs(
-      detail: await DetailCache.statsDirPath(),
-      tiles: await MapTileCache.statsDirPath(),
-      contours: await ContourService.statsDirPath(),
-    );
-    final usageF = measureCacheUsage(dirs);
-    final tf = ThumbCache.stats();
-    final pf = PhotoCache.stats();
-    final usage = await usageF;
-    final t = await tf;
-    final p = await pf;
-    if (!mounted) return;
-    final snap = _CacheSnapshot(
-      trackCount: OfflineManager.packs.value.length,
-      trackBytes: usage.trackBytes,
-      tileFiles: usage.tileFiles,
-      tileBytes: usage.tileBytes,
-      thumbFiles: t.files,
-      thumbBytes: t.bytes,
-      photoFiles: p.files,
-      photoBytes: p.bytes,
-    );
-    _lastSnapshot = snap;
-    setState(() => _apply(snap));
+    try {
+      // 大目录在后台 Isolate 一次扫完；缩略图/照片读维护中的计数，秒出结果
+      final dirs = CacheDirs(
+        detail: await DetailCache.statsDirPath(),
+        tiles: await MapTileCache.statsDirPath(),
+        contours: await ContourService.statsDirPath(),
+      );
+      final usageF = measureCacheUsage(dirs);
+      final tf = ThumbCache.stats();
+      final pf = PhotoCache.stats();
+      final usage = await usageF;
+      final t = await tf;
+      final p = await pf;
+      if (!mounted) return;
+      final snap = _CacheSnapshot(
+        trackCount: OfflineManager.packs.value.length,
+        trackBytes: usage.trackBytes,
+        tileFiles: usage.tileFiles,
+        tileBytes: usage.tileBytes,
+        thumbFiles: t.files,
+        thumbBytes: t.bytes,
+        photoFiles: p.files,
+        photoBytes: p.bytes,
+      );
+      _lastSnapshot = snap;
+      setState(() => _apply(snap));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _statsFailed = _lastSnapshot == null;
+      });
+    }
+  }
+
+  Future<void> _retryStats() async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _statsFailed = false;
+    });
+    await _load();
   }
 
   static String _fmt(int bytes) {
@@ -187,20 +206,26 @@ class _CachePageState extends State<CachePage> {
       _busy = true;
       _busyLabel = '清理中…';
     });
-    await ThumbCache.clear();
-    await TrackPreviewCache.clear();
-    await PhotoCache.clear();
-    await MapTileCache.clear();
-    await ContourService.clear();
-    await OfflineManager.markPhotosCleared();
-    await OfflineManager.markTilesCleared();
-    await OfflineManager.markContoursCleared();
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-    await _load();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    showIosToast(context, '已清理底图、等高线、照片与缩略图');
+    var ok = false;
+    try {
+      await ThumbCache.clear();
+      await TrackPreviewCache.clear();
+      await PhotoCache.clear();
+      await MapTileCache.clear();
+      await ContourService.clear();
+      await OfflineManager.markPhotosCleared();
+      await OfflineManager.markTilesCleared();
+      await OfflineManager.markContoursCleared();
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      await _load();
+      ok = true;
+    } catch (_) {
+      if (mounted) showIosToast(context, '清理失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (ok && mounted) showIosToast(context, '已清理底图、等高线、照片与缩略图');
   }
 
   Future<void> _clearAll() async {
@@ -215,19 +240,25 @@ class _CachePageState extends State<CachePage> {
       _busy = true;
       _busyLabel = '正在清空…';
     });
-    await DetailCache.clear();
-    await ThumbCache.clear();
-    await TrackPreviewCache.clear();
-    await PhotoCache.clear();
-    await MapTileCache.clear();
-    await ContourService.clear();
-    await OfflineManager.clearIndex();
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-    await _load();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    showIosToast(context, '已清空全部缓存');
+    var cleared = false;
+    try {
+      await DetailCache.clear();
+      await ThumbCache.clear();
+      await TrackPreviewCache.clear();
+      await PhotoCache.clear();
+      await MapTileCache.clear();
+      await ContourService.clear();
+      await OfflineManager.clearIndex();
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      await _load();
+      cleared = true;
+    } catch (_) {
+      if (mounted) showIosToast(context, '清空失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (cleared && mounted) showIosToast(context, '已清空全部缓存');
   }
 
   int get _totalBytes => _trackBytes + _tileBytes + _thumbBytes + _photoBytes;
@@ -254,7 +285,10 @@ class _CachePageState extends State<CachePage> {
         ),
         physics: const BouncingScrollPhysics(),
         children: [
-          _buildSummaryCard(totalText),
+          if (_statsFailed)
+            _buildStatsErrorCard()
+          else
+            _buildSummaryCard(totalText),
           const SizedBox(height: 24),
           const SectionHeader(title: '缓存管理'),
           SectionCard(
@@ -297,6 +331,27 @@ class _CachePageState extends State<CachePage> {
               busy: _checkingUpdate,
               onTap: _checkingUpdate ? null : _checkUpdate,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatsErrorCard() {
+    return SectionCard(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: IosStateView(
+        compact: true,
+        scrollable: false,
+        icon: AppIcons.warning,
+        iconColor: AppColors.offRoute,
+        title: '缓存统计失败',
+        message: '暂时无法读取缓存占用，清理与更新仍可使用',
+        actions: [
+          AppStateButton(
+            label: '重试',
+            primary: true,
+            onPressed: _retryStats,
           ),
         ],
       ),

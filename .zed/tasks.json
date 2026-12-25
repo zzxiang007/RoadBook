@@ -1,0 +1,6 @@
+[
+  {
+    "label": "启动 RoadBook 模拟器",
+    "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File D:/MyApp/RoadBook/tool/start_emulator.ps1"
+  }
+]

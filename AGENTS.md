@@ -12,7 +12,7 @@ Flutter Android 徒步轨迹工具「找轨迹」。所有改动围绕单条轨�
 - 界面禁止「距离我多远」：任何页面、面板、地图浮层、卡片都不得展示「距你 xx km」「距离我 xx」等个人距离信息，后续任何改进也不得再加入此功能或换皮出现。
 - 字号以可识别性优先，不得为美观或塞进一行牺牲文字大小。全应用最小字号 12sp（仅徽标、角标、地图标注可用），常规辅助/元信息 ≥13sp，正文 ≥14sp；禁止用 `FittedBox` / `Transform` 等缩放把文字压到 12 以下，放不下就换行或删减信息。
 - 代码注释只保留必要 JSDoc；不引入与当前任务无关的依赖。
-- 提交前必须自验：`flutter test` 全过；`flutter analyze lib test` 不得出现 error/warning（既有 info 不算失败）。
+- 提交前必须自验：`flutter test` 全过；`flutter analyze lib test` 不得出现 error/warning（既有 info 不算失败）。**每次发版必须运行完整测试套件（`flutter test` 全量，不得只跑改动相关用例）**。
 - 未经用户说「提交」不 commit/tag；「提交」「推送」「发布」各自按授权执行。
 - 每次用户纠正的约定写入 `.workbuddy/memory/MEMORY.md`，避免重复试错。
 
@@ -54,7 +54,7 @@ $env:GRADLE_USER_HOME='D:\AndroidGradle'
 
 1. **提交功能改动**：确认工作区只含本次改动，先提交功能代码。
 2. **升版本并单独提交**：修改 `pubspec.yaml`（如 `1.6.1+10` → `1.6.2+11`）和 `README.md`，提交 `chore(release): 发布 X.Y.Z`。
-3. **测试与检查**：`flutter test` 全过；`flutter analyze lib test` 无 error/warning。
+3. **测试与检查**：每次发版必须运行完整测试套件 `flutter test` 全量并通过，不得只跑改动相关用例；`flutter analyze lib test` 无 error/warning。
 4. **构建 arm64 release 包**（管理员/完全访问 PowerShell）：
 
 ```powershell

@@ -35,12 +35,19 @@ class FavoritesPage extends StatelessWidget {
         valueListenable: FavoritesStore.changes,
         builder: (context, items, _) {
           if (items.isEmpty) {
-            return const IosStateView(
+            return IosStateView(
               icon: AppIcons.favorite,
               iconColor: AppColors.sunrise,
               title: '收藏夹还是空的',
               message: '遇到想走的轨迹点个心\n离线也能随时出发',
               scrollable: false,
+              actions: [
+                AppStateButton(
+                  label: '去发现轨迹',
+                  primary: true,
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+              ],
             );
           }
           return ListView.separated(

@@ -36,7 +36,6 @@ import '../widgets/outdoor_icons.dart';
 import '../widgets/outdoor_states.dart';
 import '../widgets/ui_kit.dart';
 import '../widgets/weather_widgets.dart';
-import 'login_page.dart';
 
 part 'track_detail/detail_cards.dart';
 part 'track_detail/full_map_page.dart';
@@ -73,7 +72,12 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
     if (!mounted) return;
     setState(() => _loading = true);
     final engine = EngineScope.of(context);
-    final r = await engine.fetchTrack(widget.summary);
+    TrackFetchResult r;
+    try {
+      r = await engine.fetchTrack(widget.summary);
+    } catch (_) {
+      r = const TrackFetchResult.error('加载失败，请稍后重试');
+    }
     if (!mounted) return;
     setState(() {
       _result = r;
@@ -91,7 +95,13 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
   Future<void> _loadExtras({bool notify = false}) async {
     if (!mounted) return;
     final engine = EngineScope.of(context);
-    final out = await engine.fetchTrackExtras(widget.summary);
+    TrackExtrasResult out;
+    try {
+      out = await engine.fetchTrackExtras(widget.summary);
+    } catch (_) {
+      if (notify && mounted) showIosToast(context, '附属信息加载失败，请稍后重试');
+      return;
+    }
     if (!mounted) return;
     final d = out.detail;
     if (d != null &&
@@ -100,13 +110,11 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
       setState(() => _result = TrackFetchResult.ok(d));
     }
     if (notify && out.error != null && mounted) {
-      showIosToast(context, out.needLogin ? '未登录两步路，请先登录' : out.error!);
+      showIosToast(
+        context,
+        out.needLogin ? '部分内容暂时无法加载，可稍后下拉刷新' : out.error!,
+      );
     }
-  }
-
-  Future<void> _login() async {
-    final ok = await presentLogin(context);
-    if (ok == true) _load();
   }
 
   Future<void> _toggleFavorite() async {
@@ -134,14 +142,23 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
   Future<void> _refresh() async {
     if (_refreshing) return;
     AppHaptics.light();
-    if (!await NativeBridge.isNetworkAvailable()) {
+    var online = true;
+    try {
+      online = await NativeBridge.isNetworkAvailable();
+    } catch (_) {}
+    if (!online) {
       if (mounted) showIosToast(context, '山里没信号，先看离线内容');
       return;
     }
     if (!mounted) return;
     setState(() => _refreshing = true);
     final engine = EngineScope.of(context);
-    final r = await engine.fetchTrack(widget.summary, forceRefresh: true);
+    TrackFetchResult r;
+    try {
+      r = await engine.fetchTrack(widget.summary, forceRefresh: true);
+    } catch (_) {
+      r = const TrackFetchResult.error('刷新失败，请稍后重试');
+    }
     if (!mounted) return;
     final bool replace = r.detail != null || _result?.detail == null;
     // 已有内容时刷新失败：保留当前详情，仅提示失败
@@ -228,27 +245,20 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
     if (result == null) {
       return ApiErrorView(
         key: ValueKey(result),
-        error: const ApiErrorInfo(ApiErrorKind.other, '请稍后重试'),
+        error: const ApiErrorInfo(ApiErrorKind.other, '轨迹加载失败，请稍后重试'),
         onRetry: _load,
-        onLogin: _login,
-      );
-    }
-
-    if (result.needLogin) {
-      return ApiErrorView(
-        key: ValueKey(result),
-        error: const ApiErrorInfo(ApiErrorKind.needLogin, '未登录两步路，请先登录'),
-        onRetry: _load,
-        onLogin: _login,
       );
     }
 
     if (result.detail == null) {
       return ApiErrorView(
         key: ValueKey(result),
-        error: classifyApiError(result.error, fallback: '轨迹加载失败，请稍后重试'),
+        error: classifyApiError(
+          result.error,
+          needLogin: result.needLogin,
+          fallback: '轨迹加载失败，请稍后重试',
+        ),
         onRetry: _load,
-        onLogin: _login,
       );
     }
 
@@ -377,7 +387,12 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     });
     final engine = EngineScope.of(context);
     final page = _commentNextPage;
-    final out = await engine.fetchRouteComments(routeId, page: page);
+    RouteCommentsOutcome out;
+    try {
+      out = await engine.fetchRouteComments(routeId, page: page);
+    } catch (_) {
+      out = const RouteCommentsOutcome.error('路评加载失败');
+    }
     if (!mounted) return;
     setState(() {
       if (out.error == null) {

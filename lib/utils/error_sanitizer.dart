@@ -1,6 +1,6 @@
-/// 统一错误类别：界面据此展示不同状态与操作，未登录不再和重试混在一起。
+/// 统一错误类别：界面据此展示不同状态与操作；匿名只读模式下不出现登录引导。
 enum ApiErrorKind {
-  /// 未登录 / 登录失效：只引导登录，不给重试。
+  /// 站点要求登录：统一收敛为可重试的普通加载失败。
   needLogin,
 
   /// 被站点限流（22007）：告知需要等待多少秒才能重试。
@@ -23,7 +23,7 @@ class ApiErrorInfo {
   /// 被限流时建议等待的秒数（界面倒计时结束后才允许重试）。
   final int? waitSeconds;
 
-  bool get canRetry => kind != ApiErrorKind.needLogin;
+  bool get canRetry => true;
 }
 
 /// 站点限流（errorCode 22007）后建议的冷却时长。
@@ -46,8 +46,18 @@ ApiErrorInfo classifyApiError(
   bool rateLimited = false,
   String fallback = '操作失败，请稍后重试',
 }) {
-  if (needLogin) {
-    return const ApiErrorInfo(ApiErrorKind.needLogin, '未登录两步路，请先登录');
+  const neutralLoginError = ApiErrorInfo(
+    ApiErrorKind.needLogin,
+    '当前内容暂时无法加载，请稍后重试',
+  );
+  if (needLogin) return neutralLoginError;
+  final rawText = raw?.toString() ?? '';
+  final lowerRaw = rawText.toLowerCase();
+  if (rawText.contains('登录') ||
+      rawText.contains('登陆') ||
+      lowerRaw.contains('login') ||
+      lowerRaw.contains('unauthorized')) {
+    return neutralLoginError;
   }
   final msg = sanitizeError(raw, fallback: fallback);
   if (rateLimited || looksRateLimited(raw)) {
@@ -58,7 +68,7 @@ ApiErrorInfo classifyApiError(
     );
   }
   if (msg.contains('登录')) {
-    return const ApiErrorInfo(ApiErrorKind.needLogin, '未登录两步路，请先登录');
+    return neutralLoginError;
   }
   if (RegExp(r'网络|超时|连接|未就绪|无响应', caseSensitive: false).hasMatch(msg)) {
     return ApiErrorInfo(ApiErrorKind.network, msg);
@@ -81,16 +91,15 @@ String sanitizeError(Object? raw, {String fallback = '操作失败，请稍后�
   // 空内容直接兜底
   if (s.trim().isEmpty) return fallback;
 
-  // 整页 HTML / XML 报错页：不展示源码
+  // 整页 HTML / XML 报错页：不展示源码，匿名只读模式不透出登录引导
   if (RegExp(r'<\s*(!doctype|html|head|body|script|div|p|title)\b', caseSensitive: false)
       .hasMatch(s)) {
-    if (RegExp(r'登录|登陆|login', caseSensitive: false).hasMatch(s)) return '登录状态已失效，请重新登录';
     return fallback;
   }
 
   // 加密空壳、二进制、替换字符
   if (s.contains('%>') || s.contains('\u0000') || s.contains('\uFFFD')) {
-    return '登录状态已失效，请重新登录';
+    return fallback;
   }
 
   // 去掉控制字符并压缩空白
@@ -114,7 +123,7 @@ String sanitizeError(Object? raw, {String fallback = '操作失败，请稍后�
   // 常见英文技术消息映射：绝不把 HTTP 状态码 / 英文报错直接展示给用户
   final lower = s.toLowerCase();
   if (RegExp(r'status code\s*(468|401|403)|statuscode\s*(468|401|403)').hasMatch(lower)) {
-    return '请先登录两步路';
+    return fallback;
   }
   if (RegExp(r'status code\s*\d{3}|request failed|network error|failed to fetch|'
           r'xmlhttprequest|socketexception|connection (refused|reset|closed)')
@@ -124,8 +133,12 @@ String sanitizeError(Object? raw, {String fallback = '操作失败，请稍后�
   if (lower.contains('timeout') || lower.contains('timed out')) {
     return '请求超时，请稍后重试';
   }
-  if (lower.contains('login') || lower.contains('unauthorized')) {
-    return '登录状态已失效，请重新登录';
+  // 匿名只读模式不透出登录引导：登录类文案统一回落到调用方的中性提示。
+  if (s.contains('登录') ||
+      s.contains('登陆') ||
+      lower.contains('login') ||
+      lower.contains('unauthorized')) {
+    return fallback;
   }
   // 兜底：仍是英文技术报错（含 error/code/status 且几乎没有中文）时不透出原文
   if (RegExp(r'\b(error|failed|code|status|exception)\b', caseSensitive: false).hasMatch(s) &&

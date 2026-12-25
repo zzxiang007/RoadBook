@@ -25,12 +25,12 @@ import '../utils/formatters.dart';
 import '../utils/geo.dart';
 import '../utils/track_filter.dart';
 import '../widgets/alpine_motion.dart';
+import '../widgets/api_error_view.dart';
 import '../widgets/outdoor_icons.dart';
 import '../widgets/outdoor_states.dart';
 import '../widgets/track_card.dart';
 import '../widgets/track_grade_badge.dart';
 import '../widgets/ui_kit.dart';
-import 'login_page.dart';
 import 'track_detail_page.dart';
 
 /// 底部列表当前切换查看的图层。
@@ -204,14 +204,10 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   }
 
   /// 进入页面自动定位并加载我附近的轨迹：
-  /// 系统缓存位置先秒开 → 权限 → 持续定位订阅 → 单点兜底（不再先等一次可能超时的单点定位）。
+  /// 缓存位置并行垫底，不阻塞权限检查与持续定位订阅；单点定位兜底。
   Future<void> _startAutoLocation() async {
     if (!mounted) return;
-    final cached = await _location.lastKnown();
-    if (!mounted) return;
-    if (cached != null) {
-      _applyMyLocation(wgs84ToGcj02(cached.lat, cached.lng), fromAuto: true);
-    }
+    unawaited(_primeAutoLocation());
 
     final perm = await _location.ensurePermission();
     if (!mounted) return;
@@ -222,6 +218,12 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     if (_locDenied) setState(() => _locDenied = false);
     _startLocationWatch();
     unawaited(_oneShotFix());
+  }
+
+  Future<void> _primeAutoLocation() async {
+    final cached = await _location.lastKnown();
+    if (!mounted || cached == null || _myGcj != null) return;
+    _applyMyLocation(wgs84ToGcj02(cached.lat, cached.lng), fromAuto: true);
   }
 
   void _startLocationWatch() {
@@ -531,7 +533,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
           _loading = false;
           _offlineNotice = true;
         });
-        if (!outcome.needLogin) showIosToast(context, '山里没信号，先看上次缓存的轨迹');
+        showIosToast(context, '山里没信号，先看上次缓存的轨迹');
         return;
       }
       setState(() {
@@ -630,7 +632,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
           _loading = false;
           _offlineNotice = true;
         });
-        if (!outcome.needLogin) showIosToast(context, '山里没信号，先看上次缓存的轨迹');
+        showIosToast(context, '山里没信号，先看上次缓存的轨迹');
         return;
       }
       setState(() {
@@ -766,7 +768,12 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       while (queue.isNotEmpty) {
         if (!mounted || seq != _seq) return;
         final t = queue.removeAt(0);
-        final meta = await engine.fetchTrackMeta(t.id);
+        NativeTrackMeta? meta;
+        try {
+          meta = await engine.fetchTrackMeta(t.id);
+        } catch (_) {
+          continue;
+        }
         if (meta == null || !mounted || seq != _seq) continue;
         final nearbyIdx = _nearbyItems.indexWhere((e) => e.id == t.id);
         if (nearbyIdx < 0) continue;
@@ -950,10 +957,20 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     }
     setState(() => _favLoading = true);
     final items = <NearbyTrack>[];
-    for (final s in favs) {
-      final d = await DetailCache.read(s.href);
-      if (d != null && d.segments.isNotEmpty)
-        items.add(_nearbyFromDetail(s, d));
+    try {
+      for (final s in favs) {
+        try {
+          final d = await DetailCache.read(s.href);
+          if (d != null && d.segments.isNotEmpty) {
+            items.add(_nearbyFromDetail(s, d));
+          }
+        } catch (_) {}
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _favLoading = false);
+      showIosToast(context, '加载离线收藏失败，请重试');
+      return;
     }
     if (!mounted) return;
     setState(() {
@@ -998,11 +1015,6 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     });
   }
 
-  Future<void> _login() async {
-    final ok = await presentLogin(context);
-    if (ok == true && mounted) await _retry();
-  }
-
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore || _picked == null) return;
     final seq = _seq;
@@ -1013,72 +1025,91 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
       _loadingMore = true;
       _loadMoreError = null;
     });
-    if (!await NativeBridge.isNetworkAvailable()) {
-      if (!mounted) return;
-      setState(() {
-        _loadingMore = false;
-        _loadMoreError = const ApiErrorInfo(
-          ApiErrorKind.network,
-          '山里没信号，加载更多需要联网',
-        );
-      });
-      return;
-    }
-    final outcome = await engine.fetchNearby(
-      picked.latitude,
-      picked.longitude,
-      page: next,
-    );
-    if (!mounted) return;
-    if (seq != _seq) {
-      // 用户重新选点使请求过期：复位加载态，避免翻页永久卡死。
-      if (mounted) setState(() => _loadingMore = false);
-      return;
-    }
-    if (outcome.error != null) {
-      setState(() {
-        _loadingMore = false;
-        _loadMoreError = classifyApiError(
-          outcome.error,
-          needLogin: outcome.needLogin,
-          fallback: '加载更多失败，点击重试',
-        );
-      });
-      return;
-    }
-    final existing = _nearbyItems.map((e) => e.id).toSet();
-    final fresh = outcome.items.where((e) => !existing.contains(e.id)).toList();
-    setState(() {
-      _loadingMore = false;
-      _loadMoreError = null;
-      if (fresh.isNotEmpty) {
-        _nearbyItems = _sortByDistance([
-          ..._nearbyItems,
-          ...fresh,
-        ], origin: picked);
-        _page = next;
-        _hasMore = outcome.hasMore;
-        _pathsFailed
-          ..clear()
-          ..addAll([
-            for (final t in _nearbyItems)
-              if (t.paths.isEmpty) t.id,
-          ]);
-        // 只更新浏览数据，收藏图层保持叠加不受影响
-        _syncCombined();
-      } else {
-        _hasMore = false;
+    try {
+      if (!await NativeBridge.isNetworkAvailable()) {
+        if (!mounted) return;
+        if (seq == _seq) {
+          setState(() {
+            _loadingMore = false;
+            _loadMoreError = const ApiErrorInfo(
+              ApiErrorKind.network,
+              '山里没信号，加载更多需要联网',
+            );
+          });
+        } else {
+          setState(() => _loadingMore = false);
+        }
+        return;
       }
-    });
-    if (fresh.isNotEmpty) {
-      unawaited(
-        NearbyCache.save(
-          picked.latitude,
-          picked.longitude,
-          _nearbyItems,
-          _hasMore,
-        ),
+      final outcome = await engine.fetchNearby(
+        picked.latitude,
+        picked.longitude,
+        page: next,
       );
+      if (!mounted) return;
+      if (seq != _seq) {
+        // 用户重新选点使请求过期：复位加载态，避免翻页永久卡死。
+        setState(() => _loadingMore = false);
+        return;
+      }
+      if (outcome.error != null) {
+        setState(() {
+          _loadingMore = false;
+          _loadMoreError = classifyApiError(
+            outcome.error,
+            needLogin: outcome.needLogin,
+            fallback: '加载更多失败，点击重试',
+          );
+        });
+        return;
+      }
+      final existing = _nearbyItems.map((e) => e.id).toSet();
+      final fresh = outcome.items.where((e) => !existing.contains(e.id)).toList();
+      setState(() {
+        _loadingMore = false;
+        _loadMoreError = null;
+        if (fresh.isNotEmpty) {
+          _nearbyItems = _sortByDistance([
+            ..._nearbyItems,
+            ...fresh,
+          ], origin: picked);
+          _page = next;
+          _hasMore = outcome.hasMore;
+          _pathsFailed
+            ..clear()
+            ..addAll([
+              for (final t in _nearbyItems)
+                if (t.paths.isEmpty) t.id,
+            ]);
+          // 只更新浏览数据，收藏图层保持叠加不受影响
+          _syncCombined();
+        } else {
+          _hasMore = false;
+        }
+      });
+      if (fresh.isNotEmpty) {
+        unawaited(
+          NearbyCache.save(
+            picked.latitude,
+            picked.longitude,
+            _nearbyItems,
+            _hasMore,
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (seq == _seq) {
+        setState(() {
+          _loadingMore = false;
+          _loadMoreError = const ApiErrorInfo(
+            ApiErrorKind.network,
+            '加载更多失败，点击重试',
+          );
+        });
+      } else {
+        setState(() => _loadingMore = false);
+      }
     }
   }
 
@@ -1550,41 +1581,11 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
               Positioned(
                 left: 16,
                 right: 16,
-                bottom: 24 + MediaQuery.paddingOf(context).bottom,
-                child: GlassSurface(
-                  borderRadius: BorderRadius.circular(20),
-                  padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _error!.kind == ApiErrorKind.needLogin
-                            ? AppIcons.lock
-                            : AppIcons.warning,
-                        size: 18,
-                        color: _error!.kind == ApiErrorKind.needLogin
-                            ? AppColors.forest
-                            : AppColors.danger,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _error!.message,
-                          style: AppText.body.copyWith(color: AppColors.ink),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      if (_error!.kind == ApiErrorKind.needLogin)
-                        TextButton(
-                          onPressed: _login,
-                          child: const Text('去登录', style: AppText.body),
-                        )
-                      else
-                        TextButton(
-                          onPressed: _picked == null ? null : _retry,
-                          child: const Text('重试', style: AppText.body),
-                        ),
-                    ],
-                  ),
+                bottom: 88 + MediaQuery.paddingOf(context).bottom,
+                child: ApiErrorNotice(
+                  error: _error!,
+                  onRetry: _retry,
+                  floating: true,
                 ),
               ),
             if (!_loading &&
@@ -1594,16 +1595,14 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
               Positioned(
                 left: 16,
                 right: 16,
-                bottom: 28 + MediaQuery.paddingOf(context).bottom,
-                child: Center(
-                  child: GlassSurface(
-                    borderRadius: BorderRadius.circular(22),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 11,
-                    ),
-                    child: const Text('这一带还没收录轨迹，换个位置试试', style: AppText.body),
-                  ),
+                bottom: 88 + MediaQuery.paddingOf(context).bottom,
+                child: AppStateNotice(
+                  floating: true,
+                  icon: AppIcons.explore,
+                  title: '这一带还没收录轨迹',
+                  message: '点地图换个位置，或回到我的位置再试',
+                  actionLabel: '回到我的位置',
+                  onAction: _goToMyLocation,
                 ),
               ),
             if (!_loading && _error == null && _items.isNotEmpty)
@@ -1684,33 +1683,13 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
                       if (_offlineNotice)
                         Positioned(
                           left: 12,
-                          right: 12,
+                          right: 84,
                           bottom: bottom,
-                          child: Center(
-                            child: GlassSurface(
-                              borderRadius: BorderRadius.circular(22),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 8,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    AppIcons.wifiOff,
-                                    size: 15,
-                                    color: AppColors.forest,
-                                  ),
-                                  SizedBox(width: 6),
-                                  Text(
-                                    '无网络 · 显示上次缓存的轨迹',
-                                    style: AppText.label.copyWith(
-                                      color: AppColors.forest,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+                          child: AppStateNotice(
+                            floating: true,
+                            tone: AppStateTone.info,
+                            icon: AppIcons.wifiOff,
+                            title: '无网络 · 显示上次缓存的轨迹',
                           ),
                         ),
                       Positioned(
@@ -1981,13 +1960,21 @@ class _ListSheet extends StatelessWidget {
             ),
           Expanded(
             child: items.isEmpty
-                ? Center(
-                    child: Text(
-                      '这个图层还没有轨迹',
-                      style: AppText.bodySmall.copyWith(
-                        color: AppColors.inkSub,
-                      ),
-                    ),
+                ? IosStateView(
+                    compact: true,
+                    scrollable: false,
+                    icon: activeTab == _LayerTab.favorites
+                        ? AppIcons.favorite
+                        : AppIcons.explore,
+                    iconColor: activeTab == _LayerTab.favorites
+                        ? AppColors.sunrise
+                        : AppColors.forest,
+                    title: activeTab == _LayerTab.favorites
+                        ? '收藏夹还是空的'
+                        : '这个图层还没有轨迹',
+                    message: activeTab == _LayerTab.favorites
+                        ? '回到首页收藏几条轨迹，这里就会出现'
+                        : '点地图换个位置，再找找附近路线',
                   )
                 : ListView.separated(
                     controller: scrollController,
@@ -2008,51 +1995,14 @@ class _ListSheet extends StatelessWidget {
                     ),
                     itemBuilder: (_, i) {
                       if (i == items.length) {
-                        if (!hasMore) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: Center(
-                              child: Text(
-                                '没有更多了',
-                                style: AppText.bodySmall.copyWith(
-                                  color: AppColors.inkTertiary,
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Center(
-                            child: loadingMore
-                                ? const AlpineLoader(size: 20)
-                                : Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (loadMoreError != null) ...[
-                                        Text(
-                                          loadMoreError!.message,
-                                          textAlign: TextAlign.center,
-                                          style: AppText.bodySmall.copyWith(
-                                            color: AppColors.danger,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                      ],
-                                      if (loadMoreError == null ||
-                                          loadMoreError!.canRetry)
-                                        TextButton(
-                                          onPressed: onLoadMore,
-                                          child: Text(
-                                            loadMoreError != null
-                                                ? '重试'
-                                                : '加载更多',
-                                            style: AppText.body,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                          ),
+                        return AppLoadMoreFooter(
+                          hasMore: hasMore,
+                          loading: loadingMore,
+                          errorMessage: loadMoreError?.message,
+                          canRetry: loadMoreError?.canRetry ?? true,
+                          showDone: items.isNotEmpty,
+                          onLoadMore: onLoadMore,
+                          onRetry: onLoadMore,
                         );
                       }
                       final item = items[i];

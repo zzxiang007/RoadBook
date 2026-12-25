@@ -401,7 +401,9 @@ class OfflineManager {
       detail = DetailCache.peek(href) ?? await DetailCache.read(href);
     }
     if (detail == null) {
-      final msg = fetched.needLogin ? '需要登录两步路后才能缓存离线' : '详情缓存失败，请检查网络后重试';
+      final msg = fetched.needLogin
+          ? '当前内容暂时无法加载，请稍后重试'
+          : '详情缓存失败，请检查网络后重试';
       _notify(job, OfflineProgress('detail', error: msg));
       return OfflineRunResult(error: msg);
     }

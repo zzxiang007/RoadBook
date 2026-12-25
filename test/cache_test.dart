@@ -166,7 +166,7 @@ void main() {
   });
 
   test('错误清洗：加密空壳/HTML/乱码转成可读中文，正常中文保留', () {
-    expect(sanitizeError("%>''"), '登录状态已失效，请重新登录');
+    expect(sanitizeError("%>''"), '操作失败，请稍后重试');
     expect(
       sanitizeError('<html><body>502 Bad Gateway</body></html>'),
       '操作失败，请稍后重试',
@@ -178,15 +178,19 @@ void main() {
       '操作失败，请稍后重试',
     );
     expect(sanitizeError('该轨迹已设为私有'), '该轨迹已设为私有');
+    expect(sanitizeError('status code 468'), '操作失败，请稍后重试');
+    expect(sanitizeError('login required'), '操作失败，请稍后重试');
+    expect(sanitizeError('登录状态已失效，请重新登录'), '操作失败，请稍后重试');
     expect(sanitizeError('操作超时', fallback: '默认'), '操作超时');
     expect(sanitizeError('', fallback: '默认'), '默认');
   });
 
-  test('错误分类：未登录/限流/网络/其他 状态互不混淆', () {
+  test('错误分类：登录类异常收敛为可重试的中性失败，其余类别互不混淆', () {
     final login = classifyApiError('登录后即可搜索和查看轨迹', needLogin: true);
     expect(login.kind, ApiErrorKind.needLogin);
-    expect(login.canRetry, isFalse);
-    expect(login.message, '未登录两步路，请先登录');
+    expect(login.canRetry, isTrue);
+    expect(login.message, '当前内容暂时无法加载，请稍后重试');
+    expect(login.message.contains('登录'), isFalse);
 
     final limited = classifyApiError('访问过于频繁，请稍后重试');
     expect(limited.kind, ApiErrorKind.rateLimited);

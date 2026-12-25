@@ -307,9 +307,9 @@ class _ScaleAttribution extends StatelessWidget {
 }
 
 /// 徒步详情页顶部信息面板：
-/// - 距轨迹 3 km 内展示完整导航信息（在轨迹上/偏离、剩余里程/爬升/耗时/预计到达、前方拐弯、撤回/继续对比）；
-/// - 3 km 外或无定位时压成单行，只说明状态；
-/// - 定位过期不写长文字，只用“定位已过期”一个警示标签 + 数据降透明度，位置点本身也会变空心。
+/// - 靠近轨迹 3 km 内展示完整导航信息（当前状态、剩余里程/爬升/耗时/预计到达、前方拐弯、撤回/继续对比）；
+/// - 远离轨迹或无定位时压成状态条，明确说明定位进度、失败原因或距离；
+/// - 顶部状态条统一使用“状态标签 + 说明文字”，定位、偏航、在轨迹上、轨迹附近、远离轨迹都有明确名称。
 class _MapInfoPanel extends StatelessWidget {
   const _MapInfoPanel({
     required this.me,
@@ -321,6 +321,7 @@ class _MapInfoPanel extends StatelessWidget {
     required this.stale,
     required this.locating,
     required this.locErr,
+    required this.inTrack,
     required this.selected,
     required this.onDecisionTap,
     required this.onRejoin,
@@ -338,6 +339,7 @@ class _MapInfoPanel extends StatelessWidget {
   final bool stale;
   final bool locating;
   final String? locErr;
+  final bool inTrack;
   final _DecisionSel? selected;
   final ValueChanged<_DecisionSel> onDecisionTap;
   final VoidCallback onRejoin;
@@ -377,116 +379,83 @@ class _MapInfoPanel extends StatelessWidget {
 
     final now = DateTime.now();
     final d = nearTrack ? decision : null;
-    final showRetry = locating || isStale || locErr != null || !hasLocation;
+    final showRetry = shouldShowLocationRetry(
+      hasLocation: hasLocation,
+      stale: isStale,
+      hasError: locErr != null,
+    );
     final offset = p?.offsetMeters;
     final String? rejoinDirection =
         offTrack && me != null
             ? compassDirection(bearingDegrees(me!.latitude, me!.longitude, p.point.lat, p.point.lng))
             : null;
 
-    // 第一行：一句话状态（在轨迹上 / 偏离多少 / 距轨迹多远 / 定位状态）
-    final Widget statusLeft;
-    if (!hasLocation) {
-      statusLeft = locErr != null
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(AppIcons.warning, size: 13, color: AppColors.danger),
-                SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    '未获取到定位',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.label.copyWith(color: AppColors.danger),
-                  ),
-                ),
-              ],
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AlpineLoader(size: 15),
-                SizedBox(width: 6),
-                Text('正在定位…', style: AppText.bodySmall.copyWith(color: AppColors.inkSub)),
-              ],
-            );
-    } else if (isStale) {
-      statusLeft = const Align(
-        alignment: Alignment.centerLeft,
-        child: _StatusChip(
-          icon: AppIcons.warning,
-          text: '定位已过期',
-          color: _offColor,
-          bg: _offBg,
-        ),
-      );
-    } else if (offTrack) {
-      statusLeft = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const _StatusChip(
-            icon: AppIcons.warning,
-            text: '偏离轨迹',
-            color: _offColor,
-            bg: _offBg,
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              rejoinDirection == null
-                  ? '${offset!.round()} m'
-                  : '${offset!.round()} m · 往$rejoinDirection方向回轨迹',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.label.copyWith(color: _offColor),
-            ),
-          ),
-        ],
-      );
-    } else if (nearTrack) {
-      statusLeft = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(AppIcons.check, size: 15, color: AppColors.forest),
-          const SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              offset! <= 15 ? '在轨迹上' : '距轨迹 ${offset.round()} m',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.headline.copyWith(color: AppColors.forestDeep, letterSpacing: -0.1),
-            ),
-          ),
-        ],
-      );
-    } else {
-      statusLeft = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(AppIcons.route, size: 13, color: AppColors.inkSub),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              p == null
-                  ? '不在轨迹附近'
-                  : p.offsetMeters > 100000
-                      ? '不在轨迹附近 · 100 km 外'
-                      : '不在轨迹附近 · 距轨迹 ${_fmtDist(p.offsetMeters)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-            ),
-          ),
-        ],
-      );
-    }
+    final status = trackStatusInfo(
+      hasLocation: hasLocation,
+      locating: locating,
+      locErr: locErr,
+      stale: isStale,
+      nearTrack: nearTrack,
+      offTrack: offTrack,
+      onTrack: inTrack,
+      offsetMeters: offset,
+      rejoinDirection: rejoinDirection,
+    );
 
-    final Widget? retryChip = showRetry
+    // 状态标签 + 说明行：所有顶部状态统一按同一结构展示。
+    final statusColor = switch (status.kind) {
+      TrackStatusKind.locating => AppColors.forest,
+      TrackStatusKind.locFailed => AppColors.danger,
+      TrackStatusKind.stale || TrackStatusKind.offTrack => _offColor,
+      TrackStatusKind.onTrack => AppColors.forest,
+      TrackStatusKind.nearTrack || TrackStatusKind.away => AppColors.inkSub,
+    };
+    final statusBg = switch (status.kind) {
+      TrackStatusKind.locating => AppColors.forest.withValues(alpha: 0.09),
+      TrackStatusKind.locFailed => AppColors.danger.withValues(alpha: 0.09),
+      TrackStatusKind.stale ||
+      TrackStatusKind.offTrack =>
+        _offBg,
+      TrackStatusKind.onTrack => AppColors.forest.withValues(alpha: 0.10),
+      TrackStatusKind.nearTrack ||
+      TrackStatusKind.away =>
+        AppColors.surfaceAlt,
+    };
+    final statusIcon = switch (status.kind) {
+      TrackStatusKind.locating => AppIcons.myLocation,
+      TrackStatusKind.locFailed ||
+      TrackStatusKind.stale ||
+      TrackStatusKind.offTrack =>
+        AppIcons.warning,
+      TrackStatusKind.onTrack => AppIcons.check,
+      TrackStatusKind.nearTrack ||
+      TrackStatusKind.away =>
+        AppIcons.route,
+    };
+    final statusDetailColor = switch (status.kind) {
+      TrackStatusKind.locFailed => AppColors.danger,
+      TrackStatusKind.stale || TrackStatusKind.offTrack => _offColor,
+      TrackStatusKind.locating ||
+      TrackStatusKind.onTrack ||
+      TrackStatusKind.nearTrack ||
+      TrackStatusKind.away =>
+        AppColors.inkSub,
+    };
+
+    final statusChip = _StatusChip(
+      icon: statusIcon,
+      text: status.label,
+      color: statusColor,
+      bg: statusBg,
+      loading: status.kind == TrackStatusKind.locating,
+    );
+
+    final Widget? retryChip =
+        showRetry && status.kind != TrackStatusKind.locating
         ? AppPressable(
             onTap: locating ? null : onRetry,
             borderRadius: BorderRadius.circular(8),
-            semanticLabel: '重新定位',
+            semanticLabel: locationRetryLabel(locating),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
               decoration: BoxDecoration(
@@ -501,8 +470,12 @@ class _MapInfoPanel extends StatelessWidget {
                     const SizedBox(width: 4),
                   ],
                   Text(
-                    locating ? '定位中…' : '重新定位',
-                    style: AppText.label.copyWith(color: AppColors.forest),
+                    locationRetryLabel(locating),
+                    style: AppText.label.copyWith(
+                      color: locating
+                          ? AppColors.inkTertiary
+                          : AppColors.forest,
+                    ),
                   ),
                 ],
               ),
@@ -528,7 +501,12 @@ class _MapInfoPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(child: statusLeft),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: statusChip,
+                ),
+              ),
               if (retryChip != null) ...[
                 const SizedBox(width: 8),
                 retryChip,
@@ -560,6 +538,15 @@ class _MapInfoPanel extends StatelessWidget {
               ],
             ],
           ),
+          if (status.detail != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              status.detail!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.bodySmall.copyWith(color: statusDetailColor),
+            ),
+          ],
           if (showDetails) ...[
             const SizedBox(height: 9),
             Container(height: 0.5, color: AppColors.line.withValues(alpha: 0.8)),
@@ -628,19 +615,21 @@ class _MapInfoPanel extends StatelessWidget {
   }
 }
 
-/// 顶部状态条里的小胶囊标签（偏离 / 过期等警示态）。
+/// 顶部状态条里的状态标签：所有状态共用同一胶囊结构与字重。
 class _StatusChip extends StatelessWidget {
   const _StatusChip({
     required this.icon,
     required this.text,
     required this.color,
     required this.bg,
+    this.loading = false,
   });
 
   final IconData icon;
   final String text;
   final Color color;
   final Color bg;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -650,7 +639,10 @@ class _StatusChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: color),
+          if (loading)
+            const AlpineLoader(size: 12)
+          else
+            Icon(icon, size: 13, color: color),
           const SizedBox(width: 4),
           Text(
             text,
