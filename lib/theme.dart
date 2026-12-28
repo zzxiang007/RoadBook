@@ -108,6 +108,14 @@ class AppColors {
     }
     return elevationRamp.last;
   }
+
+  /// 坡度色阶（缓坡 → 极陡），与强度色阶同色系，只用于坡度着色与图例。
+  static const List<Color> slopeRamp = [
+    gradeEasy,
+    gradeModerate,
+    gradeAdvanced,
+    gradeHard,
+  ];
 }
 
 /// 海拔剖面统一画法：轨迹详情页完整剖面与徒步详情页紧凑剖面共用同一色阶与线型。

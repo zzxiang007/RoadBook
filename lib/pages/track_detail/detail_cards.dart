@@ -1601,3 +1601,214 @@ class _CommentBadge extends StatelessWidget {
     );
   }
 }
+
+/// 日落倒推：选一个出发时刻，按保守速度估算沿线路各公里到达时间与天黑前余量。
+class _SunsetPlanCard extends StatefulWidget {
+  const _SunsetPlanCard({required this.points});
+
+  /// 当前方向（正向 / 反向）的点序，起点用于取日落坐标。
+  final List<TrackPoint> points;
+
+  @override
+  State<_SunsetPlanCard> createState() => _SunsetPlanCardState();
+}
+
+class _SunsetPlanCardState extends State<_SunsetPlanCard> {
+  static const List<int> _departHours = [6, 7, 8, 9, 10];
+
+  int _departHour = 8;
+  List<HikeMilestone>? _milestones;
+  ({DateTime sunrise, DateTime sunset})? _sun;
+  List<TrackPoint>? _computedFor;
+
+  void _ensureComputed() {
+    if (identical(_computedFor, widget.points)) return;
+    _computedFor = widget.points;
+    _milestones = hikeMilestones(widget.points);
+    _sun = widget.points.isEmpty
+        ? null
+        : sunTimes(
+            day: DateTime.now(),
+            lat: widget.points.first.lat,
+            lng: widget.points.first.lng,
+          );
+  }
+
+  static String _hm(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
+
+  @override
+  Widget build(BuildContext context) {
+    _ensureComputed();
+    final milestones = _milestones ?? const <HikeMilestone>[];
+    if (widget.points.length < 2 || milestones.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final now = DateTime.now();
+    final departure = DateTime(now.year, now.month, now.day, _departHour);
+    final total = milestones.last;
+    final arrival = departure.add(Duration(minutes: total.elapsedMinutes));
+    final sunset = _sun?.sunset;
+    final marginMin =
+        sunset == null ? null : sunset.difference(arrival).inMinutes;
+    final isNight = marginMin != null && marginMin < 0;
+
+    return SectionCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Row(
+              children: [
+                Text('日落倒推', style: AppText.headline),
+                const Spacer(),
+                Text(
+                  sunset == null ? '今日暂无日落数据' : '今日日落 ${_hm(sunset)}',
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Text(
+              '按 3 km/h 平路 + 每 300 m 爬升 1 小时的保守速度估算',
+              style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Row(
+              children: [
+                Text(
+                  '出发',
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final h in _departHours) ...[
+                          _hourChip(h),
+                          const SizedBox(width: 6),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${_hm(departure)} 出发 → 约 ${_hm(arrival)} 到终点',
+                  style: AppText.body.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  marginMin == null
+                      ? '当天为极昼或极夜，不作天黑判断'
+                      : isNight
+                          ? '比日落晚 ${formatDuration(Duration(minutes: -marginMin))}到终点，会走夜路'
+                          : '比日落早 ${formatDuration(Duration(minutes: marginMin))}到终点，不用走夜路',
+                  style: AppText.bodySmall.copyWith(
+                    color: isNight ? AppColors.offRoute : AppColors.inkSub,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < milestones.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  _milestoneChip(
+                    milestones[i],
+                    departure,
+                    sunset,
+                    isEnd: i == milestones.length - 1,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _hourChip(int hour) {
+    final active = hour == _departHour;
+    return AppPressable(
+      onTap: () {
+        if (active) return;
+        AppHaptics.selection();
+        setState(() => _departHour = hour);
+      },
+      borderRadius: BorderRadius.circular(8),
+      semanticLabel: '${two(hour)}:00 出发',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? AppColors.forest : AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          '${two(hour)}:00',
+          style: AppText.bodySmall.copyWith(
+            color: active ? AppColors.snow : AppColors.inkSub,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _milestoneChip(
+    HikeMilestone m,
+    DateTime departure,
+    DateTime? sunset, {
+    required bool isEnd,
+  }) {
+    final arrive = departure.add(Duration(minutes: m.elapsedMinutes));
+    final late = sunset != null && arrive.isAfter(sunset);
+    final km = m.distanceMeters / 1000;
+    final distLabel = isEnd
+        ? '终点'
+        : (km == km.roundToDouble()
+            ? '${km.round()} km'
+            : '${km.toStringAsFixed(1)} km');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: late ? AppColors.offRouteSoft : AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        '$distLabel ${_hm(arrive)}',
+        style: AppText.bodySmall.copyWith(
+          color: late ? AppColors.offRoute : AppColors.inkSub,
+          fontWeight: isEnd ? FontWeight.w600 : FontWeight.w400,
+        ),
+      ),
+    );
+  }
+}

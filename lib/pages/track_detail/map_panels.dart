@@ -55,9 +55,11 @@ class _MapToolsSheet extends StatefulWidget {
     required this.profileAvailable,
     required this.kmOn,
     required this.kmAvailable,
+    required this.voiceOn,
     required this.onToggleRadar,
     required this.onToggleProfile,
     required this.onToggleKm,
+    required this.onToggleVoice,
     required this.onReturnBack,
   });
 
@@ -67,9 +69,11 @@ class _MapToolsSheet extends StatefulWidget {
   final bool profileAvailable;
   final bool kmOn;
   final bool kmAvailable;
+  final bool voiceOn;
   final VoidCallback onToggleRadar;
   final VoidCallback onToggleProfile;
   final VoidCallback onToggleKm;
+  final VoidCallback onToggleVoice;
   final VoidCallback onReturnBack;
 
   @override
@@ -80,6 +84,7 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
   late bool _radar = widget.radarOn;
   late bool _profile = widget.profileOn;
   late bool _km = widget.kmOn;
+  late bool _voice = widget.voiceOn;
 
   Widget _row({
     required IconData icon,
@@ -218,6 +223,23 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                   widget.onToggleKm();
                 },
               ),
+            _row(
+              icon: AppIcons.voice,
+              title: '语音播报',
+              subtitle: '到站、拐弯、偏航语音提醒',
+              trailing: CupertinoSwitch(
+                value: _voice,
+                activeTrackColor: AppColors.forest,
+                onChanged: (_) {
+                  setState(() => _voice = !_voice);
+                  widget.onToggleVoice();
+                },
+              ),
+              onTap: () {
+                setState(() => _voice = !_voice);
+                widget.onToggleVoice();
+              },
+            ),
             Container(
               height: 0.5,
               margin: const EdgeInsets.symmetric(vertical: 8),
@@ -328,6 +350,7 @@ class _MapInfoPanel extends StatelessWidget {
     required this.onRetry,
     required this.blur,
     required this.turnHints,
+    required this.checkin,
   });
 
   final LatLng? me;
@@ -346,6 +369,7 @@ class _MapInfoPanel extends StatelessWidget {
   final VoidCallback onRetry;
   final double blur;
   final TurnHintCache turnHints;
+  final ({int done, int total, String? nextName})? checkin;
 
   static const Color _offColor = _kOffColor;
   static const Color _offBg = _kOffBg;
@@ -491,6 +515,16 @@ class _MapInfoPanel extends StatelessWidget {
 
     final showDetails = hasLocation && nearTrack && d != null;
 
+    final c = checkin;
+    final checkinAllDone = c != null && c.done >= c.total;
+    final String? checkinText = c == null
+        ? null
+        : checkinAllDone
+        ? '沿途标注点 ${c.total} 个已全部打卡'
+        : c.done == 0
+        ? '沿途标注点 ${c.total} 个 · 走到即自动打卡'
+        : '标注点已打卡 ${c.done}/${c.total} · 下一个 ${c.nextName ?? ''}';
+
     final panel = GlassSurface(
       borderRadius: BorderRadius.circular(20),
       blur: blur,
@@ -545,6 +579,31 @@ class _MapInfoPanel extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: AppText.bodySmall.copyWith(color: statusDetailColor),
+            ),
+          ],
+          if (checkinText != null) ...[
+            const SizedBox(height: 7),
+            Row(
+              children: [
+                Icon(
+                  checkinAllDone ? AppIcons.check : AppIcons.marker,
+                  size: 14,
+                  color: checkinAllDone ? AppColors.forest : AppColors.inkSub,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    checkinText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.bodySmall.copyWith(
+                      color: checkinAllDone
+                          ? AppColors.forest
+                          : AppColors.inkSub,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
           if (showDetails) ...[

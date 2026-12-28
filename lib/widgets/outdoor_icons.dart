@@ -66,6 +66,7 @@ class AppIcons {
   static const IconData uTurnLeft = Icons.u_turn_left_outlined;
   static const IconData play = Icons.play_arrow_outlined;
   static const IconData pause = Icons.pause_outlined;
+  static const IconData voice = Icons.volume_up_outlined;
 
   // 原生数据补充（下降 / 最低海拔 / 平均速度 / 点数 / 标注点 / 互动）
   static const IconData descent = Icons.trending_down_outlined;
@@ -97,6 +98,7 @@ class AppIcons {
   static const IconData error = Icons.error_outline_rounded;
   static const IconData warning = Icons.warning_amber_rounded;
   static const IconData check = Icons.check_circle_outlined;
+  static const IconData checkMark = Icons.check_outlined;
   static const IconData wifiOff = Icons.wifi_off_outlined;
 
   // 天气（同一线型家族）

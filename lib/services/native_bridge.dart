@@ -145,6 +145,23 @@ class NativeBridge {
     }
   }
 
+  /// 语音播报一段文字（Android TextToSpeech）；不可用或未就绪时静默失败。
+  static Future<bool> speak(String text) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('speak', {'text': text});
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 立即停止正在进行的语音播报。
+  static Future<void> stopSpeak() async {
+    try {
+      await _channel.invokeMethod('stopSpeak');
+    } catch (_) {}
+  }
+
   /// 徒步详情页开始/结束持续定位：结束时恢复普通保活服务，开始前停掉它避免双通知。
   static Future<void> setMapTracking(bool on) async {
     try {

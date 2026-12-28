@@ -116,6 +116,15 @@ class _FullMapPageState extends State<_FullMapPage>
   final OffTrackAlertGate _offTrackGate = OffTrackAlertGate();
   int? _turnAlertKey;
   final TurnHintCache _turnHints = TurnHintCache();
+  // 沿途标注点打卡：只算本次进入页面的内存态，不持久化
+  late final List<({int index, double along})> _routeMarkers =
+      routeMarkersAlongTrack(widget.points, widget.markers);
+  final Set<int> _checkedMarkers = <int>{};
+  // 语音播报开关：默认关闭，记住上次选择；公里基线/终点只播一次
+  static const String _voicePrefKey = 'rb.map.voice';
+  bool _voiceOn = false;
+  int? _lastKm;
+  bool _arrivedSpoken = false;
   // 是否处于“人已在轨迹中”状态：默认全景，检测到进入轨迹（已出发）自动放大到当前位置并持续跟随
   bool _inTrack = false;
   static const double _followZoom = 16.5;
@@ -243,6 +252,7 @@ class _FullMapPageState extends State<_FullMapPage>
     _startLocation();
     _startCompass();
     unawaited(_restoreProfilePref());
+    unawaited(_restoreVoicePref());
     unawaited(_checkNetwork());
     unawaited(_loadWeather());
     // 时效文字/预计到达时间每 5 秒刷新（只通知信息面板）；前台断点时自动重试定位
@@ -420,6 +430,40 @@ class _FullMapPageState extends State<_FullMapPage>
       }
     });
     unawaited(_saveProfilePref(next));
+  }
+
+  Future<void> _restoreVoicePref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final on = prefs.getBool(_voicePrefKey);
+      if (!mounted || on == null || on == _voiceOn) return;
+      setState(() => _voiceOn = on);
+    } catch (_) {}
+  }
+
+  Future<void> _saveVoicePref(bool on) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_voicePrefKey, on);
+    } catch (_) {}
+  }
+
+  void _toggleVoice() {
+    AppHaptics.selection();
+    final next = !_voiceOn;
+    setState(() => _voiceOn = next);
+    unawaited(_saveVoicePref(next));
+    if (next) {
+      unawaited(NativeBridge.speak('语音播报已开启'));
+    } else {
+      unawaited(NativeBridge.stopSpeak());
+    }
+  }
+
+  /// 只在语音开关打开时播报。
+  void _speak(String text) {
+    if (!_voiceOn) return;
+    unawaited(NativeBridge.speak(text));
   }
 
   void _toggleKm() {
@@ -815,28 +859,7 @@ class _FullMapPageState extends State<_FullMapPage>
     );
     final shown = thinMarkers(widget.markers, 14 * mpp);
     return <Marker>[
-      for (final m in shown)
-        Marker(
-          point: LatLng(m.lat, m.lng),
-          width: 34,
-          height: 34,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => _showMarkerDetailSheet(context, m),
-            child: Center(
-              child: Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: AppColors.sunrise,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
-                  boxShadow: AppShadows.tiny,
-                ),
-              ),
-            ),
-          ),
-        ),
+      for (final m in shown) _buildMarkerPin(m),
       if (points.length > 1 && start != null)
         Marker(
           point: start,
@@ -852,6 +875,85 @@ class _FullMapPageState extends State<_FullMapPage>
           child: const _EndpointBadge(label: '终', color: AppColors.sunrise),
         ),
     ];
+  }
+
+  static String _markerName(TrackMarker m) {
+    final n = m.name.trim();
+    return n.isEmpty ? '标注点' : n;
+  }
+
+  /// 标注点图钉：未到为日出橙圆点，打卡后为森林绿圆底白勾。
+  Marker _buildMarkerPin(TrackMarker m) {
+    final idx = widget.markers.indexWhere((x) => identical(x, m));
+    final checked = idx >= 0 && _checkedMarkers.contains(idx);
+    return Marker(
+      point: LatLng(m.lat, m.lng),
+      width: 34,
+      height: 34,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _showMarkerDetailSheet(context, m),
+        child: Center(
+          child: Container(
+            width: checked ? 18 : 12,
+            height: checked ? 18 : 12,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: checked ? AppColors.forest : AppColors.sunrise,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2),
+              boxShadow: AppShadows.tiny,
+            ),
+            child: checked
+                ? const Icon(
+                    AppIcons.checkMark,
+                    size: 11,
+                    color: Colors.white,
+                  )
+                : null,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 沿途标注点打卡进度（无贴身轨迹标注点时返回 null，面板不占位）。
+  ({int done, int total, String? nextName})? get _markerProgress {
+    if (_routeMarkers.isEmpty) return null;
+    var done = 0;
+    String? next;
+    for (final r in _routeMarkers) {
+      if (_checkedMarkers.contains(r.index)) {
+        done++;
+      } else {
+        next ??= _markerName(widget.markers[r.index]);
+      }
+    }
+    return (done: done, total: _routeMarkers.length, nextName: next);
+  }
+
+  /// 定位落在贴身轨迹上且新鲜时，判定经过/到达了哪些沿途标注点。
+  void _checkinMarkers(TrackProjection proj, double? prevAlong) {
+    if (_routeMarkers.isEmpty) return;
+    final newly = newlyPassedMarkers(
+      _routeMarkers,
+      _checkedMarkers,
+      proj.distanceFromStart,
+      prevAlong: prevAlong,
+    );
+    if (newly.isEmpty) return;
+    _checkedMarkers.addAll(newly);
+    final name = _markerName(widget.markers[newly.last]);
+    AppHaptics.success();
+    _speak(
+      newly.length == 1
+          ? markerArrivalSpeech(name)
+          : '已到达 ${newly.length} 个标注点',
+    );
+    if (!mounted) return;
+    setState(() {
+      _baseMarkerLayer = _buildBaseMarkerLayer(_markerZoomBucket / 2);
+    });
   }
 
   /// 缩放档位变化（每 0.5 级）后按新间距重建标注点图层。
@@ -1115,6 +1217,7 @@ class _FullMapPageState extends State<_FullMapPage>
     _posSub?.cancel();
     _compassSub?.cancel();
     if (hadTracking) unawaited(NativeBridge.setMapTracking(false));
+    unawaited(NativeBridge.stopSpeak());
     _live.dispose();
     _heading.dispose();
     _clockTick.dispose();
@@ -1177,16 +1280,33 @@ class _FullMapPageState extends State<_FullMapPage>
 
     // 偏航 / 拐弯震动提醒（不依赖界面聚焦，锁屏时也能收到）
     final offThreshold = offTrackThresholdMeters(loc.accuracy);
+    final prevAlong = v.proj?.distanceFromStart;
     if (proj != null && _offTrackGate.update(proj.offsetMeters, offThreshold)) {
       AppHaptics.error();
+      _speak('已偏离轨迹，请回到轨迹上');
     }
     if (proj != null && near && !stale && proj.offsetMeters <= offThreshold) {
-      final key = _turnHints.alertKeyAt(widget.points, proj.distanceFromStart);
+      final curAlong = proj.distanceFromStart;
+      final key = _turnHints.alertKeyAt(widget.points, curAlong);
       if (key == null) {
         _turnAlertKey = null;
       } else if (key != _turnAlertKey) {
         _turnAlertKey = key;
         AppHaptics.medium();
+        final hint = _turnHints.hintAt(widget.points, curAlong);
+        if (hint != null) _speak(turnHintSpeech(hint));
+      }
+      _checkinMarkers(proj, prevAlong);
+      final km = nextKmMilestone(_lastKm, curAlong);
+      _lastKm ??= curAlong ~/ 1000;
+      if (km != null) {
+        _lastKm = km;
+        _speak('已走 $km 公里');
+      }
+      if (!_arrivedSpoken && proj.distanceToEnd <= 30) {
+        _arrivedSpoken = true;
+        AppHaptics.success();
+        _speak('已到达终点');
       }
     } else if (!near) {
       _turnAlertKey = null;
@@ -1414,9 +1534,11 @@ class _FullMapPageState extends State<_FullMapPage>
         profileAvailable: _profileSamples.length >= 2,
         kmOn: _kmOn,
         kmAvailable: _kmAvailable,
+        voiceOn: _voiceOn,
         onToggleRadar: _toggleRadar,
         onToggleProfile: _toggleProfile,
         onToggleKm: _toggleKm,
+        onToggleVoice: _toggleVoice,
         onReturnBack: _startBacktracking,
       ),
     );
@@ -1836,6 +1958,7 @@ class _FullMapPageState extends State<_FullMapPage>
                                 onRetry: () => unawaited(_refreshLocation()),
                                 blur: _gestureMoving.value ? 0 : 12,
                                 turnHints: _turnHints,
+                                checkin: _markerProgress,
                               ),
                             ],
                           );

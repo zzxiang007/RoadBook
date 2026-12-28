@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../models/track_models.dart';
 import '../theme.dart';
+import '../utils/slope_stats.dart';
 import 'ui_kit.dart';
 
 /// 海拔剖面图：横轴为累计距离，纵轴为海拔。
@@ -19,6 +20,8 @@ class ElevationChart extends StatefulWidget {
     this.totalKmOverride,
     this.onSelect,
     this.onZoomChanged,
+    this.slopeMode = false,
+    this.onSlopeModeChanged,
   });
 
   final List<TrackPoint> points;
@@ -39,6 +42,12 @@ class ElevationChart extends StatefulWidget {
   /// 剖面进入/退出放大状态时回调，上层据此压缩地图模块，让地图与剖面同屏联动。
   final ValueChanged<bool>? onZoomChanged;
 
+  /// 是否按坡度着色（false = 按海拔）。需要上层同步轨迹线着色时传 [onSlopeModeChanged]。
+  final bool slopeMode;
+
+  /// 切换海拔 / 坡度着色的回调；为空时不显示切换按钮。
+  final ValueChanged<bool>? onSlopeModeChanged;
+
   @override
   State<ElevationChart> createState() => _ElevationChartState();
 }
@@ -54,6 +63,7 @@ class _ElevationChartState extends State<ElevationChart>
   /// 抽样后的剖面点与统计量：只在轨迹点变化时重算一次，
   /// 拖动游标时不再重复采样/测距（原实现每次指针移动都全量重算）。
   List<_Sample> _samples = const [];
+  SlopeStats _slopeStats = const SlopeStats();
   double _totalDistMeters = 0;
   double _minEle = 0;
   double _maxEle = 0;
@@ -134,6 +144,7 @@ class _ElevationChartState extends State<ElevationChart>
     _preparedFor = pts;
     final samples = buildSamples(pts);
     _samples = samples;
+    _slopeStats = computeSlopeStats(pts);
     if (samples.isEmpty) {
       _totalDistMeters = 0;
       return;
@@ -234,6 +245,50 @@ class _ElevationChartState extends State<ElevationChart>
     );
   }
 
+  Widget _colorTab(
+    String label, {
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return AppPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      semanticLabel: '按$label着色',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: active ? AppColors.forest : AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: AppText.captionStrong.copyWith(
+            color: active ? AppColors.snow : AppColors.inkSub,
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _slopeStatsText() {
+    final s = _slopeStats;
+    final parts = <String>[];
+    final steep = s.steepestKm;
+    if (steep != null) {
+      final pct = steep.gradePercent;
+      final sign = pct > 0 ? '+' : '';
+      final whole = _totalDistMeters < 1000;
+      parts.add('${whole ? '全程平均坡度' : '最陡 1 km'} $sign${pct.round()}%');
+    }
+    final climb = s.longestClimb;
+    if (climb != null) {
+      parts.add(
+        '最长连续爬升 ${(climb.lengthMeters / 1000).toStringAsFixed(1)} km（+${climb.gainMeters.round()} m）',
+      );
+    }
+    return parts.join(' · ');
+  }
+
   /// 单指横向拖动：未放大时选点，放大后平移视野。纵向滑动不在此处理，交给页面滚动。
   void _onHorizontalDragStart(DragStartDetails d) {
     _lastDragX = d.localPosition.dx;
@@ -329,10 +384,25 @@ class _ElevationChartState extends State<ElevationChart>
       samples.add(_Sample(dists.last, withEle.last.ele!, asc.last, 0));
     }
     final totalAsc = cumAsc;
-    return [
-      for (final s in samples)
-        _Sample(s.dist, s.ele, s.cumAsc, math.max(0.0, totalAsc - s.cumAsc)),
-    ];
+    // 每段坡度（%）：相邻采样点高差 / 水平距离，供坡度着色使用
+    final out = <_Sample>[];
+    var prevDist = 0.0;
+    var prevEle = samples.first.ele;
+    for (var i = 0; i < samples.length; i++) {
+      final s = samples[i];
+      final seg = s.dist - prevDist;
+      final grade = i == 0 || seg <= 0.5 ? 0.0 : (s.ele - prevEle) / seg * 100;
+      out.add(_Sample(
+        s.dist,
+        s.ele,
+        s.cumAsc,
+        math.max(0.0, totalAsc - s.cumAsc),
+        grade,
+      ));
+      prevDist = s.dist;
+      prevEle = s.ele;
+    }
+    return out;
   }
 
   @override
@@ -410,6 +480,24 @@ class _ElevationChartState extends State<ElevationChart>
             ),
           ],
         ),
+        if (widget.onSlopeModeChanged != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              _colorTab(
+                '海拔',
+                active: !widget.slopeMode,
+                onTap: () => widget.onSlopeModeChanged!(false),
+              ),
+              const SizedBox(width: 6),
+              _colorTab(
+                '坡度',
+                active: widget.slopeMode,
+                onTap: () => widget.onSlopeModeChanged!(true),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 12),
         RepaintBoundary(
           child: RawGestureDetector(
@@ -459,31 +547,55 @@ class _ElevationChartState extends State<ElevationChart>
                   zoom: _zoom,
                   viewStart: _viewStart,
                   reveal: _reveal,
+                  slopeMode: widget.slopeMode,
                 ),
               ),
             ),
           ),
         ),
-        if (widget.onSelect != null) ...[
-          const SizedBox(height: 4),
-          Row(
+        if (widget.slopeMode) ...[
+          const SizedBox(height: 8),
+          const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (_zoom > 1.01) ...[
-                _zoomChip(label: '重置', onTap: _resetZoom),
-                const SizedBox(width: 6),
-              ],
               Expanded(
-                child: Text(
-                  _zoom > 1.01
-                      ? '拖动看细节 · 点击读数 · 双指继续缩放'
-                      : '双指放大看细节 · 按住拖动联动地图',
-                  textAlign: TextAlign.right,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _SlopeLegendDot(colorIndex: 0, label: '缓坡 <8%'),
+                    SizedBox(height: 4),
+                    _SlopeLegendDot(colorIndex: 2, label: '陡坡 15–25%'),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _SlopeLegendDot(colorIndex: 1, label: '中坡 8–15%'),
+                    SizedBox(height: 4),
+                    _SlopeLegendDot(colorIndex: 3, label: '极陡 ≥25%'),
+                  ],
                 ),
               ),
             ],
+          ),
+          if (_slopeStatsText().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              _slopeStatsText(),
+              style: AppText.bodySmall.copyWith(
+                color: AppColors.inkSub,
+                height: 1.35,
+              ),
+            ),
+          ],
+        ],
+        if (widget.onSelect != null && _zoom > 1.01) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _zoomChip(label: '重置', onTap: _resetZoom),
           ),
         ],
       ],
@@ -510,7 +622,7 @@ class _TwoFingerScaleGestureRecognizer extends ScaleGestureRecognizer {
 }
 
 class _Sample {
-  const _Sample(this.dist, this.ele, this.cumAsc, this.remainAsc);
+  const _Sample(this.dist, this.ele, this.cumAsc, this.remainAsc, [this.grade = 0]);
   final double dist;
   final double ele;
 
@@ -519,6 +631,36 @@ class _Sample {
 
   /// 从该点到终点的剩余爬升（米）。
   final double remainAsc;
+
+  /// 与本采样点前一段的坡度（%），正为爬升、负为下降。
+  final double grade;
+}
+
+/// 坡度图例圆点 + 文字。
+class _SlopeLegendDot extends StatelessWidget {
+  const _SlopeLegendDot({required this.colorIndex, required this.label});
+
+  final int colorIndex;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: AppColors.slopeRamp[colorIndex],
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(label, style: AppText.bodySmall.copyWith(color: AppColors.inkSub)),
+      ],
+    );
+  }
 }
 
 class _ElevationPainter extends CustomPainter {
@@ -532,6 +674,7 @@ class _ElevationPainter extends CustomPainter {
     this.zoom = 1.0,
     this.viewStart = 0.0,
     this.reveal,
+    this.slopeMode = false,
   }) : super(repaint: Listenable.merge([selectedDist, reveal]));
 
   final List<_Sample> samples;
@@ -547,6 +690,9 @@ class _ElevationPainter extends CustomPainter {
   /// 横向缩放倍数（1 为全览）与可见窗口起点占比。
   final double zoom;
   final double viewStart;
+
+  /// 按坡度着色（false = 按海拔渐变着色）。
+  final bool slopeMode;
 
   static const topPad = 12.0;
   static const bottomPad = 26.0;
@@ -776,9 +922,31 @@ class _ElevationPainter extends CustomPainter {
         Rect.fromLTWH(leftPad, 0, _cacheChartW * sweepT, topPad + _cacheChartH + 6),
       );
     }
-    canvas.drawPath(area, fillPaint);
-    canvas.drawPath(line, lineShadow);
-    canvas.drawPath(line, linePaint);
+    if (slopeMode) {
+      // 坡度模式：浅底面积 + 按坡度分色的折线段
+      canvas.drawPath(
+        area,
+        Paint()..color = AppColors.forestLight.withValues(alpha: 0.10),
+      );
+      final segPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.round;
+      for (var i = 1; i < samples.length; i++) {
+        final a = samples[i - 1];
+        final b = samples[i];
+        segPaint.color = AppColors.slopeRamp[slopeBandOf(b.grade).index];
+        canvas.drawLine(
+          Offset(_xOf(a.dist), _yOf(a.ele)),
+          Offset(_xOf(b.dist), _yOf(b.ele)),
+          segPaint,
+        );
+      }
+    } else {
+      canvas.drawPath(area, fillPaint);
+      canvas.drawPath(line, lineShadow);
+      canvas.drawPath(line, linePaint);
+    }
     canvas.restore();
     if (sweeping && sweepT > 0.02) {
       // 笔尖落墨：描线行进处的一滴日出橙，与地图游标同色
@@ -1041,6 +1209,7 @@ class _ElevationPainter extends CustomPainter {
         oldDelegate.selectedDist != selectedDist ||
         oldDelegate.zoom != zoom ||
         oldDelegate.viewStart != viewStart ||
-        oldDelegate.reveal != reveal;
+        oldDelegate.reveal != reveal ||
+        oldDelegate.slopeMode != slopeMode;
   }
 }

@@ -27,7 +27,11 @@ import '../utils/error_sanitizer.dart';
 import '../utils/formatters.dart';
 import '../utils/geo.dart';
 import '../utils/gpx.dart';
+import '../utils/hike_cues.dart';
+import '../utils/hike_plan.dart';
 import '../utils/map_nav.dart';
+import '../utils/slope_stats.dart';
+import '../utils/sun_times.dart';
 import '../widgets/alpine_decor.dart';
 import '../widgets/alpine_motion.dart';
 import '../widgets/api_error_view.dart';
@@ -312,6 +316,9 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
 
   // 海拔剖面是否处于放大查看状态：放大时压缩地图高度，让地图与剖面同屏联动
   bool _chartZoomed = false;
+
+  // 剖面与轨迹线是否按坡度着色（false = 按海拔色阶）
+  bool _slopeMode = false;
 
   // 未来一周天气（按当前起点坐标）
   int _weatherSeq = 0;
@@ -671,7 +678,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     _markerDistCache = null;
   }
 
-  /// 轨迹线：单一细实线，按海拔色阶分段着色（与海拔剖面共用色阶）。
+  /// 轨迹线：单一细实线，按海拔色阶分段着色（与海拔剖面共用色阶）；坡度模式下按坡度分档着色。
   /// 不加白描边与投影：那是高德「正规道路」的画法，会让山野轨迹看起来像铺装路。
   List<Polyline> _buildTrackPolylines() {
     if (_latLngs.length < 2) return const [];
@@ -699,20 +706,34 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     // 按点序切成若干段、每段取平均海拔着色；段数给足，色阶过渡更平顺
     final chunks = math.min(64, math.max(1, n ~/ 4));
     final out = <Polyline>[];
+    final cum = _slopeMode ? cumulativeDistances(_flat) : null;
     for (var c = 0; c < chunks; c++) {
       final start = (n - 1) * c ~/ chunks;
       final end = (n - 1) * (c + 1) ~/ chunks;
       if (end <= start) continue;
-      var sum = 0.0;
-      var cnt = 0;
-      for (var i = start; i <= end; i++) {
-        final e = _flat[i].ele;
-        if (e != null) {
-          sum += e;
-          cnt++;
+      Color color;
+      if (_slopeMode) {
+        // 坡度模式：该段首尾高差 / 水平距离，按坡度分档着色
+        final seg = cum![end] - cum[start];
+        final e0 = _flat[start].ele;
+        final e1 = _flat[end].ele;
+        final grade = (seg > 1 && e0 != null && e1 != null)
+            ? (e1 - e0) / seg * 100
+            : 0.0;
+        color = AppColors.slopeRamp[slopeBandOf(grade).index];
+      } else {
+        var sum = 0.0;
+        var cnt = 0;
+        for (var i = start; i <= end; i++) {
+          final e = _flat[i].ele;
+          if (e != null) {
+            sum += e;
+            cnt++;
+          }
         }
+        final t = cnt == 0 ? 0.0 : ((sum / cnt - minE) / range).clamp(0.0, 1.0);
+        color = AppColors.elevationColor(t);
       }
-      final t = cnt == 0 ? 0.0 : ((sum / cnt - minE) / range).clamp(0.0, 1.0);
       // 前后各多带一个点，让相邻色段自然叠接、无接缝
       final from = math.max(0, start - 1);
       final to = math.min(n - 1, end + 1);
@@ -720,7 +741,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
         Polyline(
           points: _latLngs.sublist(from, to + 1),
           strokeWidth: width,
-          color: AppColors.elevationColor(t),
+          color: color,
           strokeCap: StrokeCap.round,
           strokeJoin: StrokeJoin.round,
         ),
@@ -1412,12 +1433,31 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                         totalKmOverride: d.displayDistanceKm,
                         selectedDist: _selectedDist,
                         onSelect: _onSelectDistance,
+                        slopeMode: _slopeMode,
+                        onSlopeModeChanged: (on) {
+                          if (_slopeMode == on) return;
+                          setState(() {
+                            _slopeMode = on;
+                            _polylines = _buildTrackPolylines();
+                            _basePolylineLayer = PolylineLayer(
+                              polylines: _polylines,
+                            );
+                          });
+                        },
                         onZoomChanged: (zoomed) {
                           if (!mounted || zoomed == _chartZoomed) return;
                           setState(() => _chartZoomed = zoomed);
                         },
                       ),
                     ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FadeSlideIn(
+                  delay: const Duration(milliseconds: 120),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _SunsetPlanCard(points: flat),
                   ),
                 ),
                 if ((_isOffline

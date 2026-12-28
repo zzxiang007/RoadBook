@@ -17,6 +17,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -40,6 +41,9 @@ class MainActivity : FlutterActivity() {
     private var compassListener: SensorEventListener? = null
     private var compassManager: SensorManager? = null
     private var locationBridge: NativeLocationBridge? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == installPermRequestCode) {
@@ -108,6 +112,17 @@ class MainActivity : FlutterActivity() {
             override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {}
             override fun notImplemented() {}
         })
+    }
+
+    override fun onDestroy() {
+        pendingSpeech = null
+        try {
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        tts = null
+        ttsReady = false
+        super.onDestroy()
     }
 
     /// 判断是否是外部「用其他应用打开」的 GPX / KML 文件。
@@ -312,6 +327,19 @@ class MainActivity : FlutterActivity() {
                                 }.start()
                             }
                         }
+                        "speak" -> {
+                            val text = call.argument<String>("text")
+                            if (text.isNullOrBlank()) {
+                                result.success(false)
+                            } else {
+                                speakOut(text)
+                                result.success(true)
+                            }
+                        }
+                        "stopSpeak" -> {
+                            stopSpeaking()
+                            result.success(null)
+                        }
                         else -> result.notImplemented()
                     }
                 }
@@ -336,6 +364,51 @@ class MainActivity : FlutterActivity() {
             null
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /// 懒初始化系统语音引擎（简体中文）；引擎未就绪时先缓存最后一条播报，就绪后补播。
+    private fun ensureTts() {
+        if (tts != null) return
+        val engine = TextToSpeech(applicationContext) { status ->
+            val current = tts ?: return@TextToSpeech
+            if (status != TextToSpeech.SUCCESS) {
+                tts = null
+                ttsReady = false
+                return@TextToSpeech
+            }
+            val res = current.setLanguage(Locale.SIMPLIFIED_CHINESE)
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                current.setLanguage(Locale.CHINESE)
+            }
+            current.setSpeechRate(1.0f)
+            ttsReady = true
+            val pending = pendingSpeech
+            pendingSpeech = null
+            if (!pending.isNullOrEmpty()) speakOut(pending)
+        }
+        tts = engine
+        ttsReady = false
+    }
+
+    private fun speakOut(text: String) {
+        ensureTts()
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            pendingSpeech = text
+            return
+        }
+        try {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "rb-${System.currentTimeMillis()}")
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopSpeaking() {
+        pendingSpeech = null
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
         }
     }
 
