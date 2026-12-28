@@ -8,13 +8,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track_models.dart';
 import '../utils/app_log.dart';
+import '../utils/geo.dart';
 
 /// 解码本地缓存的详情 JSON（纯函数，可在后台 Isolate 运行）。
-TrackDetail? decodeTrackDetailCache(String raw) {
+/// [fromWgs84] 为 true 时把旧版两步路缓存的 WGS-84 坐标迁到 GCJ-02。
+TrackDetail? decodeTrackDetailCache(String raw, {bool fromWgs84 = false}) {
   try {
     final map = jsonDecode(raw);
     if (map is Map) {
-      final detail = TrackDetail.fromJson(Map<String, dynamic>.from(map));
+      var detail = TrackDetail.fromJson(Map<String, dynamic>.from(map));
+      if (fromWgs84) detail = trackDetailWgs84ToGcj02(detail);
       if (detail.segments.isNotEmpty) {
         // 提前初始化懒加载字段，确保跨 Isolate 传递时状态完整
         detail.flatPoints;
@@ -26,7 +29,8 @@ TrackDetail? decodeTrackDetailCache(String raw) {
 }
 
 /// 编码详情为本地缓存 JSON（纯函数，可在后台 Isolate 运行）。
-String encodeTrackDetailCache(TrackDetail detail) => jsonEncode(detail.toJson());
+String encodeTrackDetailCache(TrackDetail detail) =>
+    jsonEncode({...detail.toJson(), 'coordSystem': 'gcj02'});
 
 /// 大 JSON 超过该长度时放到后台 Isolate 解析/编码，避免阻塞 UI 线程掉帧。
 const int _isolateThreshold = 8192;
@@ -152,17 +156,31 @@ class DetailCache {
       final file = File('${dir.path}${Platform.pathSeparator}${_fileName(href)}');
       if (await file.exists()) {
         final raw = await file.readAsString();
+        // 旧版缓存没有坐标系标记，两步路轨迹存的是 WGS-84，需要迁移成 GCJ-02。
+        final migrate = !raw.contains('"coordSystem":"gcj02"') &&
+            !href.startsWith('local://');
         final detail = raw.length >= _isolateThreshold
-            ? await Isolate.run(() => decodeTrackDetailCache(raw))
-            : decodeTrackDetailCache(raw);
+            ? await Isolate.run(
+                () => decodeTrackDetailCache(raw, fromWgs84: migrate),
+              )
+            : decodeTrackDetailCache(raw, fromWgs84: migrate);
         if (detail != null) {
           remember(href, detail);
+          if (migrate) await _rewriteMigrated(file, detail);
           return detail;
         }
       }
       return await _migrateLegacy(href, dir, file);
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<void> _rewriteMigrated(File file, TrackDetail detail) async {
+    try {
+      await file.writeAsString(encodeTrackDetailCache(detail), flush: true);
+    } catch (e) {
+      AppLog.w('DetailCache', 'rewrite migrated ${file.path} failed', e);
     }
   }
 
@@ -173,11 +191,12 @@ class DetailCache {
       final key = '$_legacyPrefix$href';
       final raw = prefs.getString(key);
       if (raw == null) return null;
-      final map = jsonDecode(raw);
-      if (map is! Map) return null;
-      final detail = TrackDetail.fromJson(Map<String, dynamic>.from(map));
-      if (detail.segments.isEmpty) return null;
-      await file.writeAsString(raw, flush: true);
+      final detail = decodeTrackDetailCache(
+        raw,
+        fromWgs84: !href.startsWith('local://'),
+      );
+      if (detail == null || detail.segments.isEmpty) return null;
+      await file.writeAsString(encodeTrackDetailCache(detail), flush: true);
       remember(href, detail);
       await prefs.remove(key);
       await prefs.remove('$key.time');

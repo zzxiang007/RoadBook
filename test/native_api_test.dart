@@ -2,8 +2,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:roadbook/models/track_models.dart';
 import 'package:roadbook/services/bulu_native_api.dart';
+import 'package:roadbook/utils/geo.dart';
 
 Uint8List _storedZip(String name, List<int> data) {
   final out = BytesBuilder();
@@ -144,8 +147,9 @@ void main() {
       expect(d.segments.length, 1);
       expect(d.flatPoints.length, 3);
       final p0 = d.flatPoints[0];
-      expect(p0.lat, 30.5);
-      expect(p0.lng, 114.1);
+      final p0Gcj = wgs84ToGcj02(30.5, 114.1);
+      expect(p0.lat, closeTo(p0Gcj.latitude, 1e-9));
+      expect(p0.lng, closeTo(p0Gcj.longitude, 1e-9));
       expect(p0.ele, 100);
       expect(p0.timeMs, 1700000000000);
       expect(d.flatPoints[1].ele, 150.5);
@@ -153,7 +157,9 @@ void main() {
 
       expect(d.markers.length, 2);
       expect(d.markers[0].name, '照片标注点');
-      expect(d.markers[0].lat, 30.51);
+      final m0Gcj = wgs84ToGcj02(30.51, 114.11);
+      expect(d.markers[0].lat, closeTo(m0Gcj.latitude, 1e-9));
+      expect(d.markers[0].lng, closeTo(m0Gcj.longitude, 1e-9));
       expect(d.markers[0].ele, 120);
       expect(d.markers[0].desc, contains('经度'));
       expect(d.markers[0].photos, [
@@ -206,8 +212,9 @@ void main() {
       final d = parseTrackKml(kml, trackId: '9', fallbackTitle: '旧版轨迹');
       expect(d.segments.length, 2);
       expect(d.flatPoints.length, 5);
-      expect(d.flatPoints.first.lat, 30.490860);
-      expect(d.flatPoints.first.lng, 114.580310);
+      final firstGcj = wgs84ToGcj02(30.490860, 114.580310);
+      expect(d.flatPoints.first.lat, closeTo(firstGcj.latitude, 1e-9));
+      expect(d.flatPoints.first.lng, closeTo(firstGcj.longitude, 1e-9));
       expect(d.flatPoints.first.ele, 45.396339);
       expect(d.flatPoints.last.ele, 51);
       expect(d.markers, isEmpty);
@@ -280,7 +287,26 @@ void main() {
       expect(s.typeLabel, '骑行');
     });
 
+    test('周边查询把 GCJ-02 选点转成 WGS-84 发给接口', () async {
+      Uri? captured;
+      final client = MockClient((req) async {
+        captured = req.url;
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({'errCode': 0, 'data': []})),
+          200,
+        );
+      });
+      final api = BuluNativeApi(client: client);
+      final gcj = wgs84ToGcj02(30.5928, 114.3055);
+      await api.fetchRouteList(gcj.latitude, gcj.longitude);
+      final sentLat = double.parse(captured!.queryParameters['latitude']!);
+      final sentLng = double.parse(captured!.queryParameters['longitude']!);
+      expect(sentLat, closeTo(30.5928, 1e-4));
+      expect(sentLng, closeTo(114.3055, 1e-4));
+    });
+
     test('周边线路 → NearbyTrack（清理封面换行、计算距选点距离）', () {
+      final startGcj = wgs84ToGcj02(30.59, 114.31);
       final n = nativeRouteToNearby(
         {
           'id': 1,
@@ -302,8 +328,8 @@ void main() {
               'https://down-files.2bulu.com/f/d1?downParams=5jj%2B%2F%3D%3D%0A',
           'userInfo': {'nickName': '良友哥'},
         },
-        lat: 30.59,
-        lng: 114.31,
+        lat: startGcj.latitude,
+        lng: startGcj.longitude,
       )!;
       expect(n.id, '92951491');
       expect(n.title, '武汉城市漫游citywalk');

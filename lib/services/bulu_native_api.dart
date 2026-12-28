@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/track_models.dart';
+import '../utils/geo.dart';
 
 /// 两步路 App 原生接口异常。
 class BuluApiException implements Exception {
@@ -253,19 +254,22 @@ class BuluNativeApi {
   static const int nearbyPageSize = 20;
 
   /// 周边线路（App 地图页「周边线路」同款接口）。
+  ///
+  /// [lat]/[lng] 为 GCJ-02 选点；接口使用 WGS-84，请求前统一转换。
   Future<NearbyOutcome> fetchRouteList(
     double lat,
     double lng, {
     int page = 1,
   }) async {
+    final wgs = gcj02ToWgs84(lat, lng);
     final data = await getJson('/v9/route/list', [
       const MapEntry('isSpecial', '0'),
       const MapEntry('dataId', '0'),
       const MapEntry('dataType', '0'),
       const MapEntry('cityId', '0'),
       const MapEntry('keyword', ''),
-      MapEntry('latitude', lat.toStringAsFixed(6)),
-      MapEntry('longitude', lng.toStringAsFixed(6)),
+      MapEntry('latitude', wgs.latitude.toStringAsFixed(6)),
+      MapEntry('longitude', wgs.longitude.toStringAsFixed(6)),
       const MapEntry('orderField', '8'),
       MapEntry('currPageIndex', '$page'),
       const MapEntry('pageSize', '$nearbyPageSize'),
@@ -288,6 +292,7 @@ class BuluNativeApi {
   }
 
   /// 由坐标反查城市名（复用周边线路接口返回的 cityName）。
+  /// [lat]/[lng] 为 WGS-84（与接口一致，调用方传 GPS 原始坐标）。
   Future<String?> cityFromCoords(double lat, double lng) async {
     final data = await getJson('/v9/route/list', [
       const MapEntry('isSpecial', '0'),
@@ -665,6 +670,8 @@ TrackSummary? nativeTrackToSummary(Map<String, dynamic> raw) {
 }
 
 /// App 周边线路条目 → 应用内的 [NearbyTrack]。
+///
+/// [lat]/[lng] 为 GCJ-02 选点；接口返回的 `latStart/lonStart` 为 WGS-84，距离计算前转换。
 NearbyTrack? nativeRouteToNearby(
   Map<String, dynamic> raw, {
   required double lat,
@@ -698,7 +705,13 @@ NearbyTrack? nativeRouteToNearby(
   final lonStart = _doubleOf(raw['lonStart']);
   double? fromPointKm;
   if (latStart != null && lonStart != null && latStart != 0 && lonStart != 0) {
-    fromPointKm = _distanceKm(lat, lng, latStart, lonStart);
+    final startGcj = wgs84ToGcj02(latStart, lonStart);
+    fromPointKm = _distanceKm(
+      lat,
+      lng,
+      startGcj.latitude,
+      startGcj.longitude,
+    );
   }
   final userInfo = raw['userInfo'];
   final author = userInfo is Map
@@ -918,6 +931,7 @@ String _normalizePhotoUrl(String raw) {
 String? _firstGroup(String input, RegExp re) => re.firstMatch(input)?.group(1);
 
 /// 解析两步路 KML 轨迹为 [TrackDetail]（坐标/海拔/逐点时间/标注点/相册）。
+/// 两步路 KML 坐标为 WGS-84，解析时统一转为 GCJ-02。
 TrackDetail parseTrackKml(
   String kml, {
   required String trackId,
@@ -961,10 +975,11 @@ TrackDetail parseTrackKml(
       final lat = double.tryParse(parts[1]);
       if (lat == null || lng == null) continue;
       final ele = parts.length > 2 ? double.tryParse(parts[2]) : null;
+      final gcj = wgs84ToGcj02(lat, lng);
       seg.add(
         TrackPoint(
-          lat: lat,
-          lng: lng,
+          lat: gcj.latitude,
+          lng: gcj.longitude,
           ele: ele,
           timeMs: useWhens ? whens[i] : null,
         ),
@@ -992,7 +1007,10 @@ TrackDetail parseTrackKml(
         final lat = double.tryParse(parts[1]);
         if (lat == null || lng == null) continue;
         final ele = parts.length > 2 ? double.tryParse(parts[2]) : null;
-        seg.add(TrackPoint(lat: lat, lng: lng, ele: ele));
+        final gcj = wgs84ToGcj02(lat, lng);
+        seg.add(
+          TrackPoint(lat: gcj.latitude, lng: gcj.longitude, ele: ele),
+        );
       }
       if (seg.isNotEmpty) segments.add(seg);
     }
@@ -1072,6 +1090,7 @@ TrackDetail parseTrackKml(
     final lat = double.tryParse(parts[1]);
     if (lat == null || lng == null) continue;
     final ele = parts.length > 2 ? double.tryParse(parts[2]) : null;
+    final gcj = wgs84ToGcj02(lat, lng);
 
     final descHtml = _stripCdata(_firstGroup(body, descRe) ?? '');
     final pmImages = <String>[];
@@ -1090,8 +1109,8 @@ TrackDetail parseTrackKml(
     final desc = _plainText(descHtml);
     markers.add(
       TrackMarker(
-        lat: lat,
-        lng: lng,
+        lat: gcj.latitude,
+        lng: gcj.longitude,
         name: name,
         desc: desc.isEmpty ? null : desc,
         ele: ele,

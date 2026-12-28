@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track_models.dart';
+import '../utils/geo.dart';
 import 'file_json_store.dart';
 
 /// 大 JSON 超过该长度时放到后台 Isolate 解析，避免阻塞 UI 线程。
@@ -15,10 +16,13 @@ const int _isolateThreshold = 65536;
   try {
     final map = jsonDecode(raw);
     if (map is! Map) return null;
+    final legacy = map['v'] != 2;
     final items = <NearbyTrack>[];
     for (final t in (map['items'] as List?) ?? const []) {
       final parsed = _nearbyTrackFromJson(t);
-      if (parsed != null) items.add(parsed);
+      if (parsed != null) {
+        items.add(legacy ? _migrateLegacyTrack(parsed) : parsed);
+      }
     }
     if (items.isEmpty) return null;
     return (items: items, hasMore: map['hasMore'] == true);
@@ -84,6 +88,7 @@ class NearbyCache {
     try {
       final key = _key(lat, lng);
       final payload = jsonEncode({
+        'v': 2,
         'at': DateTime.now().millisecondsSinceEpoch,
         'hasMore': hasMore,
         'items': [for (final t in items) _trackToJson(t)],
@@ -175,6 +180,32 @@ class NearbyCache {
             ],
         ],
       };
+}
+
+/// 旧版附近缓存（v1）的轨迹线是两步路 WGS-84，转 GCJ-02 并丢弃按旧坐标算的距离。
+NearbyTrack _migrateLegacyTrack(NearbyTrack t) => NearbyTrack(
+  id: t.id,
+  title: t.title,
+  distanceKm: t.distanceKm,
+  ascentMeters: t.ascentMeters,
+  maxEle: t.maxEle,
+  paths: [
+    for (final seg in t.paths) [for (final p in seg) _pointWgsToGcj(p)],
+  ],
+  publishDate: t.publishDate,
+  downloads: t.downloads,
+  summary: t.summary,
+);
+
+TrackPoint _pointWgsToGcj(TrackPoint p) {
+  final g = wgs84ToGcj02(p.lat, p.lng);
+  return TrackPoint(
+    lat: g.latitude,
+    lng: g.longitude,
+    ele: p.ele,
+    timeMs: p.timeMs,
+    speed: p.speed,
+  );
 }
 
 NearbyTrack? _nearbyTrackFromJson(dynamic raw) {

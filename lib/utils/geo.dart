@@ -4,7 +4,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../models/track_models.dart';
 
-/// 把 GPS 的 WGS-84 坐标转换为 GCJ-02（高德/两步路国内底图所用坐标系）。
+/// 把 GPS 的 WGS-84 坐标转换为 GCJ-02（高德底图所用坐标系）。
 /// 不做转换会在高德底图上产生约 300~600 米的偏移。
 LatLng wgs84ToGcj02(double lat, double lng) {
   if (_outOfChina(lat, lng)) return LatLng(lat, lng);
@@ -31,6 +31,46 @@ LatLng gcj02ToWgs84(double lat, double lng) {
     wLng -= g.longitude - lng;
   }
   return LatLng(wLat, wLng);
+}
+
+/// 整条轨迹（点、标注点）WGS-84 → GCJ-02。
+TrackDetail trackDetailWgs84ToGcj02(TrackDetail detail) => TrackDetail(
+  trackId: detail.trackId,
+  title: detail.title,
+  segments: [
+    for (final seg in detail.segments)
+      [for (final p in seg) _trackPointWgs84ToGcj02(p)],
+  ],
+  markers: [
+    for (final m in detail.markers) _trackMarkerWgs84ToGcj02(m),
+  ],
+  images: detail.images,
+  markersLoaded: detail.markersLoaded,
+  imagesLoaded: detail.imagesLoaded,
+  meta: detail.meta,
+);
+
+TrackPoint _trackPointWgs84ToGcj02(TrackPoint p) {
+  final g = wgs84ToGcj02(p.lat, p.lng);
+  return TrackPoint(
+    lat: g.latitude,
+    lng: g.longitude,
+    ele: p.ele,
+    timeMs: p.timeMs,
+    speed: p.speed,
+  );
+}
+
+TrackMarker _trackMarkerWgs84ToGcj02(TrackMarker m) {
+  final g = wgs84ToGcj02(m.lat, m.lng);
+  return TrackMarker(
+    lat: g.latitude,
+    lng: g.longitude,
+    name: m.name,
+    desc: m.desc,
+    ele: m.ele,
+    photos: m.photos,
+  );
 }
 
 const double _a = 6378245.0;
