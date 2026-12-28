@@ -76,6 +76,9 @@ class _HomePageState extends State<HomePage> {
   bool _searchFocused = false;
   bool _filterBusy = false;
   Timer? _filterTimer;
+  bool _autoFetching = false;
+  bool _cappedByLimit = false;
+  static const int _maxSearchItems = 50;
 
   /// 最近一次联网失败且网络异常：有缓存时顶部提示，无缓存时自动切到离线库。
   bool _offlineMode = false;
@@ -170,6 +173,7 @@ class _HomePageState extends State<HomePage> {
           _items = _sortByPopularity(usable, key);
           _hasMore = cached!.hasMore;
           _page = 1;
+          _cappedByLimit = false;
           _searched = true;
           _loading = false;
           _loadingCity = false;
@@ -368,6 +372,7 @@ class _HomePageState extends State<HomePage> {
       _lastKeyword = kw;
       _page = 1;
       _hasMore = false;
+      _cappedByLimit = false;
       _loadMoreError = null;
       if (!silent || !hasContent) _loadingCity = false;
     });
@@ -416,6 +421,7 @@ class _HomePageState extends State<HomePage> {
       _items = sorted;
       _hasMore = outcome.hasMore && sorted.isNotEmpty;
       _page = 1;
+      _cappedByLimit = false;
       _searched = true;
       _loadMoreError = null;
     });
@@ -490,7 +496,13 @@ class _HomePageState extends State<HomePage> {
       if (freshSorted.isNotEmpty) {
         _items = [..._items, ...freshSorted];
         _page = next;
-        _hasMore = outcome.hasMore;
+        // 匿名接口最多可翻到 50 条：到达上限后不再提示加载更多
+        if (_items.length >= _maxSearchItems) {
+          _hasMore = false;
+          _cappedByLimit = true;
+        } else {
+          _hasMore = outcome.hasMore;
+        }
       } else {
         // 没有新内容：到底了
         _hasMore = false;
@@ -503,6 +515,12 @@ class _HomePageState extends State<HomePage> {
         unawaited(TrackPreviewCache.load(item: item, engine: engine));
       }
     }
+  }
+
+  /// 重试后若筛选仍生效，继续自动补拉到上限。
+  Future<void> _retryLoadMore() async {
+    await _loadMore();
+    if (mounted && !_filter.isDefault) unawaited(_ensureFilteredDepth());
   }
 
   /// 列表项唯一标识：优先 href；缺失时按标题+作者+日期+距离兜底，防止空 href 漏去重。
@@ -546,8 +564,9 @@ class _HomePageState extends State<HomePage> {
       _filterBusy = true;
     });
     _filterTimer = Timer(const Duration(milliseconds: 180), () {
-      if (mounted) setState(() => _filterBusy = false);
+      if (mounted && !_autoFetching) setState(() => _filterBusy = false);
     });
+    unawaited(_ensureFilteredDepth());
   }
 
   void _resetFilter() {
@@ -559,8 +578,47 @@ class _HomePageState extends State<HomePage> {
       _filterBusy = true;
     });
     _filterTimer = Timer(const Duration(milliseconds: 180), () {
-      if (mounted) setState(() => _filterBusy = false);
+      if (mounted && !_autoFetching) setState(() => _filterBusy = false);
     });
+  }
+
+  /// 有筛选/排序时自动把后续页补拉到上限（匿名最多 50 条），避免只筛当前 10 条。
+  Future<void> _ensureFilteredDepth() async {
+    if (_filter.isDefault || _autoFetching) return;
+    final seq = _searchSeq;
+    final kw = _lastKeyword;
+    if (kw.isEmpty) return;
+    _autoFetching = true;
+    try {
+      var requests = 0;
+      var waitTicks = 0;
+      while (mounted &&
+          seq == _searchSeq &&
+          kw == _lastKeyword &&
+          !_filter.isDefault &&
+          _hasMore &&
+          !_loading &&
+          _loadMoreError == null &&
+          _items.length < _maxSearchItems) {
+        if (_loadingMore) {
+          // 正在加载（例如滚动触发的翻页）：等它结束后再判断是否还差
+          if (waitTicks++ > 100) break;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          continue;
+        }
+        if (requests++ >= 6) break;
+        final before = _items.length;
+        await _loadMore();
+        if (!mounted || seq != _searchSeq || kw != _lastKeyword) break;
+        if (_items.length == before) break;
+      }
+    } finally {
+      _autoFetching = false;
+      _filterTimer?.cancel();
+      if (mounted && seq == _searchSeq) {
+        setState(() => _filterBusy = false);
+      }
+    }
   }
 
   Future<T?> _pickSheetOption<T>({
@@ -705,8 +763,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildCountBadge(TrackListFilter filter, int visibleCount, int total) {
+    final capped = !filter.isDefault && _cappedByLimit;
     final label = !filter.isDefault
-        ? '筛选后 $visibleCount 条'
+        ? (capped
+            ? '筛选后 $visibleCount 条 · 仅前 $_maxSearchItems 条'
+            : '筛选后 $visibleCount 条')
         : (_hasMore ? '已加载 $total 条' : '共 $total 条');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -1390,8 +1451,9 @@ class _HomePageState extends State<HomePage> {
               errorMessage: _loadMoreError?.message,
               canRetry: _loadMoreError?.canRetry ?? true,
               showDone: visible.isNotEmpty,
+              doneText: _cappedByLimit ? '已显示前 $_maxSearchItems 条' : null,
               onLoadMore: _loadMore,
-              onRetry: _loadMore,
+              onRetry: _retryLoadMore,
             ),
           ),
         ),

@@ -514,6 +514,21 @@ class _MapInfoPanel extends StatelessWidget {
     }
 
     final showDetails = hasLocation && nearTrack && d != null;
+    // 预计到达与终点日落联动：留给下山的时间不够时明确提醒。
+    DateTime? sunset;
+    int? sunsetMargin;
+    if (showDetails && points.isNotEmpty) {
+      sunset = sunTimes(
+        day: now,
+        lat: points.last.lat,
+        lng: points.last.lng,
+      )?.sunset;
+      if (sunset != null) {
+        sunsetMargin =
+            sunset.difference(now.add(Duration(minutes: d.continueMinutes))).inMinutes;
+      }
+    }
+    final sunsetWarn = sunsetMargin != null && sunsetMargin < 30;
 
     final c = checkin;
     final checkinAllDone = c != null && c.done >= c.total;
@@ -632,6 +647,36 @@ class _MapInfoPanel extends StatelessWidget {
                       ),
                     ],
                   ),
+                  if (sunset != null && sunsetMargin != null) ...[
+                    const SizedBox(height: 7),
+                    Row(
+                      children: [
+                        Icon(
+                          AppIcons.sunny,
+                          size: 15,
+                          color: sunsetWarn ? _offColor : AppColors.inkSub,
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            sunsetMargin >= 30
+                                ? '日落 ${two(sunset.hour)}:${two(sunset.minute)} · 预计日落前 ${_fmtDuration(sunsetMargin)} 到达'
+                                : (sunsetMargin >= 0
+                                    ? '日落 ${two(sunset.hour)}:${two(sunset.minute)} · 距日落不足 30 分钟'
+                                    : '日落 ${two(sunset.hour)}:${two(sunset.minute)} · 预计到达已过日落'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.bodySmall.copyWith(
+                              color: sunsetWarn ? _offColor : AppColors.inkSub,
+                              fontWeight: sunsetWarn
+                                  ? FontWeight.w500
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (turn != null) ...[
                     const SizedBox(height: 9),
                     Row(

@@ -50,6 +50,7 @@ class DetailCache {
   static final Map<String, Future<TrackDetail?>> _inflight = <String, Future<TrackDetail?>>{};
   static final Map<String, Future<void>> _writeChains = <String, Future<void>>{};
   static Directory? _dir;
+  static Directory? _localDirCache;
   static Future<void>? _indexLoad;
   static Future<void> _indexChain = Future<void>.value();
   static bool _flushQueued = false;
@@ -65,6 +66,9 @@ class DetailCache {
 
   /// 缓存内容变化通知（新增/清空），列表据此刷新“已缓存”标记。
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  /// 本地导入轨迹与在线缓存物理隔离，任何缓存清理都不能删除。
+  static bool isLocalHref(String href) => href.startsWith('local://');
 
   /// 同步读取内存中的详情（已加载过的轨迹可直接秒开）。
   static TrackDetail? peek(String href) => _mem[href];
@@ -91,6 +95,8 @@ class DetailCache {
   static Future<void> _loadIndex() async {
     try {
       final dir = await _cacheDir();
+      final localDir = await _localDir();
+      await _migrateLegacyLocalFiles(dir, localDir);
       final indexFile = File('${dir.path}${Platform.pathSeparator}index.json');
       if (await indexFile.exists()) {
         final decoded = jsonDecode(await indexFile.readAsString());
@@ -103,8 +109,57 @@ class DetailCache {
           if (_known.length != before) revision.value++;
         }
       }
+      final localHrefs = await _scanLocalHrefs(localDir);
+      if (localHrefs.isNotEmpty) _known.addAll(localHrefs);
       _indexLoaded = true;
     } catch (_) {}
+  }
+
+  static String _baseName(FileSystemEntity e) =>
+      e.path.split(Platform.pathSeparator).last;
+
+  /// 旧版本把本地导入轨迹也存在 track_cache，首次启动迁移到独立目录。
+  static Future<void> _migrateLegacyLocalFiles(
+    Directory onlineDir,
+    Directory localDir,
+  ) async {
+    try {
+      await for (final e in onlineDir.list()) {
+        if (e is! File) continue;
+        final name = _baseName(e);
+        final href = _hrefFromFileName(name);
+        if (href == null || !isLocalHref(href)) continue;
+        final target = File('${localDir.path}${Platform.pathSeparator}$name');
+        try {
+          if (await target.exists()) {
+            await e.delete();
+          } else {
+            await e.rename(target.path);
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  static String? _hrefFromFileName(String name) {
+    if (!name.endsWith('.json')) return null;
+    try {
+      return Uri.decodeComponent(name.substring(0, name.length - 5));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Set<String>> _scanLocalHrefs(Directory dir) async {
+    final out = <String>{};
+    try {
+      await for (final e in dir.list()) {
+        if (e is! File) continue;
+        final href = _hrefFromFileName(_baseName(e));
+        if (href != null && isLocalHref(href)) out.add(href);
+      }
+    } catch (_) {}
+    return out;
   }
 
   /// 所有已缓存轨迹的 href（按最近使用从旧到新），用于离线加载全部本地轨迹。
@@ -138,21 +193,28 @@ class DetailCache {
     }
   }
 
-  static Future<Directory> _cacheDir() async {
-    final cached = _dir;
-    if (cached != null) return cached;
+  static Future<Directory> _subDir(String name) async {
     final root = debugRootPath;
     final base = root != null ? Directory(root) : await getApplicationSupportDirectory();
-    final dir = Directory('${base.path}${Platform.pathSeparator}track_cache');
+    final dir = Directory('${base.path}${Platform.pathSeparator}$name');
     if (!await dir.exists()) await dir.create(recursive: true);
-    return _dir = dir;
+    return dir;
   }
+
+  static Future<Directory> _cacheDir() async => _dir ??= await _subDir('track_cache');
+
+  static Future<Directory> _localDir() async =>
+      _localDirCache ??= await _subDir('local_tracks');
+
+  static Future<Directory> _dirFor(String href) =>
+      isLocalHref(href) ? _localDir() : _cacheDir();
 
   static String _fileName(String href) => '${Uri.encodeComponent(href)}.json';
 
   static Future<TrackDetail?> _readDisk(String href) async {
     try {
-      final dir = await _cacheDir();
+      if (isLocalHref(href)) await _ensureIndexLoaded();
+      final dir = await _dirFor(href);
       final file = File('${dir.path}${Platform.pathSeparator}${_fileName(href)}');
       if (await file.exists()) {
         final raw = await file.readAsString();
@@ -239,7 +301,7 @@ class DetailCache {
 
   static Future<void> _persist(String href, TrackDetail detail) async {
     try {
-      final dir = await _cacheDir();
+      final dir = await _dirFor(href);
       final file = File('${dir.path}${Platform.pathSeparator}${_fileName(href)}');
       // 轨迹点较多时把序列化/JSON 编码放到后台 Isolate，避免落盘时卡住界面
       final String raw;
@@ -250,20 +312,23 @@ class DetailCache {
         raw = encodeTrackDetailCache(detail);
       }
       await file.writeAsString(raw, flush: true);
-      await _touchIndex(dir, href);
+      final indexDir = await _cacheDir();
+      await _touchIndex(indexDir, href);
     } catch (e) {
       AppLog.w('DetailCache', 'persist $href failed', e);
     }
   }
 
-  /// 维护最近使用顺序（内存索引），超出上限时删除最旧文件；索引落盘串行合并。
+  /// 维护最近使用顺序（内存索引），超出上限时只淘汰在线缓存，不动本地导入轨迹。
   static Future<void> _touchIndex(Directory dir, String href) async {
     await _ensureIndexLoaded();
     _known.remove(href);
     _known.add(href);
+    if (isLocalHref(href)) return;
     final drop = <String>[];
-    while (_known.length > _maxEntries) {
-      final oldest = _known.first;
+    final online = _known.where((h) => !isLocalHref(h)).toList();
+    for (var i = 0; i < online.length - _maxEntries; i++) {
+      final oldest = online[i];
       _known.remove(oldest);
       drop.add(oldest);
     }
@@ -317,8 +382,9 @@ class DetailCache {
     return 0;
   }
 
-  /// 删除单条轨迹的本地详情缓存（离线包管理用，不影响收藏）。
+  /// 删除单条在线轨迹的详情缓存（不影响收藏和本地导入轨迹）。
   static Future<void> remove(String href) async {
+    if (isLocalHref(href)) return;
     _mem.remove(href);
     _known.remove(href);
     revision.value++;
@@ -365,23 +431,32 @@ class DetailCache {
     }
   }
 
-  /// 清空已缓存轨迹（不影响收藏）。
+  /// 清空在线轨迹缓存；收藏与本地导入轨迹保留。
   static Future<void> clear() async {
-    _mem.clear();
-    _known.clear();
-    revision.value++;
     try {
+      await _ensureIndexLoaded();
       await Future.wait(
         _writeChains.values.map((f) => f.catchError((_) {})),
       );
       await _indexChain.catchError((_) {});
       final dir = await _cacheDir();
+      final localDir = await _localDir();
+      await _migrateLegacyLocalFiles(dir, localDir);
+      final localHrefs = await _scanLocalHrefs(localDir);
+      _mem.removeWhere((href, _) => !isLocalHref(href));
+      _known
+        ..clear()
+        ..addAll(localHrefs);
+      revision.value++;
       await for (final e in dir.list()) {
-        if (e is File) {
-          try {
-            await e.delete();
-          } catch (_) {}
-        }
+        if (e is! File) continue;
+        final name = _baseName(e);
+        if (name == 'index.json') continue;
+        final href = _hrefFromFileName(name);
+        if (href != null && isLocalHref(href)) continue;
+        try {
+          await e.delete();
+        } catch (_) {}
       }
       _indexLoaded = true;
       await _scheduleIndexFlush(dir, const []);
@@ -402,6 +477,7 @@ class DetailCache {
     _indexLoad = null;
     _indexLoaded = false;
     _dir = null;
+    _localDirCache = null;
     revision.value++;
   }
 }

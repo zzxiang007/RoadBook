@@ -18,6 +18,7 @@ import 'services/map_tile_cache.dart';
 import 'services/native_bridge.dart';
 import 'services/nearby_cache.dart';
 import 'services/offline_manager.dart';
+import 'services/pace_settings.dart';
 import 'services/search_cache.dart';
 import 'services/session_store.dart';
 import 'services/track_link_parser.dart';
@@ -44,6 +45,7 @@ Future<void> main() async {
   final launchLinkFuture = NativeBridge.takeLaunchLink();
   final launchFileFuture = NativeBridge.takeLaunchTrackFile();
   final favoritesFuture = FavoritesStore.load();
+  final paceFuture = PaceSettings.load();
   // 文件型缓存与索引不阻塞首帧：与首帧渲染并行加载，完成后通过 notifier 刷新界面，
   // 保证任何时候点开应用都能立刻看到首屏。
   unawaited(MapTileCache.init());
@@ -52,6 +54,7 @@ Future<void> main() async {
   unawaited(SearchCache.migrateLegacyPrefs().then((_) => NearbyCache.migrateLegacyPrefs()));
   final restoreDetail = await restoreFuture;
   await favoritesFuture;
+  await paceFuture;
   final launchLink = await launchLinkFuture;
   final launchFile = await launchFileFuture;
   final shared = launchLink == null || launchLink.isEmpty

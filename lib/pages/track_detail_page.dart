@@ -15,10 +15,12 @@ import '../services/compass_service.dart';
 import '../services/contour_service.dart';
 import '../services/engine_scope.dart';
 import '../services/favorites_store.dart';
+import '../services/hike_session.dart';
 import '../services/location_service.dart';
 import '../services/map_tile_cache.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_manager.dart';
+import '../services/pace_settings.dart';
 import '../services/photo_cache.dart';
 import '../services/radar_service.dart';
 import '../services/weather_service.dart';
@@ -32,6 +34,7 @@ import '../utils/hike_plan.dart';
 import '../utils/map_nav.dart';
 import '../utils/slope_stats.dart';
 import '../utils/sun_times.dart';
+import '../utils/track_season.dart';
 import '../widgets/alpine_decor.dart';
 import '../widgets/alpine_motion.dart';
 import '../widgets/api_error_view.dart';
@@ -1118,6 +1121,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
         transitionDuration: const Duration(milliseconds: 260),
         reverseTransitionDuration: const Duration(milliseconds: 220),
         pageBuilder: (_, __, ___) => _FullMapPage(
+          href: widget.summary.href,
           title: widget.summary.displayTitle,
           polylines: _polylines,
           markers: markers,

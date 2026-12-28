@@ -4,6 +4,7 @@ part of '../track_detail_page.dart';
 /// 离线读取已缓存瓦片秒开，查看期间保持屏幕常亮。
 class _FullMapPage extends StatefulWidget {
   const _FullMapPage({
+    required this.href,
     required this.title,
     required this.polylines,
     required this.markers,
@@ -11,6 +12,7 @@ class _FullMapPage extends StatefulWidget {
     required this.bounds,
   });
 
+  final String href;
   final String title;
   final List<Polyline> polylines;
   final List<TrackMarker> markers;
@@ -116,10 +118,12 @@ class _FullMapPageState extends State<_FullMapPage>
   final OffTrackAlertGate _offTrackGate = OffTrackAlertGate();
   int? _turnAlertKey;
   final TurnHintCache _turnHints = TurnHintCache();
-  // 沿途标注点打卡：只算本次进入页面的内存态，不持久化
+  // 沿途标注点打卡：页面内实时更新，同时持久化以便中断后继续
   late final List<({int index, double along})> _routeMarkers =
       routeMarkersAlongTrack(widget.points, widget.markers);
   final Set<int> _checkedMarkers = <int>{};
+  DateTime? _lastSessionSaveAt;
+  bool _sessionCompleted = false;
   // 语音播报开关：默认关闭，记住上次选择；公里基线/终点只播一次
   static const String _voicePrefKey = 'rb.map.voice';
   bool _voiceOn = false;
@@ -249,6 +253,7 @@ class _FullMapPageState extends State<_FullMapPage>
     NativeBridge.setKeepScreenOn(true);
     // 定位只在这里实时开始：进入页面获取当前定位并持续跟随，不读取/保存历史位置
     _prepareProfile();
+    unawaited(_restoreHikeSession());
     _startLocation();
     _startCompass();
     unawaited(_restoreProfilePref());
@@ -296,6 +301,7 @@ class _FullMapPageState extends State<_FullMapPage>
     } else if (state == AppLifecycleState.paused) {
       // 退后台/熄屏：定位与罗盘由定位前台服务持续维持，不取消订阅；只停雷达播放省电。
       _stopRadarPlay();
+      _saveHikeSession();
     }
   }
 
@@ -932,6 +938,73 @@ class _FullMapPageState extends State<_FullMapPage>
     return (done: done, total: _routeMarkers.length, nextName: next);
   }
 
+  /// 恢复上次中断的徒步进度（打卡与脚印），过期或轨迹不匹配则忽略。
+  Future<void> _restoreHikeSession() async {
+    if (widget.href.isEmpty) return;
+    final s = await HikeSessionStore.read(widget.href);
+    if (!mounted || s == null) return;
+    final validIds = {for (final r in _routeMarkers) r.index};
+    final restored = s.checkedMarkers.where(validIds.contains).toSet();
+    final crumbs = <LatLng>[];
+    LatLng? last;
+    for (final c in s.breadcrumbs) {
+      final p = LatLng(c[0], c[1]);
+      if (last != null && _metersBetween(last, p) > 300) crumbs.clear();
+      crumbs.add(p);
+      last = p;
+    }
+    if (restored.isEmpty && crumbs.length < 2) return;
+    setState(() {
+      _checkedMarkers
+        ..clear()
+        ..addAll(restored);
+      _breadcrumbs
+        ..clear()
+        ..addAll(crumbs);
+      if (s.lastKm != null) _lastKm = s.lastKm;
+      if (_checkedMarkers.isNotEmpty) {
+        _baseMarkerLayer = _buildBaseMarkerLayer(_markerZoomBucket / 2);
+      }
+    });
+    _lastSessionSaveAt = DateTime.now();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final parts = <String>[];
+      if (restored.isNotEmpty) parts.add('打卡 ${restored.length} 处');
+      if (crumbs.length >= 2) {
+        var meters = 0.0;
+        for (var i = 1; i < crumbs.length; i++) {
+          meters += _metersBetween(crumbs[i - 1], crumbs[i]);
+        }
+        final km = meters / 1000;
+        parts.add('脚印 ${km >= 10 ? km.toStringAsFixed(0) : km.toStringAsFixed(1)} km');
+      }
+      showIosToast(context, '已恢复上次进度：${parts.join(' · ')}');
+    });
+  }
+
+  void _saveHikeSession({bool throttle = false}) {
+    if (_sessionCompleted || widget.href.isEmpty) return;
+    if (_checkedMarkers.isEmpty && _breadcrumbs.length < 2) return;
+    final now = DateTime.now();
+    if (throttle &&
+        _lastSessionSaveAt != null &&
+        now.difference(_lastSessionSaveAt!) < const Duration(seconds: 45)) {
+      return;
+    }
+    _lastSessionSaveAt = now;
+    unawaited(
+      HikeSessionStore.save(
+        widget.href,
+        checkedMarkers: _checkedMarkers.toList(),
+        breadcrumbs: [
+          for (final p in _breadcrumbs) [p.latitude, p.longitude],
+        ],
+        lastKm: _lastKm,
+      ),
+    );
+  }
+
   /// 定位落在贴身轨迹上且新鲜时，判定经过/到达了哪些沿途标注点。
   void _checkinMarkers(TrackProjection proj, double? prevAlong) {
     if (_routeMarkers.isEmpty) return;
@@ -954,6 +1027,7 @@ class _FullMapPageState extends State<_FullMapPage>
     setState(() {
       _baseMarkerLayer = _buildBaseMarkerLayer(_markerZoomBucket / 2);
     });
+    _saveHikeSession();
   }
 
   /// 缩放档位变化（每 0.5 级）后按新间距重建标注点图层。
@@ -1205,6 +1279,7 @@ class _FullMapPageState extends State<_FullMapPage>
 
   @override
   void dispose() {
+    _saveHikeSession();
     WidgetsBinding.instance.removeObserver(this);
     _contourDebounce?.cancel();
     _gestureTimer?.cancel();
@@ -1305,6 +1380,8 @@ class _FullMapPageState extends State<_FullMapPage>
       }
       if (!_arrivedSpoken && proj.distanceToEnd <= 30) {
         _arrivedSpoken = true;
+        _sessionCompleted = true;
+        unawaited(HikeSessionStore.clear(widget.href));
         AppHaptics.success();
         _speak('已到达终点');
       }
@@ -1360,8 +1437,8 @@ class _FullMapPageState extends State<_FullMapPage>
     );
 
     // 轨迹展示逻辑：
-    // 默认展示整条轨迹全景；检测到人在轨迹中（偏差在 inTrackThreshold 内，说明已经出发），
-    // 自动放大到当前位置并持续跟随；离开轨迹后恢复全景。
+    // 默认展示整条轨迹全景；检测到人在轨迹中（已出发）自动放大到当前位置并持续跟随；
+    // 偏航时保持当前位置近景继续跟随，不把地图拉回全景，方便看清自己与最近轨迹点的位置。
     // 用户手动拖动/缩放或查看撤回/继续路线时暂停自动跟随，点“我的位置”恢复。
     final anchor = points.isNotEmpty
         ? LatLng(points.first.lat, points.first.lng)
@@ -1376,9 +1453,6 @@ class _FullMapPageState extends State<_FullMapPage>
       _inTrack = true;
       _userInteracted = false;
       if (canFollow && _mapReady) _zoomToMe(gcj);
-    } else if (action == FollowAction.fitOverview) {
-      _inTrack = false;
-      if (canFollow && _mapReady && !_userInteracted) _fitOverview();
     }
     if (_inTrack && canFollow && _mapReady && !_userInteracted) {
       if (_metersBetween(_map.camera.center, gcj) > 0.4) {
@@ -1401,7 +1475,11 @@ class _FullMapPageState extends State<_FullMapPage>
     return (
       retreatDist: d,
       retreatAscent: ra,
-      retreatMinutes: conservativeMinutes(d, ra),
+      retreatMinutes: conservativeMinutes(
+        d,
+        ra,
+        speedKmh: PaceSettings.speedKmh,
+      ),
       retreatBearing: bearingDegrees(
         me.latitude,
         me.longitude,
@@ -1410,7 +1488,11 @@ class _FullMapPageState extends State<_FullMapPage>
       ),
       continueDist: proj.distanceToEnd,
       continueAscent: ca,
-      continueMinutes: conservativeMinutes(proj.distanceToEnd, ca),
+      continueMinutes: conservativeMinutes(
+        proj.distanceToEnd,
+        ca,
+        speedKmh: PaceSettings.speedKmh,
+      ),
       continueBearing: bearingDegrees(
         me.latitude,
         me.longitude,
@@ -1558,6 +1640,7 @@ class _FullMapPageState extends State<_FullMapPage>
     if (_backtracking && mounted) {
       setState(() => _breadcrumbLayer = _buildBreadcrumbLayer());
     }
+    _saveHikeSession(throttle: true);
   }
 
   PolylineLayer _buildBreadcrumbLayer() => PolylineLayer(

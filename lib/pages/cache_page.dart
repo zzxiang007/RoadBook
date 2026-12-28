@@ -11,6 +11,7 @@ import '../services/favorites_store.dart';
 import '../services/map_tile_cache.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_manager.dart';
+import '../services/pace_settings.dart';
 import '../services/photo_cache.dart';
 import '../services/thumb_cache.dart';
 import '../services/track_preview_cache.dart';
@@ -204,12 +205,18 @@ class _CachePageState extends State<CachePage> {
 
   Future<void> _clearMapsAndThumbs() async {
     if (_busy) return;
+    final freeBytes = _tileBytes + _photoBytes + _thumbBytes;
+    final ok = await _confirm(
+      '清理底图、等高线与照片',
+      '将释放约 ${_fmt(freeBytes)}，收藏与本地导入轨迹保留；收藏路线的离线包需联网后补齐。',
+    );
+    if (ok != true || !mounted) return;
     AppHaptics.light();
     setState(() {
       _busy = true;
       _busyLabel = '清理中…';
     });
-    var ok = false;
+    var okDone = false;
     try {
       await ThumbCache.clear();
       await TrackPreviewCache.clear();
@@ -222,20 +229,23 @@ class _CachePageState extends State<CachePage> {
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
       await _load();
-      ok = true;
+      okDone = true;
     } catch (_) {
       if (mounted) showIosToast(context, '清理失败，请稍后重试');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (ok && mounted) showIosToast(context, '已清理底图、等高线、照片与缩略图');
+    if (okDone && mounted) {
+      showIosToast(context, '已清理底图、等高线、照片与缩略图');
+    }
   }
 
   Future<void> _clearAll() async {
     if (_busy) return;
+    final freeBytes = _totalBytes;
     final ok = await _confirm(
       '清空全部缓存',
-      '将删除已缓存轨迹、照片、底图与等高线，收藏保留。',
+      '将释放约 ${_fmt(freeBytes)}，删除在线轨迹、照片、底图与等高线；收藏和本地导入轨迹保留。',
     );
     if (ok != true || !mounted) return;
     AppHaptics.medium();
@@ -293,6 +303,9 @@ class _CachePageState extends State<CachePage> {
           else
             _buildSummaryCard(totalText),
           const SizedBox(height: 24),
+          const SectionHeader(title: '出行偏好'),
+          _buildPaceCard(),
+          const SizedBox(height: 24),
           const SectionHeader(title: '缓存管理'),
           SectionCard(
             padding: EdgeInsets.zero,
@@ -336,6 +349,49 @@ class _CachePageState extends State<CachePage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPaceCard() {
+    return ValueListenableBuilder<HikingPace>(
+      valueListenable: PaceSettings.pace,
+      builder: (_, current, __) => SectionCard(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text('步行节奏', style: AppText.headline),
+                const Spacer(),
+                Text(
+                  current.speedLabel,
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                for (var i = 0; i < HikingPace.values.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: _PaceOption(
+                      pace: HikingPace.values[i],
+                      active: HikingPace.values[i] == current,
+                      onTap: () {
+                        if (HikingPace.values[i] == current) return;
+                        AppHaptics.selection();
+                        unawaited(PaceSettings.set(HikingPace.values[i]));
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -625,6 +681,47 @@ class _SettingActionRow extends StatelessWidget {
                 const Icon(AppIcons.chevronRight, size: 22, color: AppColors.inkTertiary),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PaceOption extends StatelessWidget {
+  const _PaceOption({
+    required this.pace,
+    required this.active,
+    required this.onTap,
+  });
+
+  final HikingPace pace;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      pressedScale: 0.96,
+      semanticLabel: '${pace.label} ${pace.speedLabel}',
+      child: Container(
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? AppColors.forest : AppColors.surface,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(
+            color: active ? AppColors.forest : AppColors.lineSoft,
+            width: 1,
+          ),
+        ),
+        child: Text(
+          pace.label,
+          style: AppText.label.copyWith(
+            color: active ? AppColors.snow : AppColors.inkSub,
+            height: 1.2,
           ),
         ),
       ),

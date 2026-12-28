@@ -12,11 +12,12 @@ class HikeMilestone {
   final int elapsedMinutes;
 }
 
-/// 按保守耗时估算（3 km/h 平路 + 每 300 m 爬升 1 小时）沿轨迹每 [stepMeters] 生成里程碑，
+/// 按保守耗时估算（[speedKmh] 平路 + 每 300 m 爬升 1 小时）沿轨迹每 [stepMeters] 生成里程碑，
 /// 最后一项恒为终点。无有效长度或有高程可算时返回空列表。
 List<HikeMilestone> hikeMilestones(
   List<TrackPoint> points, {
   double stepMeters = 1000,
+  double speedKmh = defaultHikeSpeedKmh,
 }) {
   if (points.length < 2 || stepMeters <= 0) return const [];
   final cum = cumulativeDistances(points);
@@ -62,12 +63,16 @@ List<HikeMilestone> hikeMilestones(
   for (var d = stepMeters; d < total - stepMeters * 0.5; d += stepMeters) {
     out.add(HikeMilestone(
       distanceMeters: d,
-      elapsedMinutes: conservativeMinutes(d, ascentAt(d)),
+      elapsedMinutes: conservativeMinutes(
+        d,
+        ascentAt(d),
+        speedKmh: speedKmh,
+      ),
     ));
   }
   out.add(HikeMilestone(
     distanceMeters: total,
-    elapsedMinutes: conservativeMinutes(total, asc.last),
+    elapsedMinutes: conservativeMinutes(total, asc.last, speedKmh: speedKmh),
   ));
   return out;
 }

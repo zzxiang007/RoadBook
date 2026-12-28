@@ -73,4 +73,51 @@ void main() {
     final got = await DetailCache.read('/track/t-seq.htm');
     expect(got!.title, '轨迹seqLast');
   });
+
+  test('清空全部缓存不影响本地导入轨迹与统计', () async {
+    await DetailCache.saveAndWait('/track/t-online.htm', _detail('online'));
+    await DetailCache.saveAndWait('local://abc', _detail('local'));
+
+    final cacheDir = Directory('${root.path}${Platform.pathSeparator}track_cache');
+    final localDir = Directory('${root.path}${Platform.pathSeparator}local_tracks');
+    expect(cacheDir.existsSync(), isTrue);
+    expect(localDir.existsSync(), isTrue);
+    final stats = await DetailCache.stats();
+    expect(stats.count, 1);
+
+    await DetailCache.clear();
+    expect(DetailCache.isCached('/track/t-online.htm'), isFalse);
+    expect(await DetailCache.read('/track/t-online.htm'), isNull);
+    expect(DetailCache.isCached('local://abc'), isTrue);
+    expect((await DetailCache.read('local://abc'))?.title, '轨迹local');
+
+    DetailCache.resetForTest();
+    expect(await DetailCache.read('local://abc'), isNotNull);
+    expect(await DetailCache.read('/track/t-online.htm'), isNull);
+    expect(await DetailCache.allCachedHrefs(), contains('local://abc'));
+  });
+
+  test('旧版 track_cache 里的本地导入轨迹启动时迁移到独立目录', () async {
+    final cacheDir = Directory('${root.path}${Platform.pathSeparator}track_cache');
+    cacheDir.createSync(recursive: true);
+    final legacy = File(
+      '${cacheDir.path}${Platform.pathSeparator}'
+      '${Uri.encodeComponent('local://legacy')}.json',
+    );
+    await legacy.writeAsString(encodeTrackDetailCache(_detail('legacy')));
+
+    DetailCache.resetForTest();
+    final hrefs = await DetailCache.allCachedHrefs();
+    expect(hrefs, contains('local://legacy'));
+    expect(legacy.existsSync(), isFalse);
+    expect(
+      File(
+        '${root.path}${Platform.pathSeparator}local_tracks${Platform.pathSeparator}'
+        '${Uri.encodeComponent('local://legacy')}.json',
+      ).existsSync(),
+      isTrue,
+    );
+    await DetailCache.clear();
+    expect((await DetailCache.read('local://legacy'))?.title, '轨迹legacy');
+  });
 }

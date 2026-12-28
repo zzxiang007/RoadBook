@@ -9,10 +9,14 @@ import '../models/track_models.dart';
 import '../services/detail_cache.dart';
 import '../services/engine_scope.dart';
 import '../services/map_tile_cache.dart';
+import '../services/pace_settings.dart';
 import '../theme.dart';
 import '../utils/formatters.dart';
 import '../utils/geo.dart';
+import '../utils/track_compare.dart';
+import '../utils/track_preview.dart';
 import '../widgets/outdoor_icons.dart';
+import '../widgets/track_route_preview.dart';
 import '../widgets/ui_kit.dart';
 
 /// 收藏里两条轨迹的并列对比：地图叠线 + 海拔剖面同框 + 关键数据对照。
@@ -113,6 +117,13 @@ class _TrackComparePageState extends State<TrackComparePage> {
     final profB = _buildProfile(b);
     final statsA = _CompareStats.of(a);
     final statsB = _CompareStats.of(b);
+    final verdict = buildTrackCompareVerdict(
+      a,
+      b,
+      nameA: nameA,
+      nameB: nameB,
+      speedKmh: PaceSettings.speedKmh,
+    );
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(
@@ -127,6 +138,8 @@ class _TrackComparePageState extends State<TrackComparePage> {
       children: [
         _mapCard(a, b, nameA, nameB),
         const SizedBox(height: 12),
+        _verdictCard(verdict),
+        const SizedBox(height: 12),
         _statsCard(statsA, statsB, nameA, nameB),
         const SizedBox(height: 12),
         _profileCard(profA, profB),
@@ -140,6 +153,25 @@ class _TrackComparePageState extends State<TrackComparePage> {
     return '${t.substring(0, 11)}…';
   }
 
+  Widget _verdictCard(TrackCompareVerdict verdict) {
+    return SectionCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(verdict.headline, style: AppText.headline),
+          if (verdict.points.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              verdict.points.join(' · '),
+              style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   // ---------------------------------------------------------------- 地图叠加
 
   Widget _mapCard(
@@ -148,6 +180,9 @@ class _TrackComparePageState extends State<TrackComparePage> {
     String nameA,
     String nameB,
   ) {
+    if (compareNeedsSplitMap(a, b)) {
+      return _splitMapCard(a, b, nameA, nameB);
+    }
     final ptsA = _decimate(a.flatPoints);
     final ptsB = _decimate(b.flatPoints);
     final latLngsA = [for (final p in ptsA) LatLng(p.lat, p.lng)];
@@ -209,7 +244,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
                 child: Align(
                   alignment: Alignment.topLeft,
                   child: GlassSurface(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(AppRadius.control),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 6,
@@ -230,6 +265,115 @@ class _TrackComparePageState extends State<TrackComparePage> {
           ),
         ),
       ),
+    );
+  }
+
+  /// 跨地区两条路线不共用一张地图（否则会缩成全国小图），改为并排预览。
+  Widget _splitMapCard(
+    TrackDetail a,
+    TrackDetail b,
+    String nameA,
+    String nameB,
+  ) {
+    return SectionCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text('路线预览', style: AppText.headline),
+              const Spacer(),
+              Text(
+                '相距较远，分开显示',
+                style: AppText.bodySmall.copyWith(
+                  color: AppColors.inkTertiary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _splitRouteColumn(
+                  'A',
+                  nameA,
+                  AppColors.forest,
+                  a.segments,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _splitRouteColumn(
+                  'B',
+                  nameB,
+                  AppColors.gradeAdvanced,
+                  b.segments,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _splitRouteColumn(
+    String tag,
+    String name,
+    Color color,
+    List<List<TrackPoint>> segments,
+  ) {
+    final preview = buildTrackPreview(segments, aspectRatio: 1.35);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: 132,
+          decoration: BoxDecoration(
+            color: AppColors.surfaceAlt,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: preview == null
+              ? Center(
+                  child: Text(
+                    '暂无轨迹预览',
+                    style: AppText.bodySmall.copyWith(
+                      color: AppColors.inkTertiary,
+                    ),
+                  ),
+                )
+              : LayoutBuilder(
+                  builder: (_, c) => TrackRoutePreview(
+                    preview: preview,
+                    width: c.maxWidth,
+                    height: 132,
+                  ),
+                ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                '$tag  $name',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.label.copyWith(color: AppColors.ink),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -475,10 +619,7 @@ class _CompareStats {
     final minE = m?.minEle ?? d.minEle;
     final maxEle = maxE != null ? '${maxE.round()} m' : '--';
     final minEle = minE != null ? '${minE.round()} m' : '--';
-    final durName = m?.durationName?.trim() ?? '';
-    final duration = durName.isNotEmpty
-        ? durName
-        : (d.duration != null ? formatDuration(d.duration) : '--');
+    final duration = formatTrackDuration(d);
     // 与详情页强度标签同口径：优先站点难度，缺失时按距离与爬升推导
     final nativeDiff = m?.difficultyName?.trim() ?? '';
     final distM = m?.distanceMeters ?? d.distanceMeters;

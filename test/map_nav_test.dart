@@ -24,9 +24,9 @@ void main() {
     expect(isFixStale(now.subtract(const Duration(minutes: 11)), now), isTrue);
   });
 
-  test('跟随状态：进入轨迹放大，离开轨迹回全景', () {
+  test('跟随状态：进入轨迹放大，离开轨迹保持近景跟走', () {
     expect(nextFollowAction(wasInTrack: false, nowOnTrack: true), FollowAction.zoomToMe);
-    expect(nextFollowAction(wasInTrack: true, nowOnTrack: false), FollowAction.fitOverview);
+    expect(nextFollowAction(wasInTrack: true, nowOnTrack: false), FollowAction.keep);
     expect(nextFollowAction(wasInTrack: true, nowOnTrack: true), FollowAction.keep);
     expect(nextFollowAction(wasInTrack: false, nowOnTrack: false), FollowAction.keep);
   });

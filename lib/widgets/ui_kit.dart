@@ -621,6 +621,7 @@ class AppLoadMoreFooter extends StatelessWidget {
     this.errorMessage,
     this.canRetry = true,
     this.showDone = true,
+    this.doneText,
     required this.onLoadMore,
     required this.onRetry,
   });
@@ -630,6 +631,7 @@ class AppLoadMoreFooter extends StatelessWidget {
   final String? errorMessage;
   final bool canRetry;
   final bool showDone;
+  final String? doneText;
   final VoidCallback onLoadMore;
   final VoidCallback onRetry;
 
@@ -675,7 +677,7 @@ class AppLoadMoreFooter extends StatelessWidget {
     } else if (!hasMore) {
       content = showDone
           ? Text(
-              '没有更多了',
+              doneText ?? '没有更多了',
               style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
             )
           : const SizedBox.shrink();

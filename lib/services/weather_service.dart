@@ -241,7 +241,7 @@ class WeatherService {
   static final WeatherService instance = WeatherService._();
   WeatherService._();
 
-  static const String _cachePrefix = 'rb.weather.v2.';
+  static const String _cachePrefix = 'rb.weather.v3.';
   static const String _geoPrefix = 'rb.geo.v1.';
   static const Duration _maxAge = Duration(hours: 6);
   static const Duration _geoMaxAge = Duration(days: 30);
@@ -355,6 +355,7 @@ class WeatherService {
         'hourly':
             'weather_code,temperature_2m,precipitation_probability,wind_speed_10m',
         'timezone': 'Asia/Shanghai',
+        'wind_speed_unit': 'ms',
         'forecast_days': '7',
       });
       final resp = await http.get(uri).timeout(const Duration(seconds: 6));

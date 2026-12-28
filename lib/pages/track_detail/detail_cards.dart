@@ -487,6 +487,13 @@ class _WeatherCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final show = days.take(7).toList();
+    DayWeather? windy;
+    for (final d in show) {
+      if (d.windMax >= 8) {
+        windy = d;
+        break;
+      }
+    }
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
@@ -522,6 +529,27 @@ class _WeatherCard extends StatelessWidget {
               ],
             ],
           ),
+          if (windy != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Icon(
+                  AppIcons.wind,
+                  size: 15,
+                  color: AppColors.inkSub,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    '${windy.weekday} 风力较大 · ${windy.windMax.round()} m/s',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 9),
           Text(
             '更新于 ${formatShortDateTime(updatedAt)}',
@@ -717,6 +745,21 @@ class _KeyFactsCard extends StatelessWidget {
     return m == 0 ? '$h时' : '$h时$m分';
   }
 
+  static String _compactDurationOf(TrackDetail detail) {
+    final seconds = detail.meta?.durationSeconds;
+    if (seconds != null && seconds > 0) {
+      return _compactDuration(Duration(seconds: seconds));
+    }
+    final name = detail.meta?.durationName?.trim();
+    if (name != null && name.isNotEmpty) {
+      return name
+          .replaceAll(' ', '')
+          .replaceAll('小时', '时')
+          .replaceAll('分钟', '分');
+    }
+    return _compactDuration(detail.duration);
+  }
+
   @override
   Widget build(BuildContext context) {
     String? recordDate = (meta?.recordDate ?? '').trim();
@@ -770,7 +813,7 @@ class _KeyFactsCard extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      '爬升 ${(meta?.climbMeters ?? detail.ascentMeters).round()} m · 最高 $maxEle · ${formatDuration(detail.duration)}'
+                      '爬升 ${(meta?.climbMeters ?? detail.ascentMeters).round()} m · 最高 $maxEle · ${formatTrackDuration(detail)}'
                       '${grade == null ? '' : ' · ${grade.label} ${grade.value}'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -806,13 +849,7 @@ class _KeyFactsCard extends StatelessWidget {
       ),
       (
         '用时',
-        detail.duration == null
-            ? Text(_compactDuration(detail.duration), style: _factValueStyle)
-            : CountUpText(
-                value: detail.duration!.inSeconds.toDouble(),
-                format: (v) => _compactDuration(Duration(seconds: v.round())),
-                style: _factValueStyle,
-              ),
+        Text(_compactDurationOf(detail), style: _factValueStyle),
       ),
       if (grade != null)
         (grade.label, Text(grade.value, style: _factValueStyle)),
@@ -1080,6 +1117,8 @@ class _TrackInfoCardState extends State<_TrackInfoCard> {
         ('已走过', '${formatCount(m.completedCount)} 人'),
     ];
     final needToggle = desc.length > 140;
+    final nowMonth = DateTime.now().month;
+    final offSeason = suitableMonthsContain(m.suitableMonth, nowMonth) == false;
 
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 15),
@@ -1087,6 +1126,15 @@ class _TrackInfoCardState extends State<_TrackInfoCard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(hasRouteInfo ? '线路信息' : '轨迹说明', style: AppText.headline),
+          if (offSeason) ...[
+            const SizedBox(height: 10),
+            AppStateNotice(
+              icon: AppIcons.warning,
+              title: '当前 $nowMonth 月不在适宜月份',
+              message: '出发前留意天气与路况',
+              tone: AppStateTone.warning,
+            ),
+          ],
           if (tags.isNotEmpty) ...[
             const SizedBox(height: 10),
             Wrap(
@@ -1435,11 +1483,11 @@ class _MarkerPhoto extends StatelessWidget {
   }
 }
 
-/// 日落倒推：选一个出发时刻，按保守速度估算沿线路各公里到达时间与天黑前余量。
+/// 日落倒推：任选日期与出发时刻，先给最晚出发时间，再估算到终点时间、沿途公里时刻与日落余量。
 class _SunsetPlanCard extends StatefulWidget {
   const _SunsetPlanCard({required this.points});
 
-  /// 当前方向（正向 / 反向）的点序，起点用于取日落坐标。
+  /// 当前方向（正向 / 反向）的点序；终点坐标用于取日落。
   final List<TrackPoint> points;
 
   @override
@@ -1447,43 +1495,178 @@ class _SunsetPlanCard extends StatefulWidget {
 }
 
 class _SunsetPlanCardState extends State<_SunsetPlanCard> {
-  static const List<int> _departHours = [6, 7, 8, 9, 10];
+  static const int _safetyMarginMinutes = 30;
+  static const int _maxPlanDays = 30;
 
-  int _departHour = 8;
+  late DateTime _selectedDate;
+  late int _departMinutes;
   List<HikeMilestone>? _milestones;
   ({DateTime sunrise, DateTime sunset})? _sun;
-  List<TrackPoint>? _computedFor;
+  List<TrackPoint>? _computedPoints;
+  DateTime? _computedDate;
+  double? _computedSpeed;
 
-  void _ensureComputed() {
-    if (identical(_computedFor, widget.points)) return;
-    _computedFor = widget.points;
-    _milestones = hikeMilestones(widget.points);
-    _sun = widget.points.isEmpty
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    _selectedDate = today;
+    _departMinutes = _initialDepartMinutes(now);
+    // 今天剩下的时间已不够在日落前走完时，默认改为明天 08:00 出发
+    final end = widget.points.isEmpty ? null : widget.points.last;
+    final sun = end == null
         ? null
-        : sunTimes(
-            day: DateTime.now(),
-            lat: widget.points.first.lat,
-            lng: widget.points.first.lng,
-          );
+        : sunTimes(day: today, lat: end.lat, lng: end.lng);
+    final milestones = hikeMilestones(
+      widget.points,
+      speedKmh: PaceSettings.speedKmh,
+    );
+    if (sun != null && milestones.isNotEmpty) {
+      final latest = sun.sunset.subtract(
+        Duration(
+          minutes: _safetyMarginMinutes + milestones.last.elapsedMinutes,
+        ),
+      );
+      if (now.isAfter(latest)) {
+        _selectedDate = today.add(const Duration(days: 1));
+        _departMinutes = 8 * 60;
+      }
+    }
+    PaceSettings.pace.addListener(_onPaceChanged);
+  }
+
+  @override
+  void dispose() {
+    PaceSettings.pace.removeListener(_onPaceChanged);
+    super.dispose();
+  }
+
+  void _onPaceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  static int _initialDepartMinutes(DateTime now) {
+    const defaultDepart = 8 * 60;
+    final current = now.hour * 60 + now.minute;
+    if (current < defaultDepart) return defaultDepart;
+    final rounded = ((current + 15 + 4) ~/ 5) * 5;
+    return rounded > 23 * 60 + 55 ? 23 * 60 + 55 : rounded;
+  }
+
+  void _ensureComputed(DateTime today) {
+    if (_selectedDate.isBefore(today)) _selectedDate = today;
+    final speed = PaceSettings.speedKmh;
+    if (identical(_computedPoints, widget.points) &&
+        _computedDate == _selectedDate &&
+        _computedSpeed == speed) {
+      return;
+    }
+    _computedPoints = widget.points;
+    _computedDate = _selectedDate;
+    _computedSpeed = speed;
+    _milestones = hikeMilestones(widget.points, speedKmh: speed);
+    final end = widget.points.isEmpty ? null : widget.points.last;
+    _sun = end == null
+        ? null
+        : sunTimes(day: _selectedDate, lat: end.lat, lng: end.lng);
   }
 
   static String _hm(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
 
+  String _dateLabel(DateTime date, DateTime today) {
+    final days = date.difference(today).inDays;
+    final md = '${two(date.month)}-${two(date.day)}';
+    if (days == 0) return '今天 $md';
+    if (days == 1) return '明天 $md';
+    return md;
+  }
+
+  String _marginText(Duration diff) {
+    if (diff.isNegative) {
+      final late = diff.abs();
+      return late.inMinutes < 1
+          ? '晚于日落不足 1 分钟'
+          : '晚于日落 ${formatDuration(Duration(minutes: late.inMinutes))}';
+    }
+    if (diff < const Duration(minutes: _safetyMarginMinutes)) {
+      final left = diff.inMinutes;
+      return left < 1
+          ? '到达即日落'
+          : '距日落仅 ${formatDuration(Duration(minutes: left))}';
+    }
+    return '日落前 ${formatDuration(Duration(minutes: diff.inMinutes))}';
+  }
+
+  Future<void> _pickDate(DateTime today) async {
+    var temp = _selectedDate;
+    final picked = await showCupertinoModalPopup<DateTime>(
+      context: context,
+      builder: (ctx) => _PlanPickerSheet(
+        title: '选择出发日期',
+        onCancel: () => Navigator.of(ctx).pop(),
+        onDone: () => Navigator.of(ctx).pop(temp),
+        child: CupertinoDatePicker(
+          mode: CupertinoDatePickerMode.date,
+          initialDateTime: temp,
+          minimumDate: today,
+          maximumDate: today.add(const Duration(days: _maxPlanDays)),
+          onDateTimeChanged: (d) => temp = DateTime(d.year, d.month, d.day),
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      AppHaptics.selection();
+      setState(() => _selectedDate = picked);
+    }
+  }
+
+  Future<void> _pickTime() async {
+    var temp = _departMinutes;
+    final picked = await showCupertinoModalPopup<int>(
+      context: context,
+      builder: (ctx) => _PlanPickerSheet(
+        title: '选择出发时刻',
+        onCancel: () => Navigator.of(ctx).pop(),
+        onDone: () => Navigator.of(ctx).pop(temp),
+        child: CupertinoDatePicker(
+          mode: CupertinoDatePickerMode.time,
+          use24hFormat: true,
+          minuteInterval: 5,
+          initialDateTime: DateTime(2000, 1, 1, temp ~/ 60, temp % 60),
+          onDateTimeChanged: (t) => temp = t.hour * 60 + t.minute,
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      AppHaptics.selection();
+      setState(() => _departMinutes = picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    _ensureComputed();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    _ensureComputed(today);
     final milestones = _milestones ?? const <HikeMilestone>[];
     if (widget.points.length < 2 || milestones.isEmpty) {
       return const SizedBox.shrink();
     }
-    final now = DateTime.now();
-    final departure = DateTime(now.year, now.month, now.day, _departHour);
+    final departure = _selectedDate.add(Duration(minutes: _departMinutes));
     final total = milestones.last;
     final arrival = departure.add(Duration(minutes: total.elapsedMinutes));
     final sunset = _sun?.sunset;
-    final marginMin =
-        sunset == null ? null : sunset.difference(arrival).inMinutes;
-    final isNight = marginMin != null && marginMin < 0;
+    final latest = sunset?.subtract(
+      Duration(minutes: _safetyMarginMinutes + total.elapsedMinutes),
+    );
+    final noWindow = latest != null && latest.isBefore(_selectedDate);
+    final latestPast =
+        latest != null && _selectedDate == today && !latest.isAfter(now);
+    final margin = sunset?.difference(arrival);
+    final unsafe =
+        margin != null && margin < const Duration(minutes: _safetyMarginMinutes);
+    final arrivalLine = '${_hm(departure)} 出发 · ${_hm(arrival)} 到达';
 
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -1497,89 +1680,112 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
                 Text('日落倒推', style: AppText.headline),
                 const Spacer(),
                 Text(
-                  sunset == null ? '今日暂无日落数据' : '今日日落 ${_hm(sunset)}',
+                  sunset == null ? '该日暂无日落' : '日落 ${_hm(sunset)}',
                   style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 4),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Text(
-              '按 3 km/h 平路 + 每 300 m 爬升 1 小时的保守速度估算',
-              style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
-            ),
-          ),
           const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Row(
-              children: [
-                Text(
-                  '出发',
-                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+          Row(
+            children: [
+              Expanded(
+                flex: 5,
+                child: _PlanPickerPill(
+                  label: _dateLabel(_selectedDate, today),
+                  semanticLabel: '选择出发日期',
+                  onTap: () => _pickDate(today),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final h in _departHours) ...[
-                          _hourChip(h),
-                          const SizedBox(width: 6),
-                        ],
-                      ],
-                    ),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 4,
+                child: _PlanPickerPill(
+                  label: '${_hm(departure)} 出发',
+                  semanticLabel: '选择出发时刻',
+                  onTap: _pickTime,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 2),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${_hm(departure)} 出发 → 约 ${_hm(arrival)} 到终点',
-                  style: AppText.body.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
+                if (sunset != null) ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          noWindow
+                              ? '日落前无法走完'
+                              : '最晚 ${_hm(latest!)} 出发',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.metric.copyWith(
+                            color: noWindow || latestPast
+                                ? AppColors.offRoute
+                                : AppColors.ink,
+                          ),
+                        ),
+                      ),
+                      if (latestPast) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          '今天已过',
+                          style: AppText.bodySmall.copyWith(
+                            color: AppColors.offRoute,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                ),
-                const SizedBox(height: 3),
+                  const SizedBox(height: 4),
+                ],
                 Text(
-                  marginMin == null
-                      ? '当天为极昼或极夜，不作天黑判断'
-                      : isNight
-                          ? '比日落晚 ${formatDuration(Duration(minutes: -marginMin))}到终点，会走夜路'
-                          : '比日落早 ${formatDuration(Duration(minutes: marginMin))}到终点，不用走夜路',
-                  style: AppText.label.copyWith(
-                    color: isNight ? AppColors.offRoute : AppColors.inkSub,
-                    height: 1.35,
+                  margin == null
+                      ? arrivalLine
+                      : '$arrivalLine · ${_marginText(margin)}',
+                  style: AppText.bodySmall.copyWith(
+                    color: unsafe ? AppColors.offRoute : AppColors.inkSub,
+                    fontWeight: unsafe ? FontWeight.w500 : FontWeight.w400,
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (var i = 0; i < milestones.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 6),
-                  _milestoneChip(
-                    milestones[i],
-                    departure,
-                    sunset,
-                    isEnd: i == milestones.length - 1,
-                  ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < milestones.length; i++) ...[
+                    if (i > 0) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        '·',
+                        style: AppText.bodySmall.copyWith(
+                          color: AppColors.mossSoft,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    _milestoneText(
+                      milestones[i],
+                      departure,
+                      sunset,
+                      isEnd: i == milestones.length - 1,
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ],
@@ -1587,34 +1793,7 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
     );
   }
 
-  Widget _hourChip(int hour) {
-    final active = hour == _departHour;
-    return AppPressable(
-      onTap: () {
-        if (active) return;
-        AppHaptics.selection();
-        setState(() => _departHour = hour);
-      },
-      borderRadius: BorderRadius.circular(8),
-      semanticLabel: '${two(hour)}:00 出发',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: active ? AppColors.forest : AppColors.surfaceAlt,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          '${two(hour)}:00',
-          style: AppText.bodySmall.copyWith(
-            color: active ? AppColors.snow : AppColors.inkSub,
-            fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _milestoneChip(
+  Widget _milestoneText(
     HikeMilestone m,
     DateTime departure,
     DateTime? sunset, {
@@ -1626,20 +1805,145 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
     final distLabel = isEnd
         ? '终点'
         : (km == km.roundToDouble()
-            ? '${km.round()} km'
-            : '${km.toStringAsFixed(1)} km');
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: late ? AppColors.offRouteSoft : AppColors.surfaceAlt,
-        borderRadius: BorderRadius.circular(8),
+              ? '${km.round()} km'
+              : '${km.toStringAsFixed(1)} km');
+    return Text(
+      '$distLabel ${_hm(arrive)}',
+      style: AppText.bodySmall.copyWith(
+        color: late
+            ? AppColors.offRoute
+            : (isEnd ? AppColors.ink : AppColors.inkSub),
+        fontWeight: isEnd ? FontWeight.w700 : FontWeight.w400,
       ),
-      child: Text(
-        '$distLabel ${_hm(arrive)}',
-        style: AppText.bodySmall.copyWith(
-          color: late ? AppColors.offRoute : AppColors.inkSub,
-          fontWeight: isEnd ? FontWeight.w700 : FontWeight.w400,
+    );
+  }
+}
+
+class _PlanPickerPill extends StatelessWidget {
+  const _PlanPickerPill({
+    required this.label,
+    required this.semanticLabel,
+    required this.onTap,
+  });
+
+  final String label;
+  final String semanticLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      pressedScale: 0.96,
+      semanticLabel: semanticLabel,
+      child: Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(color: AppColors.lineSoft, width: 1),
         ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.label.copyWith(
+                  color: AppColors.inkSub,
+                  height: 1.2,
+                ),
+              ),
+            ),
+            const SizedBox(width: 2),
+            const Icon(
+              AppIcons.expandMore,
+              size: 16,
+              color: AppColors.inkSub,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PlanPickerSheet extends StatelessWidget {
+  const _PlanPickerSheet({
+    required this.title,
+    required this.child,
+    required this.onCancel,
+    required this.onDone,
+  });
+
+  final String title;
+  final Widget child;
+  final VoidCallback onCancel;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    return Container(
+      height: 316 + bottom,
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.card)),
+      ),
+      padding: EdgeInsets.only(bottom: bottom),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+            child: Row(
+              children: [
+                AppPressable(
+                  onTap: onCancel,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    child: Text(
+                      '取消',
+                      style: AppText.label.copyWith(color: AppColors.inkSub),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: AppText.headline,
+                  ),
+                ),
+                AppPressable(
+                  onTap: onDone,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    child: Text(
+                      '完成',
+                      style: AppText.label.copyWith(
+                        color: AppColors.forest,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: child),
+        ],
       ),
     );
   }

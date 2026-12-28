@@ -323,10 +323,19 @@ double retreatAscentMeters(List<TrackPoint> points, double fromDistance) {
   return arr[i - 1] + (arr[i] - arr[i - 1]) * t;
 }
 
-/// 保守耗时估算（分钟）：按 3 km/h 平路 + 每 300 m 爬升 1 小时。
-int conservativeMinutes(double distanceMeters, double ascentMeters) {
+/// 默认保守步行速度（km/h）；爬升附加耗时固定为每 300 m 加 1 小时。
+const double defaultHikeSpeedKmh = 3.0;
+
+/// 保守耗时估算（分钟）：按 [speedKmh] 平路 + 每 300 m 爬升 1 小时。
+int conservativeMinutes(
+  double distanceMeters,
+  double ascentMeters, {
+  double speedKmh = defaultHikeSpeedKmh,
+}) {
   if (distanceMeters <= 0 && ascentMeters <= 0) return 0;
-  final minutes = (distanceMeters / 1000.0) / 3.0 * 60.0 + ascentMeters / 300.0 * 60.0;
+  final speed = speedKmh > 0 ? speedKmh : defaultHikeSpeedKmh;
+  final minutes =
+      (distanceMeters / 1000.0) / speed * 60.0 + ascentMeters / 300.0 * 60.0;
   return math.max(1, minutes.ceil());
 }
 

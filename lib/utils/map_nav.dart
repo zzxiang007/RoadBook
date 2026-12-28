@@ -223,15 +223,14 @@ double offTrackThresholdMeters(double? accuracy) =>
     ((accuracy ?? 5.0) * 3).clamp(30.0, 120.0).toDouble();
 
 /// 轨迹展示模式切换动作。
-enum FollowAction { keep, zoomToMe, fitOverview }
+enum FollowAction { keep, zoomToMe }
 
-/// 进入/离开轨迹时地图应执行的视图动作。
+/// 进入轨迹时放大跟随；偏离时保持近景继续跟随，由用户主动点「回轨迹 / 适应轨迹」调整视野。
 FollowAction nextFollowAction({
   required bool wasInTrack,
   required bool nowOnTrack,
 }) {
   if (!wasInTrack && nowOnTrack) return FollowAction.zoomToMe;
-  if (wasInTrack && !nowOnTrack) return FollowAction.fitOverview;
   return FollowAction.keep;
 }
 

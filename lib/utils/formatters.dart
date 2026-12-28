@@ -1,3 +1,5 @@
+import '../models/track_models.dart';
+
 /// 展示用的格式化工具。
 String formatKm(double km) {
   if (km >= 100) return '${km.toStringAsFixed(0)} km';
@@ -21,6 +23,17 @@ String formatDuration(Duration? d) {
   final h = minutes ~/ 60;
   final m = minutes % 60;
   return m == 0 ? '$h 小时' : '$h 小时 $m 分';
+}
+
+/// 统一用时口径：原生时长优先，缺失时用轨迹点起止时间兜底。
+String formatTrackDuration(TrackDetail detail) {
+  final name = detail.meta?.durationName?.trim();
+  if (name != null && name.isNotEmpty) return name;
+  final seconds = detail.meta?.durationSeconds;
+  if (seconds != null && seconds > 0) {
+    return formatDuration(Duration(seconds: seconds));
+  }
+  return formatDuration(detail.duration);
 }
 
 String two(int n) => n.toString().padLeft(2, '0');
