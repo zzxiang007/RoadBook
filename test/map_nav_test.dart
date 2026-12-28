@@ -437,6 +437,49 @@ void main() {
         isTrue,
       );
     });
+
+    test('回归：缓存旧点先上图时不提前结束定位中，避免停在不刷新状态', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      final now = DateTime.now();
+      final cachedOld = now.subtract(const Duration(minutes: 5));
+
+      expect(a.settleOnFix(g, fixAt: cachedOld, now: now), isFalse);
+      expect(a.locating, isTrue);
+      expect(a.error, isNull);
+
+      // 随后到达的新鲜定位才结束定位尝试
+      expect(a.settleOnFix(g, fixAt: now, now: now), isTrue);
+      expect(a.locating, isFalse);
+      expect(a.error, isNull);
+    });
+
+    test('回归：旧 generation 的缓存点/新鲜点都不能结算新尝试', () {
+      final a = LocationAttempt();
+      final g1 = a.start(silent: false)!;
+      a.watchFailed(g1, '旧错误');
+      final g2 = a.start(silent: false)!;
+      final now = DateTime.now();
+
+      expect(a.settleOnFix(g1, fixAt: now, now: now), isFalse);
+      expect(a.locating, isTrue);
+      expect(a.error, isNull);
+    });
+
+    test('回归：已有错误时过期缓存点不清错，新鲜点才恢复', () {
+      final a = LocationAttempt();
+      final g = a.start(silent: false)!;
+      a.watchFailed(g, '定位中断');
+      final now = DateTime.now();
+      final cachedOld = now.subtract(const Duration(minutes: 5));
+
+      expect(a.settleOnFix(g, fixAt: cachedOld, now: now), isFalse);
+      expect(a.error, '定位中断');
+
+      expect(a.settleOnFix(g, fixAt: now, now: now), isTrue);
+      expect(a.error, isNull);
+      expect(a.locating, isFalse);
+    });
   });
 
   group('顶部状态条：每个状态都有明确标签与说明', () {

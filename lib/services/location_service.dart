@@ -1,7 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
+    show
+        TargetPlatform,
+        defaultTargetPlatform,
+        kIsWeb,
+        visibleForTesting;
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -38,6 +43,126 @@ class LocationFailure {
   final String message;
 }
 
+/// 定位数据源。Android 走原生混合定位通道，其余平台走 geolocator。
+abstract class LocationTransport {
+  Stream<MyLocation> watch({
+    int distanceFilter = 0,
+    Duration interval = const Duration(seconds: 1),
+  });
+
+  Future<MyLocation?> lastKnown();
+
+  Future<MyLocation?> current({Duration timeLimit = const Duration(seconds: 6)});
+}
+
+/// Android 原生混合定位通道：共享一条平台定位流（多页面同时监听不会互相覆盖），
+/// 首帧先回显进程/系统缓存位置，再同时接收 GPS、网络、被动定位。
+class NativeLocationTransport implements LocationTransport {
+  NativeLocationTransport({
+    EventChannel events = const EventChannel('roadbook/location_stream'),
+    MethodChannel methods = const MethodChannel('roadbook/location'),
+  })  : _events = events,
+        _methods = methods;
+
+  static final NativeLocationTransport shared = NativeLocationTransport();
+
+  final EventChannel _events;
+  final MethodChannel _methods;
+  StreamController<MyLocation>? _controller;
+  StreamSubscription<dynamic>? _platformSub;
+  int _distanceFilter = 0;
+  Duration _interval = const Duration(seconds: 1);
+
+  @override
+  Stream<MyLocation> watch({
+    int distanceFilter = 0,
+    Duration interval = const Duration(seconds: 1),
+  }) {
+    _distanceFilter = distanceFilter;
+    _interval = interval;
+    final existing = _controller;
+    if (existing != null && !existing.isClosed) return existing.stream;
+    final controller = StreamController<MyLocation>.broadcast(
+      onListen: _subscribe,
+      onCancel: _unsubscribe,
+    );
+    _controller = controller;
+    return controller.stream;
+  }
+
+  void _subscribe() {
+    if (_platformSub != null) return;
+    final args = <String, Object>{
+      'distanceFilter': _distanceFilter,
+      'intervalMs': _interval.inMilliseconds,
+    };
+    _platformSub = _events
+        .receiveBroadcastStream(args)
+        .listen(
+          (event) {
+            final loc = parseLocation(event);
+            if (loc != null) _controller?.add(loc);
+          },
+          onError: (Object error, StackTrace stack) {
+            _controller?.addError(error, stack);
+          },
+          cancelOnError: false,
+        );
+  }
+
+  Future<void> _unsubscribe() async {
+    final sub = _platformSub;
+    _platformSub = null;
+    await sub?.cancel();
+  }
+
+  @override
+  Future<MyLocation?> lastKnown() async {
+    final raw = await _methods.invokeMethod<Object?>('getLastKnownLocation');
+    return parseLocation(raw);
+  }
+
+  @override
+  Future<MyLocation?> current({
+    Duration timeLimit = const Duration(seconds: 6),
+  }) async {
+    final raw = await _methods.invokeMethod<Object?>('getCurrentLocation', {
+      'timeLimitMs': timeLimit.inMilliseconds,
+    });
+    return parseLocation(raw);
+  }
+
+  /// 解析原生/测试传入的位置 map；缺少有效经纬度时返回 null。
+  static MyLocation? parseLocation(Object? raw) {
+    if (raw is! Map) return null;
+    final lat = (raw['latitude'] as num?)?.toDouble();
+    final lng = (raw['longitude'] as num?)?.toDouble();
+    if (lat == null || lng == null || !lat.isFinite || !lng.isFinite) {
+      return null;
+    }
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    final accuracy = (raw['accuracy'] as num?)?.toDouble();
+    final speed = (raw['speed'] as num?)?.toDouble();
+    final rawHeading = (raw['heading'] as num?)?.toDouble();
+    final heading = rawHeading != null &&
+            rawHeading.isFinite &&
+            rawHeading >= 0 &&
+            rawHeading < 360 &&
+            (speed == null || speed >= 0.5)
+        ? rawHeading
+        : null;
+    final ts = (raw['timestamp'] as num?)?.toInt();
+    return MyLocation(
+      lat: lat,
+      lng: lng,
+      accuracy: accuracy,
+      heading: heading,
+      speed: speed,
+      timestamp: ts == null ? null : DateTime.fromMillisecondsSinceEpoch(ts),
+    );
+  }
+}
+
 /// 封装定位：一次性取当前位置 + 持续跟踪。
 ///
 /// 不保存、不记录定位历史，也不写入本地；仅在进程内存中保留最近一次定位，
@@ -47,11 +172,22 @@ class LocationService {
   LocationService({
     GeolocatorPlatform? platform,
     Duration lookupTimeout = const Duration(seconds: 2),
+    LocationTransport? transport,
   })  : _platform = platform ?? GeolocatorPlatform.instance,
-        _lookupTimeout = lookupTimeout;
+        _lookupTimeout = lookupTimeout,
+        _transport = transport ??
+            (platform == null &&
+                    !kIsWeb &&
+                    defaultTargetPlatform == TargetPlatform.android
+                ? NativeLocationTransport.shared
+                : null);
 
   final GeolocatorPlatform _platform;
   final Duration _lookupTimeout;
+  final LocationTransport? _transport;
+
+  /// 当前是否使用 Android 原生混合定位流（同时接 GPS/网络/缓存）。
+  bool get usesNativeStream => _transport != null;
 
   static MyLocation? _recent;
   static DateTime? _recentAt;
@@ -107,6 +243,38 @@ class LocationService {
     Duration timeLimit = const Duration(seconds: 12),
     bool askPermission = true,
   }) async {
+    final transport = _transport;
+    if (transport != null) {
+      try {
+        if (askPermission) {
+          final perm = await ensurePermission(ask: true);
+          if (!perm.ok) return (location: null, failure: perm.failure);
+        }
+        final loc = await transport
+            .current(timeLimit: timeLimit)
+            .timeout(timeLimit + const Duration(seconds: 1));
+        if (loc == null) {
+          return (
+            location: null,
+            failure: const LocationFailure('定位服务响应超时，请重试。'),
+          );
+        }
+        _remember(loc);
+        return (location: loc, failure: null);
+      } on TimeoutException {
+        return (
+          location: null,
+          failure: const LocationFailure('定位服务响应超时，请重试。'),
+        );
+      } on PlatformException catch (e) {
+        return (
+          location: null,
+          failure: LocationFailure(e.message ?? '定位失败，请重试。'),
+        );
+      } catch (e) {
+        return (location: null, failure: LocationFailure('定位失败：$e'));
+      }
+    }
     try {
       final serviceEnabled =
           await _withLookupTimeout(_platform.isLocationServiceEnabled());
@@ -141,6 +309,23 @@ class LocationService {
   Future<MyLocation?> lastKnown({
     Duration maxAge = const Duration(minutes: 30),
   }) async {
+    final recent = _recentWithin(maxAge);
+    if (recent != null) return recent;
+    final transport = _transport;
+    if (transport != null) {
+      try {
+        final pos = await _withLookupTimeout(transport.lastKnown());
+        if (pos == null) return null;
+        if (pos.timestamp != null &&
+            DateTime.now().difference(pos.timestamp!) > maxAge) {
+          return null;
+        }
+        _remember(pos);
+        return pos;
+      } catch (_) {
+        return null;
+      }
+    }
     try {
       if (!await _withLookupTimeout(_platform.isLocationServiceEnabled())) {
         return null;
@@ -150,8 +335,6 @@ class LocationService {
           permission != LocationPermission.whileInUse) {
         return null;
       }
-      final recent = _recentWithin(maxAge);
-      if (recent != null) return recent;
       final pos = await _withLookupTimeout(_platform.getLastKnownPosition());
       if (pos == null) return null;
       if (DateTime.now().difference(pos.timestamp) > maxAge) return null;
@@ -200,6 +383,32 @@ class LocationService {
       const maxAge = Duration(minutes: 10);
       final recent = _recentWithin(maxAge);
       if (recent != null) return recent;
+      final transport = _transport;
+      if (transport != null) {
+        MyLocation? pos;
+        try {
+          pos = await _withLookupTimeout(transport.lastKnown());
+        } catch (_) {
+          pos = null;
+        }
+        // 缓存位置超过 10 分钟视为过期，避免拿旧位置反查出错误城市
+        if (pos != null &&
+            pos.timestamp != null &&
+            DateTime.now().difference(pos.timestamp!) <= maxAge) {
+          _remember(pos);
+          return pos;
+        }
+        try {
+          final loc = await transport
+              .current(timeLimit: const Duration(seconds: 5))
+              .timeout(const Duration(seconds: 6));
+          if (loc != null) {
+            _remember(loc);
+            return loc;
+          }
+        } catch (_) {}
+        return null;
+      }
       Position? pos;
       try {
         pos = await _withLookupTimeout(_platform.getLastKnownPosition());
@@ -226,12 +435,21 @@ class LocationService {
   }
 
   /// 持续跟踪位置变化。调用方负责取消订阅。
-  /// [distanceFilter] 为最小上报位移（米），[interval] 为 Android 的主动上报间隔；
-  /// 徒步场景默认 5 m / 3 秒，静止时也能按时心跳，不会误报定位过期。
+  /// [distanceFilter] 为最小上报位移（米），[interval] 为主动上报间隔；
+  /// 徒步场景默认 0 m / 1 秒：进入页面和原地停留都持续回报，首点不因位移阈值被拖延。
   Stream<MyLocation> watch({
-    int distanceFilter = 3,
-    Duration interval = const Duration(seconds: 3),
+    int distanceFilter = 0,
+    Duration interval = const Duration(seconds: 1),
   }) {
+    final transport = _transport;
+    if (transport != null) {
+      return transport
+          .watch(distanceFilter: distanceFilter, interval: interval)
+          .map((loc) {
+        _remember(loc);
+        return loc;
+      });
+    }
     final LocationSettings settings;
     if (defaultTargetPlatform == TargetPlatform.android) {
       settings = AndroidSettings(

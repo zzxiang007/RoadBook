@@ -128,6 +128,7 @@ class _FullMapPageState extends State<_FullMapPage>
   String? get _locErr => _locAttempt.error;
   DateTime? _lastAutoRetry;
   Timer? _locatingTimeout;
+  Timer? _oneShotFallback;
   static const Duration _locateTimeout = Duration(seconds: 10);
   // 整条轨迹的 LatLng 与累计距离只算一次，高亮折线复用其中的坐标对象
   late final List<LatLng> _trackLatLngs = [
@@ -948,9 +949,11 @@ class _FullMapPageState extends State<_FullMapPage>
     return v.me != null && !isFixStale(v.fixAt, DateTime.now());
   }
 
-  void _cancelLocatingTimeout() {
+  void _cancelLocateTimers() {
     _locatingTimeout?.cancel();
     _locatingTimeout = null;
+    _oneShotFallback?.cancel();
+    _oneShotFallback = null;
   }
 
   /// 取一次实时定位并持续跟随（进入页面、回到前台、手动重试都调用）。
@@ -984,7 +987,7 @@ class _FullMapPageState extends State<_FullMapPage>
     unawaited(NativeBridge.setMapTracking(true));
 
     // 超过 10 秒仍拿不到新鲜定位就不再一直转圈，给出可重试的说明
-    _cancelLocatingTimeout();
+    _cancelLocateTimers();
     _locatingTimeout = Timer(_locateTimeout, () {
       if (!mounted || !_locAttempt.isCurrent(gen)) return;
       setState(() {
@@ -994,11 +997,21 @@ class _FullMapPageState extends State<_FullMapPage>
           currentFresh: _hasFreshFix(),
         );
       });
-      if (!_locAttempt.locating) _cancelLocatingTimeout();
+      if (!_locAttempt.locating) _cancelLocateTimers();
     });
 
-    // 弱信号兜底：持续定位迟迟不出点时，补一次单点
-    unawaited(_oneShotFix(gen: gen));
+    if (!_location.usesNativeStream) {
+      // geolocator 弱信号兜底：持续定位迟迟不出点时，补一次单点
+      unawaited(_oneShotFix(gen: gen));
+    } else {
+      // 原生流已同时订阅 GPS/网络/缓存；2.5 秒仍无新鲜定位再用单点兜底，避免重复请求
+      _oneShotFallback = Timer(const Duration(milliseconds: 2500), () {
+        _oneShotFallback = null;
+        if (!mounted || !_locAttempt.isCurrent(gen) || !_locating) return;
+        if (_hasFreshFix()) return;
+        unawaited(_oneShotFix(gen: gen));
+      });
+    }
   }
 
   Future<void> _primeFromLastKnown(int gen) async {
@@ -1010,7 +1023,7 @@ class _FullMapPageState extends State<_FullMapPage>
       return;
     }
     final fresh = !isFixStale(last.timestamp, DateTime.now());
-    if (fresh) _cancelLocatingTimeout();
+    if (fresh) _cancelLocateTimers();
     _locAttempt.primeApplied(gen, fresh: fresh);
     setState(() {});
     _applyFix(last);
@@ -1031,19 +1044,19 @@ class _FullMapPageState extends State<_FullMapPage>
           v.fixAt != null &&
           got.timestamp != null &&
           got.timestamp!.isBefore(v.fixAt!)) {
-        if (freshNow) _cancelLocatingTimeout();
+        if (freshNow) _cancelLocateTimers();
         setState(
           () => _locAttempt.oneShotSuperseded(gen, currentFresh: freshNow),
         );
         return;
       }
-      _cancelLocatingTimeout();
+      _cancelLocateTimers();
       _locAttempt.fixArrived(gen);
       setState(() {});
       _applyFix(got);
       return;
     }
-    _cancelLocatingTimeout();
+    _cancelLocateTimers();
     setState(() {
       _locAttempt.oneShotFailed(
         gen,
@@ -1053,37 +1066,39 @@ class _FullMapPageState extends State<_FullMapPage>
     });
   }
 
-  /// 持续定位只订阅一次：首个点到达即刻清掉「定位中」并上图。
+  /// 持续定位只订阅一次：首个新鲜点到达即刻清掉「定位中」并上图。
+  /// 原生通道会先回显缓存点：缓存已过期时照常上图，但继续等待新点，不提前结束定位态。
   void _startWatching() {
     if (_posSub != null) return;
-    // 徒步场景 5 m / 3 秒：静止也会按间隔回报，定位时效不会误报过期，同时明显省电
-    _posSub = _location
-        .watch(distanceFilter: 5)
-        .listen(
-          (loc) {
-            if (!mounted) return;
-            final gen = _locAttempt.generation;
-            if (_locating || _locErr != null) {
-              setState(() => _locAttempt.fixArrived(gen));
-            } else {
-              _locAttempt.fixArrived(gen);
-            }
-            _cancelLocatingTimeout();
-            _applyFix(loc);
-          },
-          onError: (Object _) {
-            if (!mounted) return;
-            final gen = _locAttempt.generation;
-            setState(() {
-              _locAttempt.watchFailed(
-                gen,
-                '定位中断：请检查 GPS 是否开启、定位权限是否被收回',
-              );
-            });
-            _cancelLocatingTimeout();
-          },
-          cancelOnError: false,
+    _posSub = _location.watch().listen(
+      (loc) {
+        if (!mounted) return;
+        final gen = _locAttempt.generation;
+        final changed = _locating || _locErr != null;
+        final settled = _locAttempt.settleOnFix(
+          gen,
+          fixAt: loc.timestamp,
+          now: DateTime.now(),
         );
+        if (settled) {
+          _cancelLocateTimers();
+          if (changed) setState(() {});
+        }
+        _applyFix(loc);
+      },
+      onError: (Object _) {
+        if (!mounted) return;
+        final gen = _locAttempt.generation;
+        setState(() {
+          _locAttempt.watchFailed(
+            gen,
+            '定位中断：请检查 GPS 是否开启、定位权限是否被收回',
+          );
+        });
+        _cancelLocateTimers();
+      },
+      cancelOnError: false,
+    );
   }
 
   @override
@@ -1093,6 +1108,7 @@ class _FullMapPageState extends State<_FullMapPage>
     _gestureTimer?.cancel();
     _clockTimer?.cancel();
     _locatingTimeout?.cancel();
+    _oneShotFallback?.cancel();
     _radarPlayTimer?.cancel();
     _radarRefreshTimer?.cancel();
     final hadTracking = _posSub != null;

@@ -39,6 +39,7 @@ class MainActivity : FlutterActivity() {
     private val installPermRequestCode = 47232
     private var compassListener: SensorEventListener? = null
     private var compassManager: SensorManager? = null
+    private var locationBridge: NativeLocationBridge? = null
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == installPermRequestCode) {
@@ -190,6 +191,9 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         setupCompass(flutterEngine)
+        locationBridge = NativeLocationBridge(applicationContext).also {
+            it.attach(flutterEngine)
+        }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .also { ch ->
                 ch.setMethodCallHandler { call, result ->

@@ -175,6 +175,19 @@ class LocationAttempt {
     error = null;
   }
 
+  /// 持续定位回调到达：只有新鲜定位才结束本次定位尝试并清错；
+  /// 缓存旧点允许先上图，但继续等待新点（返回 false）。
+  bool settleOnFix(
+    int gen, {
+    required DateTime? fixAt,
+    required DateTime now,
+  }) {
+    if (!isCurrent(gen)) return false;
+    if (isFixStale(fixAt ?? now, now)) return false;
+    fixArrived(gen);
+    return true;
+  }
+
   void watchFailed(int gen, String message) {
     if (!isCurrent(gen)) return;
     locating = false;

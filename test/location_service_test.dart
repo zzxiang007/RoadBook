@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,6 +36,7 @@ class _FakeGeolocator extends GeolocatorPlatform {
   Future<Position> Function()? onCurrent;
   Stream<Position>? stream;
   int lastKnownCalls = 0;
+  LocationSettings? lastWatchSettings;
 
   @override
   Future<bool> isLocationServiceEnabled() {
@@ -69,8 +71,50 @@ class _FakeGeolocator extends GeolocatorPlatform {
   }
 
   @override
-  Stream<Position> getPositionStream({LocationSettings? locationSettings}) =>
-      stream ?? const Stream<Position>.empty();
+  Stream<Position> getPositionStream({LocationSettings? locationSettings}) {
+    lastWatchSettings = locationSettings;
+    return stream ?? const Stream<Position>.empty();
+  }
+}
+
+class _FakeTransport implements LocationTransport {
+  StreamController<MyLocation>? controller;
+  MyLocation? lastKnownResult;
+  MyLocation? currentResult;
+  Object? currentError;
+  Duration? currentTimeLimit;
+  int lastKnownCalls = 0;
+  int currentCalls = 0;
+  int lastDistanceFilter = -1;
+  Duration? lastInterval;
+
+  @override
+  Stream<MyLocation> watch({
+    int distanceFilter = 0,
+    Duration interval = const Duration(seconds: 1),
+  }) {
+    lastDistanceFilter = distanceFilter;
+    lastInterval = interval;
+    controller ??= StreamController<MyLocation>.broadcast();
+    return controller!.stream;
+  }
+
+  @override
+  Future<MyLocation?> lastKnown() async {
+    lastKnownCalls++;
+    return lastKnownResult;
+  }
+
+  @override
+  Future<MyLocation?> current({
+    Duration timeLimit = const Duration(seconds: 6),
+  }) async {
+    currentCalls++;
+    currentTimeLimit = timeLimit;
+    final err = currentError;
+    if (err != null) throw err;
+    return currentResult;
+  }
 }
 
 void main() {
@@ -290,5 +334,144 @@ void main() {
     fake.onLastKnown = () async => null;
     expect(await s.lastKnown(), isNull);
     expect(fake.lastKnownCalls, 1);
+  });
+
+  test('watch 默认 0 米 / 1 秒上报，进入页面与静止时都不被位移阈值拖延', () async {
+    final s = service();
+    final sub = s.watch().listen((_) {});
+    await pumpEventQueue();
+    final settings = fake.lastWatchSettings;
+    expect(settings, isA<AndroidSettings>());
+    final android = settings! as AndroidSettings;
+    expect(android.accuracy, LocationAccuracy.high);
+    expect(android.distanceFilter, 0);
+    expect(android.intervalDuration, const Duration(seconds: 1));
+    await sub.cancel();
+  });
+
+  test('原生传输：watch 透传 0 米 / 1 秒参数并记住最新定位', () async {
+    final transport = _FakeTransport();
+    final s = LocationService(platform: fake, transport: transport);
+    expect(s.usesNativeStream, isTrue);
+
+    final got = <double>[];
+    final sub = s.watch().listen((loc) => got.add(loc.lat));
+    await pumpEventQueue();
+    expect(transport.lastDistanceFilter, 0);
+    expect(transport.lastInterval, const Duration(seconds: 1));
+
+    transport.controller!.add(
+      MyLocation(lat: 30.91, lng: 114.31, timestamp: DateTime.now()),
+    );
+    await pumpEventQueue();
+    await sub.cancel();
+    expect(got, [30.91]);
+
+    // 新页面进来直接命中进程内最近定位，不再等系统缓存
+    final next = LocationService(platform: fake, transport: _FakeTransport());
+    final last = await next.lastKnown();
+    expect(last!.lat, closeTo(30.91, 1e-9));
+  });
+
+  test('原生传输：lastKnown 不回退 geolocator，超龄缓存直接丢弃', () async {
+    final transport = _FakeTransport();
+    final old = DateTime.now().subtract(const Duration(minutes: 31));
+    transport.lastKnownResult = MyLocation(lat: 30.2, lng: 114.2, timestamp: old);
+    fake.onCheckPermission = () => throw StateError('不应走 geolocator');
+    final s = LocationService(platform: fake, transport: transport);
+
+    expect(await s.lastKnown(), isNull);
+    expect(transport.lastKnownCalls, 1);
+    expect(await s.lastKnown(), isNull);
+    expect(transport.lastKnownCalls, 2);
+  });
+
+  test('原生传输：lastKnown 命中有效缓存并记住，下次直接走内存', () async {
+    final transport = _FakeTransport();
+    final now = DateTime.now();
+    transport.lastKnownResult = MyLocation(lat: 31.1, lng: 121.4, timestamp: now);
+    final s = LocationService(platform: fake, transport: transport);
+
+    final first = await s.lastKnown();
+    expect(first!.lat, closeTo(31.1, 1e-9));
+    expect(transport.lastKnownCalls, 1);
+
+    final second = await s.lastKnown();
+    expect(second!.lat, closeTo(31.1, 1e-9));
+    expect(transport.lastKnownCalls, 1);
+  });
+
+  test('原生传输：current 透传时限、记住结果并映射平台权限错误', () async {
+    final transport = _FakeTransport();
+    final s = LocationService(platform: fake, transport: transport);
+    transport.currentResult = MyLocation(lat: 30.7, lng: 114.3);
+
+    final ok = await s.current(
+      askPermission: false,
+      timeLimit: const Duration(seconds: 4),
+    );
+    expect(ok.location, isNotNull);
+    expect(ok.failure, isNull);
+    expect(transport.currentCalls, 1);
+    expect(transport.currentTimeLimit, const Duration(seconds: 4));
+
+    // 刚记住的位置直接命中，无需再问平台
+    final last = await s.lastKnown();
+    expect(last!.lat, closeTo(30.7, 1e-9));
+    expect(transport.lastKnownCalls, 0);
+
+    transport.currentError = PlatformException(
+      code: 'LOCATION_DISABLED',
+      message: '设备定位服务未开启，请在系统设置中打开 GPS。',
+    );
+    final failed = await s.current(
+      askPermission: false,
+      timeLimit: const Duration(seconds: 4),
+    );
+    expect(failed.location, isNull);
+    expect(failed.failure!.message, contains('定位服务未开启'));
+  });
+
+  test('原生传输：current 超时按失败收口且有明确文案', () async {
+    final transport = _FakeTransport();
+    final s = LocationService(platform: fake, transport: transport);
+    transport.currentResult = null;
+
+    final r = await s.current(
+      askPermission: false,
+      timeLimit: const Duration(milliseconds: 20),
+    );
+    expect(r.location, isNull);
+    expect(r.failure, isNotNull);
+    expect(r.failure!.message, contains('超时'));
+  });
+
+  test('原生传输：currentIfGranted 优先用原生缓存与单点，不调用 geolocator 单点', () async {
+    final transport = _FakeTransport();
+    final now = DateTime.now();
+    transport.lastKnownResult = MyLocation(lat: 30.44, lng: 114.55, timestamp: now);
+    final s = LocationService(platform: fake, transport: transport);
+    fake.onCurrent = () async => throw StateError('不应调用 geolocator 单点');
+
+    final loc = await s.currentIfGranted();
+    expect(loc, isNotNull);
+    expect(loc!.lat, closeTo(30.44, 1e-9));
+    expect(transport.lastKnownCalls, 1);
+    expect(transport.currentCalls, 0);
+  });
+
+  test('原生传输：currentIfGranted 在缓存过期时用原生单点兜底', () async {
+    final transport = _FakeTransport();
+    final old = DateTime.now().subtract(const Duration(minutes: 20));
+    transport.lastKnownResult = MyLocation(lat: 30.1, lng: 114.1, timestamp: old);
+    transport.currentResult = MyLocation(lat: 30.66, lng: 114.66);
+    final s = LocationService(platform: fake, transport: transport);
+    fake.onCurrent = () async => throw StateError('不应调用 geolocator 单点');
+
+    final loc = await s.currentIfGranted();
+    expect(loc, isNotNull);
+    expect(loc!.lat, closeTo(30.66, 1e-9));
+    expect(transport.lastKnownCalls, 1);
+    expect(transport.currentCalls, 1);
   });
 }

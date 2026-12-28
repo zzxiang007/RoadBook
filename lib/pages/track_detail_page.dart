@@ -494,8 +494,10 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
         if (_locating) setState(() => _locating = false);
       });
     }
-    // 弱信号兜底：持续定位迟迟不出点时，补一次单点
-    unawaited(_oneShotFix(showFeedback: showFeedback));
+    // 弱信号兜底：geolocator 路径直接单点兜底；原生流已在后台并发 GPS/网络，只有用户主动点定位时才补单点
+    if (!_location.usesNativeStream || showFeedback) {
+      unawaited(_oneShotFix(showFeedback: showFeedback));
+    }
   }
 
   Future<void> _primeFromLastKnown() async {
@@ -508,7 +510,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   void _startWatching() {
     if (_posSub != null) return;
     _posSub = _location
-        .watch(distanceFilter: 5)
+        .watch()
         .listen(
           (loc) {
             if (mounted) _applyLocation(loc);

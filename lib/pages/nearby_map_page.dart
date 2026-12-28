@@ -229,7 +229,7 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
   void _startLocationWatch() {
     if (_posSub != null) return;
     _posSub = _location
-        .watch(distanceFilter: 5)
+        .watch()
         .listen(
           (loc) {
             if (mounted) {
