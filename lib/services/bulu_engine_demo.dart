@@ -1,24 +1,10 @@
 import 'dart:math' as math;
 
-import 'package:flutter/widgets.dart';
-
 import '../models/track_models.dart';
 import 'bulu_data_source.dart';
 
 /// 演示数据源：仅在 Web 预览（没有 WebView 插件）时使用，方便在电脑上检查界面。
 class DemoBuluEngine implements BuluDataSource {
-  @override
-  String get modeLabel => '演示数据（Web 预览）';
-
-  @override
-  bool get requiresLogin => true;
-
-  @override
-  Widget? buildOffscreenHost() => null;
-
-  @override
-  Future<void> warmUp() async {}
-
   @override
   Future<TrackExtrasResult> fetchTrackExtras(
     TrackSummary summary, {
@@ -135,39 +121,6 @@ class DemoBuluEngine implements BuluDataSource {
 
   @override
   Future<NativeTrackMeta?> fetchTrackMeta(String id) async => null;
-
-  @override
-  Future<RouteCommentsOutcome> fetchRouteComments(
-    String routeId, {
-    int page = 1,
-    int pageSize = 3,
-  }) async => const RouteCommentsOutcome.ok([], hasMore: false);
-
-  @override
-  Future<AuthStatus> checkLogin() async {
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    return const AuthStatus(loggedIn: true, username: '演示用户');
-  }
-
-  @override
-  Future<AuthStatus> checkLoginFast() => checkLogin();
-
-  @override
-  Future<LoginResult> login(String username, String password) async =>
-      const LoginResult.error('演示模式无需登录');
-
-  @override
-  Future<SmsCodeResult> sendSmsCode(String phone) async =>
-      const SmsCodeResult.error('演示模式无需登录');
-
-  @override
-  Future<LoginResult> loginWithSms(String phone, String code) async =>
-      const LoginResult.error('演示模式无需登录');
-
-  @override
-  Future<LoginLaunch> openLogin() async {
-    return const LoginLaunch(LoginKind.inAppWebView, message: '演示模式无需登录');
-  }
 
   @override
   Future<CityResult> detectCity({double? lat, double? lng}) async {

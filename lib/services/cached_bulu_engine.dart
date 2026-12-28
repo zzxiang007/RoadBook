@@ -1,10 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
-
 import '../models/track_models.dart';
 import '../utils/track_filter.dart';
-import 'auth_store.dart';
 import 'bulu_data_source.dart';
 import 'detail_cache.dart';
 import 'search_cache.dart';
@@ -28,29 +25,12 @@ class CachedBuluEngine implements BuluDataSource {
   final Map<String, Future<NearbyOutcome>> _nearbyInflight = {};
   final Map<String, Future<NearbyOutcome>> _nearbyListInflight = {};
 
-  // 登录态：全量检查缓存 20 秒，轮询（fast）不缓存。
-  AuthStatus? _authCache;
-  DateTime? _authAt;
-
   // 城市：内存缓存，避免每次启动都联网定位。
   CityResult? _cityCache;
   DateTime? _cityAt;
 
   static const Duration _nearbyTtl = Duration(minutes: 10);
-  static const Duration _authTtl = Duration(seconds: 20);
   static const Duration _cityTtl = SearchCache.cityFreshAge;
-
-  @override
-  String get modeLabel => _inner.modeLabel;
-
-  @override
-  bool get requiresLogin => _inner.requiresLogin;
-
-  @override
-  Widget? buildOffscreenHost() => _inner.buildOffscreenHost();
-
-  @override
-  Future<void> warmUp() => _inner.warmUp();
 
   // ---------------------------------------------------------------- 搜索
 
@@ -101,9 +81,6 @@ class CachedBuluEngine implements BuluDataSource {
         );
       }
       return SearchOutcome.ok(items, hasMore: outcome.hasMore);
-    }
-    if (outcome.needLogin) {
-      unawaited(AuthStore.save(const AuthStatus(loggedIn: false)));
     }
     return outcome;
   }
@@ -169,12 +146,6 @@ class CachedBuluEngine implements BuluDataSource {
       }
       DetailCache.save(href, detail);
       return TrackFetchResult.ok(detail);
-    }
-    if (result.needLogin) {
-      // 记录未登录态，首页按钮状态同步
-      _authCache = const AuthStatus(loggedIn: false);
-      _authAt = DateTime.now();
-      unawaited(AuthStore.save(const AuthStatus(loggedIn: false)));
     }
     return result;
   }
@@ -251,11 +222,6 @@ class CachedBuluEngine implements BuluDataSource {
       }
     }
     if (changed) DetailCache.save(href, next);
-    if (raw.needLogin) {
-      _authCache = const AuthStatus(loggedIn: false);
-      _authAt = DateTime.now();
-      unawaited(AuthStore.save(const AuthStatus(loggedIn: false)));
-    }
 
     String? err = raw.error;
     if (err == null) {
@@ -370,98 +336,6 @@ class CachedBuluEngine implements BuluDataSource {
 
   @override
   Future<NativeTrackMeta?> fetchTrackMeta(String id) => _inner.fetchTrackMeta(id);
-
-  @override
-  Future<RouteCommentsOutcome> fetchRouteComments(
-    String routeId, {
-    int page = 1,
-    int pageSize = 3,
-  }) => _inner.fetchRouteComments(routeId, page: page, pageSize: pageSize);
-
-  // ---------------------------------------------------------------- 登录态
-
-  @override
-  Future<AuthStatus> checkLogin() async {
-    final cached = _authCache;
-    final at = _authAt;
-    if (cached != null &&
-        at != null &&
-        DateTime.now().difference(at) < _authTtl) {
-      return cached;
-    }
-    final status = _keepProfile(await _inner.checkLogin());
-    // 仅在拿到明确结果时缓存，网络错误不缓存（避免把失败当未登录固化）
-    if (status.error == null) {
-      _authCache = status;
-      _authAt = DateTime.now();
-      unawaited(AuthStore.save(status));
-    }
-    return status;
-  }
-
-  @override
-  Future<AuthStatus> checkLoginFast() async {
-    final status = _keepProfile(await _inner.checkLoginFast());
-    if (status.error == null) {
-      _authCache = status;
-      _authAt = DateTime.now();
-      unawaited(AuthStore.save(status));
-    }
-    return status;
-  }
-
-  /// 本次未取到昵称/头像（如弱网或页面未就绪）时，沿用上次已知资料，避免头像闪回默认图。
-  AuthStatus _keepProfile(AuthStatus status) {
-    if (!status.loggedIn || status.error != null) return status;
-    if (status.nickname != null && status.avatarUrl != null) return status;
-    final prev = AuthStore.cached ?? _authCache;
-    if (prev == null || !prev.loggedIn) return status;
-    return AuthStatus(
-      loggedIn: true,
-      username: status.username ?? prev.username,
-      nickname: status.nickname ?? prev.nickname,
-      avatarUrl: status.avatarUrl ?? prev.avatarUrl,
-    );
-  }
-
-  @override
-  Future<LoginLaunch> openLogin() async {
-    // 打开登录入口后登录态可能变化，清掉旧缓存
-    _authCache = null;
-    _authAt = null;
-    return _inner.openLogin();
-  }
-
-  @override
-  Future<LoginResult> login(String username, String password) async {
-    _authCache = null;
-    _authAt = null;
-    final result = await _inner.login(username, password);
-    final status = result.status;
-    if (result.ok && status != null) {
-      _authCache = status;
-      _authAt = DateTime.now();
-      unawaited(AuthStore.save(status));
-    }
-    return result;
-  }
-
-  @override
-  Future<SmsCodeResult> sendSmsCode(String phone) => _inner.sendSmsCode(phone);
-
-  @override
-  Future<LoginResult> loginWithSms(String phone, String code) async {
-    _authCache = null;
-    _authAt = null;
-    final result = await _inner.loginWithSms(phone, code);
-    final status = result.status;
-    if (result.ok && status != null) {
-      _authCache = status;
-      _authAt = DateTime.now();
-      unawaited(AuthStore.save(status));
-    }
-    return result;
-  }
 
   // ---------------------------------------------------------------- 城市
 

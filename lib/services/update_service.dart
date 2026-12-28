@@ -189,7 +189,10 @@ class UpdateService {
             maxLines: 10,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.left,
-            style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+            style: AppText.body.copyWith(
+              color: AppColors.inkSub,
+              height: 1.4,
+            ),
           ),
         ),
         actions: [

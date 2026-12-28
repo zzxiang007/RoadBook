@@ -73,7 +73,7 @@ class _DetailActionSheet extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
             child: Row(
               children: [
-                const Text('轨迹操作', style: AppText.headline),
+                const Text('轨迹操作', style: AppText.nav),
                 const Spacer(),
                 if (reversed)
                   Container(
@@ -248,7 +248,7 @@ class _ExportActionButton extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               label,
-              style: AppText.headline.copyWith(color: AppColors.snow),
+              style: AppText.label.copyWith(color: AppColors.snow),
             ),
           ],
         ),
@@ -565,7 +565,7 @@ class _WeatherDay extends StatelessWidget {
           height: lineH(15, 1.3),
           child: Text(
             '${d.maxTemp.round()}°',
-            style: AppText.headline.copyWith(color: AppColors.ink),
+            style: AppText.metricSmall.copyWith(color: AppColors.ink),
           ),
         ),
         SizedBox(
@@ -894,8 +894,9 @@ class _KeyFactsCard extends StatelessWidget {
                         const SizedBox(width: 5),
                         Text(
                           'km',
-                          style: AppText.headline.copyWith(
+                          style: AppText.label.copyWith(
                             color: AppColors.mossSoft,
+                            height: 1.2,
                           ),
                         ),
                       ],
@@ -1139,7 +1140,7 @@ class _TrackInfoCardState extends State<_TrackInfoCard> {
                     Expanded(
                       child: Text(
                         rows[i].$2,
-                        style: AppText.bodySmall.copyWith(color: AppColors.ink),
+                        style: AppText.body.copyWith(color: AppColors.ink),
                       ),
                     ),
                   ],
@@ -1434,174 +1435,6 @@ class _MarkerPhoto extends StatelessWidget {
   }
 }
 
-/// 线路路评（只读）。
-class _RouteCommentsCard extends StatelessWidget {
-  const _RouteCommentsCard({
-    required this.comments,
-    required this.hasMore,
-    required this.loadingMore,
-    this.onMore,
-  });
-
-  final List<RouteComment> comments;
-  final bool hasMore;
-  final bool loadingMore;
-  final VoidCallback? onMore;
-
-  @override
-  Widget build(BuildContext context) {
-    return SectionCard(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('路评', style: AppText.headline),
-          for (var i = 0; i < comments.length; i++) ...[
-            if (i > 0)
-              const Divider(
-                height: 0.5,
-                thickness: 0.5,
-                color: AppColors.lineSoft,
-              ),
-            _RouteCommentRow(comment: comments[i]),
-          ],
-          if (onMore != null || loadingMore)
-            Center(
-              child: TextButton(
-                onPressed: loadingMore ? null : onMore,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  minimumSize: const Size(0, 36),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: loadingMore
-                    ? const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AlpineLoader(size: 14),
-                          SizedBox(width: 6),
-                          Text('加载中', style: AppText.bodySmall),
-                        ],
-                      )
-                    : Text(
-                        hasMore ? '查看更多路评' : '已显示全部',
-                        style: AppText.label.copyWith(color: AppColors.forest),
-                      ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RouteCommentRow extends StatelessWidget {
-  const _RouteCommentRow({required this.comment});
-
-  final RouteComment comment;
-
-  @override
-  Widget build(BuildContext context) {
-    final author = comment.author.trim().isEmpty ? '山友' : comment.author.trim();
-    final initial = author.characters.first;
-    final date = (comment.date ?? '').trim();
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(
-                  color: AppColors.surfaceAlt,
-                  shape: BoxShape.circle,
-                ),
-                child: Text(
-                  initial,
-                  style: AppText.captionStrong.copyWith(
-                    color: AppColors.forest,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  author,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.label.copyWith(color: AppColors.ink),
-                ),
-              ),
-              if (comment.recommend == 1) ...[
-                const SizedBox(width: 6),
-                const _CommentBadge(
-                  label: '推荐',
-                  background: AppColors.sunriseSoft,
-                  foreground: AppColors.sunriseInk,
-                ),
-              ],
-              if (comment.completed) ...[
-                const SizedBox(width: 6),
-                const _CommentBadge(
-                  label: '已走完',
-                  background: AppArt.mist,
-                  foreground: AppColors.forest,
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            comment.content,
-            style: AppText.body.copyWith(color: AppColors.inkSub, height: 1.45),
-          ),
-          if (date.isNotEmpty) ...[
-            const SizedBox(height: 5),
-            Text(
-              date,
-              style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _CommentBadge extends StatelessWidget {
-  const _CommentBadge({
-    required this.label,
-    required this.background,
-    required this.foreground,
-  });
-
-  final String label;
-  final Color background;
-  final Color foreground;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-      ),
-      child: Text(
-        label,
-        style: AppText.captionStrong.copyWith(color: foreground, height: 1.2),
-      ),
-    );
-  }
-}
-
 /// 日落倒推：选一个出发时刻，按保守速度估算沿线路各公里到达时间与天黑前余量。
 class _SunsetPlanCard extends StatefulWidget {
   const _SunsetPlanCard({required this.points});
@@ -1724,9 +1557,8 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
                       : isNight
                           ? '比日落晚 ${formatDuration(Duration(minutes: -marginMin))}到终点，会走夜路'
                           : '比日落早 ${formatDuration(Duration(minutes: marginMin))}到终点，不用走夜路',
-                  style: AppText.bodySmall.copyWith(
+                  style: AppText.label.copyWith(
                     color: isNight ? AppColors.offRoute : AppColors.inkSub,
-                    fontWeight: FontWeight.w600,
                     height: 1.35,
                   ),
                 ),
@@ -1775,7 +1607,7 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
           '${two(hour)}:00',
           style: AppText.bodySmall.copyWith(
             color: active ? AppColors.snow : AppColors.inkSub,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w400,
           ),
         ),
       ),
@@ -1806,7 +1638,7 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
         '$distLabel ${_hm(arrive)}',
         style: AppText.bodySmall.copyWith(
           color: late ? AppColors.offRoute : AppColors.inkSub,
-          fontWeight: isEnd ? FontWeight.w600 : FontWeight.w400,
+          fontWeight: isEnd ? FontWeight.w700 : FontWeight.w400,
         ),
       ),
     );

@@ -167,7 +167,10 @@ class _CachePageState extends State<CachePage> {
         title: Text(title),
         content: Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: Text(message, style: AppText.bodySmall),
+          child: Text(
+            message,
+            style: AppText.body.copyWith(color: AppColors.inkSub),
+          ),
         ),
         actions: [
           CupertinoDialogAction(

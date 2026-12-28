@@ -325,15 +325,6 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   List<DayWeather> _weather = const [];
   DateTime? _weatherAt;
 
-  // 线路路评（只读，仅线路详情有 routeId 时加载）
-  String? _routeId;
-  int _commentNextPage = 1;
-  bool _commentsStarted = false;
-  bool _commentsLoading = false;
-  bool _commentsLoadingMore = false;
-  bool _commentsHasMore = false;
-  List<RouteComment> _comments = const [];
-
   // 几何数据只算一次：剖面拖动 / 定位更新时不再重建几千个对象
   bool _reversed = false;
   late List<TrackPoint> _forwardFlat;
@@ -363,56 +354,11 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _routeId = widget.summary.resolvedRouteId;
     _initGeometry();
     _startLocation();
     _loadWeather();
     unawaited(_checkNetwork());
     unawaited(_maybeShowChartHint());
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_commentsStarted) {
-      _commentsStarted = true;
-      if (_routeId != null) unawaited(_loadComments());
-    }
-  }
-
-  Future<void> _loadComments({bool more = false}) async {
-    final routeId = _routeId;
-    if (routeId == null) return;
-    if (more ? _commentsLoadingMore : _commentsLoading) return;
-    if (!mounted) return;
-    setState(() {
-      if (more) {
-        _commentsLoadingMore = true;
-      } else {
-        _commentsLoading = true;
-      }
-    });
-    final engine = EngineScope.of(context);
-    final page = _commentNextPage;
-    RouteCommentsOutcome out;
-    try {
-      out = await engine.fetchRouteComments(routeId, page: page);
-    } catch (_) {
-      out = const RouteCommentsOutcome.error('路评加载失败');
-    }
-    if (!mounted) return;
-    setState(() {
-      if (out.error == null) {
-        _comments = more ? [..._comments, ...out.items] : out.items;
-        _commentsHasMore = out.hasMore;
-        _commentNextPage = page + 1;
-      }
-      if (more) {
-        _commentsLoadingMore = false;
-      } else {
-        _commentsLoading = false;
-      }
-    });
   }
 
   @override
@@ -1497,23 +1443,6 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                         meta: meta,
                         isLoop: isLoop,
                         reversed: _reversed,
-                      ),
-                    ),
-                  ),
-                ],
-                if (_comments.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 260),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _RouteCommentsCard(
-                        comments: _comments,
-                        hasMore: _commentsHasMore,
-                        loadingMore: _commentsLoadingMore,
-                        onMore: _commentsHasMore
-                            ? () => _loadComments(more: true)
-                            : null,
                       ),
                     ),
                   ),

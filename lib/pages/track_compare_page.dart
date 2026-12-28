@@ -265,7 +265,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
             overflow: TextOverflow.ellipsis,
             style: AppText.bodySmall.copyWith(
               color: AppColors.ink,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ),
@@ -366,11 +366,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: AppText.body.copyWith(
-        fontWeight: FontWeight.w600,
-        color: AppColors.ink,
-        height: 1.25,
-      ),
+      style: AppText.metricSmall,
     );
   }
 

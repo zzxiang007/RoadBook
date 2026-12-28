@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/track_models.dart';
-import '../services/auth_store.dart';
 import '../services/bulu_data_source.dart';
 import '../services/detail_cache.dart';
 import '../services/engine_scope.dart';
@@ -16,7 +15,6 @@ import '../services/native_bridge.dart';
 import '../services/offline_manager.dart';
 import '../services/search_cache.dart';
 import '../services/session_store.dart';
-import '../services/thumb_cache.dart';
 import '../services/track_link_parser.dart';
 import '../services/track_preview_cache.dart';
 import '../services/update_service.dart';
@@ -33,7 +31,6 @@ import '../widgets/ui_kit.dart';
 import '../widgets/weather_widgets.dart';
 import 'cache_page.dart';
 import 'favorites_page.dart';
-import 'login_page.dart';
 import 'nearby_map_page.dart';
 import 'track_detail_page.dart';
 
@@ -73,14 +70,6 @@ class _HomePageState extends State<HomePage> {
   bool _cityConfirmed = false;
   bool _loadingCity = true;
 
-  // 登录态：先用上次保存的状态渲染，后台再静默校验，避免进入时闪一下
-  AuthStatus _auth = AuthStore.cached ?? AuthStatus.unknown;
-  bool _authKnown = AuthStore.cached != null;
-  bool _checkingAuth = false;
-  Timer? _loginPoller;
-  int _loginPollTicks = 0;
-  bool _waitingLogin = false;
-
   // 请求序号：旧请求晚到时不覆盖新搜索/新列表
   int _searchSeq = 0;
   bool _userInteracted = false;
@@ -96,11 +85,10 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _scroll.addListener(_onScroll);
     _focus.addListener(_onSearchFocusChanged);
-    AuthStore.changes.addListener(_onAuthChanged);
     FavoritesStore.changes.addListener(_onFavoritesChanged);
     OfflineManager.packs.addListener(_onOfflinePacksChanged);
     DetailCache.revision.addListener(_onCacheRevision);
-    // 启动：先用本地缓存秒开，再后台刷新；登录态、城市定位都不阻塞首屏内容
+    // 启动：先用本地缓存秒开，再后台刷新；城市定位不阻塞首屏内容
     WidgetsBinding.instance.addPostFrameCallback((_) => _initCityAndLoadHot());
     // 首屏稳定后静默检查 GitHub 新版本（6 小时内最多一次，失败不打扰）
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -112,11 +100,9 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    AuthStore.changes.removeListener(_onAuthChanged);
     FavoritesStore.changes.removeListener(_onFavoritesChanged);
     OfflineManager.packs.removeListener(_onOfflinePacksChanged);
     DetailCache.revision.removeListener(_onCacheRevision);
-    _loginPoller?.cancel();
     _filterTimer?.cancel();
     _scroll.removeListener(_onScroll);
     _focus.removeListener(_onSearchFocusChanged);
@@ -128,7 +114,7 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  // ---------------------------------------------------------------- 登录态
+  // ---------------------------------------------------------------- 状态监听
 
   void _onSearchFocusChanged() {
     final focused = _focus.hasFocus;
@@ -147,149 +133,6 @@ class _HomePageState extends State<HomePage> {
   /// 后台缓存索引加载完成后刷新列表里的“已缓存”标记。
   void _onCacheRevision() {
     if (mounted) setState(() {});
-  }
-
-  void _onAuthChanged() {
-    final s = AuthStore.changes.value;
-    if (!mounted || s == null) return;
-    if (_authKnown &&
-        s.loggedIn == _auth.loggedIn &&
-        s.username == _auth.username &&
-        s.nickname == _auth.nickname &&
-        s.avatarUrl == _auth.avatarUrl) {
-      return;
-    }
-    setState(() {
-      _auth = s;
-      _authKnown = true;
-    });
-  }
-
-  Future<void> _checkAuth({bool silent = false}) async {
-    if (!mounted) return;
-    final engine = EngineScope.of(context);
-    if (!silent) {
-      AppHaptics.selection();
-      setState(() => _checkingAuth = true);
-    }
-    AuthStatus status;
-    try {
-      status = await engine.checkLogin();
-    } catch (_) {
-      status = const AuthStatus(loggedIn: false, error: '登录态检测失败');
-    }
-    if (!mounted) return;
-    final explicit = status.error == null; // 网络异常等未知结果不覆盖已知登录态
-    if (explicit) unawaited(AuthStore.save(status));
-    setState(() {
-      if (explicit) {
-        _auth = status;
-        _authKnown = true;
-      }
-      _checkingAuth = false;
-    });
-  }
-
-  Future<void> _handleLogin() async {
-    _focus.unfocus();
-    if (!EngineScope.of(context).requiresLogin) return;
-    // 已登录时点击只刷新状态，不重复打开登录页
-    if (_auth.loggedIn && !_checkingAuth) {
-      await _checkAuth();
-      return;
-    }
-
-    final engine = EngineScope.of(context);
-    final launch = await engine.openLogin();
-    if (!mounted) return;
-
-    if (launch.kind == LoginKind.inAppWebView) {
-      final changed = await presentLogin(context);
-      if (!mounted) return;
-      if (changed == false) return; // 用户取消登录
-      await _checkAuth();
-      if (!mounted) return;
-      // 登录成功后延续刚才的操作：自动重新加载当前内容，不需要再手动下拉
-      if (_auth.loggedIn) await _refreshAfterLogin();
-      return;
-    }
-
-    // Web 预览：登录页已在浏览器的新标签打开，这里自动轮询登录态。
-    _startLoginPolling();
-    if (!mounted) return;
-    await showCupertinoDialog<bool>(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: const Text('登录两步路'),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            '${launch.message ?? ''}\n\n登录成功后自动刷新。',
-            style: AppText.bodySmall,
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () {
-              _stopLoginPolling();
-              Navigator.pop(ctx, false);
-            },
-            child: const Text('停止检测'),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () async {
-              await _checkAuth();
-              if (ctx.mounted) Navigator.pop(ctx, true);
-            },
-            child: const Text('刷新状态'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    if (_auth.loggedIn) await _refreshAfterLogin();
-  }
-
-  /// 登录成功后自动重载当前搜索/热门内容，避免停留在“未登录”状态。
-  Future<void> _refreshAfterLogin() async {
-    if (!mounted) return;
-    final kw = _lastKeyword.isNotEmpty
-        ? _lastKeyword
-        : '$_city$_defaultKeyword';
-    await _runSearch(keyword: kw);
-  }
-
-  void _startLoginPolling() {
-    _loginPoller?.cancel();
-    _loginPollTicks = 0;
-    setState(() => _waitingLogin = true);
-    _loginPoller = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (!mounted) {
-        _stopLoginPolling();
-        return;
-      }
-      _loginPollTicks++;
-      final engine = EngineScope.of(context);
-      final status = await engine.checkLoginFast();
-      if (!mounted) return;
-      if (status.loggedIn) {
-        _stopLoginPolling();
-        AppHaptics.success();
-        setState(() => _auth = status);
-        showIosToast(context, '登录成功');
-        unawaited(_refreshAfterLogin());
-      } else if (_loginPollTicks >= 90) {
-        // 最多检测 3 分钟
-        _stopLoginPolling();
-      }
-    });
-  }
-
-  void _stopLoginPolling() {
-    _loginPoller?.cancel();
-    _loginPoller = null;
-    if (mounted && _waitingLogin) setState(() => _waitingLogin = false);
   }
 
   // ---------------------------------------------------------------- 城市热门
@@ -347,10 +190,7 @@ class _HomePageState extends State<HomePage> {
     );
     if (!mounted) return;
 
-    // 3) 首屏结果出来后后台读取登录态：不阻塞首屏，也不再抢占搜索队列
-    if (engine.requiresLogin) unawaited(_checkAuth(silent: true));
-
-    // 4) 定位当前城市：优先设备定位 + 原生地理编码，失败再退回 IP 定位
+    // 3) 定位当前城市：优先设备定位 + 原生地理编码，失败再退回 IP 定位
     String? resolved;
     try {
       resolved = await _resolveCurrentCity(engine);
@@ -756,7 +596,7 @@ class _HomePageState extends State<HomePage> {
                 padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: Text(title, style: AppText.headline),
+                  child: Text(title, style: AppText.nav),
                 ),
               ),
               for (final o in options)
@@ -783,7 +623,7 @@ class _HomePageState extends State<HomePage> {
                                       ? AppColors.forest
                                       : AppColors.ink,
                                   fontWeight: o.value == selected
-                                      ? FontWeight.w600
+                                      ? FontWeight.w700
                                       : FontWeight.w400,
                                 ),
                               ),
@@ -1053,13 +893,12 @@ class _HomePageState extends State<HomePage> {
                 leading: const SizedBox.shrink(),
                 actions: [
                   _buildCacheButton(),
-                  _buildLoginButton(),
                   const SizedBox(width: 4),
                 ],
                 flexibleSpace: FlexibleSpaceBar(
                   collapseMode: CollapseMode.parallax,
                   centerTitle: false,
-                  expandedTitleScale: 1.45,
+                  expandedTitleScale: 1.30,
                   titlePadding: const EdgeInsetsDirectional.only(
                     start: 20,
                     bottom: 14,
@@ -1068,7 +907,7 @@ class _HomePageState extends State<HomePage> {
                   title: Text(
                     '找轨迹',
                     style: AppText.title.copyWith(
-                      letterSpacing: 1.6,
+                      letterSpacing: 1.2,
                       color: AppColors.snow,
                       height: 1.1,
                     ),
@@ -1318,103 +1157,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildLoginButton() {
-    if (!EngineScope.of(context).requiresLogin) return const SizedBox.shrink();
-    final logged = _auth.loggedIn;
-    final name = _auth.displayName;
-    final avatar = (_auth.avatarUrl ?? '').trim();
-
-    if (_checkingAuth || _waitingLogin) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 12),
-        child: SizedBox(
-          width: 20,
-          height: 20,
-          child: AlpineLoader(size: 20, onDark: true),
-        ),
-      );
-    }
-
-    if (!logged) {
-      return CupertinoButton(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        minimumSize: const Size(44, 44),
-        onPressed: _handleLogin,
-        child: Text(
-          _authKnown ? '未登录' : '登录',
-          style: AppText.headline.copyWith(color: AppColors.snow),
-        ),
-      );
-    }
-
-    // iOS 导航栏账号按钮：圆形头像 + 纯文字昵称，不使用胶囊底色
-    return Semantics(
-      label: '账号状态',
-      button: true,
-      child: CupertinoButton(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        minimumSize: const Size(44, 44),
-        onPressed: _handleLogin,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipOval(
-              child: avatar.isNotEmpty
-                  ? Image(
-                      key: ValueKey(avatar),
-                      image: ThumbImageProvider(
-                        avatar,
-                        decodeWidth: 84,
-                        decodeHeight: 84,
-                      ),
-                      width: 28,
-                      height: 28,
-                      fit: BoxFit.cover,
-                      gaplessPlayback: true,
-                      errorBuilder: (_, __, ___) => const Icon(
-                        AppIcons.account,
-                        size: 28,
-                        color: AppColors.snow,
-                      ),
-                    )
-                  : Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: AppColors.snow.withValues(alpha: 0.20),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.snow.withValues(alpha: 0.7),
-                        ),
-                      ),
-                      child: const Icon(
-                        AppIcons.person,
-                        size: 15,
-                        color: AppColors.snow,
-                      ),
-                    ),
-            ),
-            if (name.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 76),
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.headline.copyWith(
-                    letterSpacing: -0.1,
-                    color: AppColors.snow,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
   List<Widget> _buildContentSlivers() {
     if ((_loading && _items.isEmpty) || (_loadingCity && !_searched)) {
       return [
@@ -1480,7 +1222,7 @@ class _HomePageState extends State<HomePage> {
                       padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                       child: Text(
                         '返回热门',
-                        style: AppText.headline.copyWith(
+                        style: AppText.label.copyWith(
                           color: AppColors.forest,
                         ),
                       ),
@@ -1565,7 +1307,7 @@ class _HomePageState extends State<HomePage> {
                       padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                       child: Text(
                         '返回热门',
-                        style: AppText.headline.copyWith(
+                        style: AppText.label.copyWith(
                           color: AppColors.forest,
                         ),
                       ),
@@ -1884,9 +1626,9 @@ class _QuickAction extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: AppText.caption.copyWith(
+              style: AppText.bodySmall.copyWith(
                 color: AppColors.inkSub,
-                height: 1.15,
+                height: 1.2,
               ),
             ),
           ],
@@ -1944,7 +1686,6 @@ class _FilterChip extends StatelessWidget {
           style: AppText.label.copyWith(
             color: fg,
             height: 1.2,
-            fontWeight: action ? FontWeight.w600 : FontWeight.w500,
           ),
         ),
       ),

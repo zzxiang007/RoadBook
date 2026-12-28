@@ -1,9 +1,7 @@
 import 'dart:io';
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roadbook/models/track_models.dart';
-import 'package:roadbook/services/auth_store.dart';
 import 'package:roadbook/services/bulu_data_source.dart';
 import 'package:roadbook/services/cached_bulu_engine.dart';
 import 'package:roadbook/services/detail_cache.dart';
@@ -23,18 +21,6 @@ class _FakeEngine implements BuluDataSource {
   TrackDetail? nextDetail;
   TrackExtrasResult Function(bool fetchMarkers, bool fetchImages)?
   extrasBuilder;
-
-  @override
-  String get modeLabel => 'fake';
-
-  @override
-  bool get requiresLogin => true;
-
-  @override
-  Widget? buildOffscreenHost() => null;
-
-  @override
-  Future<void> warmUp() async {}
 
   @override
   Future<TrackExtrasResult> fetchTrackExtras(
@@ -116,36 +102,6 @@ class _FakeEngine implements BuluDataSource {
   Future<NativeTrackMeta?> fetchTrackMeta(String id) async => null;
 
   @override
-  Future<RouteCommentsOutcome> fetchRouteComments(
-    String routeId, {
-    int page = 1,
-    int pageSize = 3,
-  }) async => const RouteCommentsOutcome.ok([], hasMore: false);
-
-  @override
-  Future<AuthStatus> checkLogin() async => const AuthStatus(loggedIn: false);
-
-  @override
-  Future<AuthStatus> checkLoginFast() async =>
-      const AuthStatus(loggedIn: false);
-
-  @override
-  Future<LoginLaunch> openLogin() async =>
-      const LoginLaunch(LoginKind.inAppWebView);
-
-  @override
-  Future<LoginResult> login(String username, String password) async =>
-      const LoginResult.error('不支持');
-
-  @override
-  Future<SmsCodeResult> sendSmsCode(String phone) async =>
-      const SmsCodeResult.error('不支持');
-
-  @override
-  Future<LoginResult> loginWithSms(String phone, String code) async =>
-      const LoginResult.error('不支持');
-
-  @override
   Future<CityResult> detectCity({double? lat, double? lng}) async =>
       const CityResult('武汉');
 }
@@ -204,22 +160,6 @@ void main() {
     final other = classifyApiError('该轨迹没有可用的轨迹点');
     expect(other.kind, ApiErrorKind.other);
     expect(other.canRetry, isTrue);
-  });
-
-  test('AuthStore：登录态持久化，冷启动直接恢复；未知错误不覆盖', () async {
-    SharedPreferences.setMockInitialValues({});
-    AuthStore.resetForTest();
-    await AuthStore.save(const AuthStatus(loggedIn: true, username: '山野行者'));
-    AuthStore.resetForTest(); // 模拟进程重启
-    final restored = await AuthStore.load();
-    expect(restored?.loggedIn, isTrue);
-    expect(restored?.username, '山野行者');
-    // 带 error 的未知结果不覆盖已保存状态
-    await AuthStore.save(const AuthStatus(loggedIn: false, error: '登录态检测超时'));
-    expect(AuthStore.cached?.loggedIn, isTrue);
-    // 明确未登录才覆盖
-    await AuthStore.save(const AuthStatus(loggedIn: false));
-    expect(AuthStore.cached?.loggedIn, isFalse);
   });
 
   test('TrackDetail 紧凑序列化往返：点/海拔/时间/标注/图片/统计保持一致', () {

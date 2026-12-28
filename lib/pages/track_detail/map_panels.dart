@@ -267,7 +267,7 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                     SizedBox(width: 8),
                     Text(
                       '原路返回',
-                      style: AppText.headline.copyWith(color: Colors.white),
+                      style: AppText.label.copyWith(color: Colors.white),
                     ),
                   ],
                 ),

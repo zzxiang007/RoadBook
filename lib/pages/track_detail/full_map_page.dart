@@ -1880,7 +1880,7 @@ class _FullMapPageState extends State<_FullMapPage>
                                       widget.title,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: AppText.headline.copyWith(
+                                      style: AppText.nav.copyWith(
                                         color: AppColors.ink,
                                         letterSpacing: -0.1,
                                       ),

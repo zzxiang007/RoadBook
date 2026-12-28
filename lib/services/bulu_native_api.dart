@@ -353,33 +353,6 @@ class BuluNativeApi {
     return nativeTrackMetaFromRaw(Map<String, dynamic>.from(d));
   }
 
-  // ------------------------------------------------------------------ 路评
-
-  /// 线路路评（App 线路详情页同款接口，匿名可读）。
-  Future<RouteCommentsOutcome> fetchRouteComments(
-    String routeId, {
-    int page = 1,
-    int pageSize = 3,
-  }) async {
-    final data = await getJson('/destintion/routeCommentList', [
-      MapEntry('routeId', Uri.encodeComponent(routeId)),
-      const MapEntry('sortType', '0'),
-      MapEntry('currPageIndex', '$page'),
-      MapEntry('pageSize', '$pageSize'),
-    ]);
-    _ensureOk(data);
-    final raw = data['data'];
-    final out = <RouteComment>[];
-    if (raw is List) {
-      for (final e in raw) {
-        if (e is! Map) continue;
-        final c = routeCommentFromRaw(Map<String, dynamic>.from(e));
-        if (c != null) out.add(c);
-      }
-    }
-    return RouteCommentsOutcome.ok(out, hasMore: out.length >= pageSize);
-  }
-
   /// 线路详情（用于解析 `/mc/route/detail` 链接）→ 对应轨迹编号、线路名与线路信息。
   Future<({String trackId, String title, NativeTrackMeta? meta})?> routeTrack(
     String routeId,
@@ -607,27 +580,6 @@ NativeTrackMeta nativeRouteDetailToMeta(Map<String, dynamic> raw) {
     viewTypeName: _nonEmpty(raw['viewTypeName']),
     riskName: _nonEmpty(raw['riskName']),
     suitableMonth: _nonEmpty(raw['suitableMonth']),
-  );
-}
-
-/// 线路路评条目（routeCommentList 单项）→ [RouteComment]。
-RouteComment? routeCommentFromRaw(Map<String, dynamic> raw) {
-  final c = raw['routeComment'];
-  if (c is! Map) return null;
-  final m = Map<String, dynamic>.from(c);
-  final content = (m['content'] ?? '').toString().trim();
-  if (content.isEmpty) return null;
-  final user = m['simpleUserInfo'];
-  final nick = user is Map ? (user['nickName'] ?? '').toString().trim() : '';
-  return RouteComment(
-    id: _intOf(m['id']) ?? 0,
-    author: nick.isEmpty ? '山友' : nick,
-    content: content,
-    date: _dateOf(m['createTime']),
-    recommend: _intOf(m['recommend']) ?? 0,
-    completed: _intOf(m['isCompleted']) == 1,
-    replies: _intOf(m['replayNum']) ?? 0,
-    useful: _intOf(m['usefulNum']) ?? 0,
   );
 }
 

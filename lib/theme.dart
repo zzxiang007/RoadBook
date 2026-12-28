@@ -250,49 +250,38 @@ class AppHaptics {
   static void error() => HapticFeedback.heavyImpact();
 }
 
-/// 字号阶梯对齐主流中文 App（两步路等）：26 / 17 / 16 / 15 / 14 / 13 / 12；
-/// 字重取 400 / 500 / 700，避免中文合成半粗体发糊。页面与组件不手写 fontSize，一律引用这里的令牌。
-/// 可识别性优先：最小字号 12（仅徽标/角标/地图标注），常规辅助信息 ≥13，正文 ≥14；
-/// 禁止用 FittedBox / Transform 缩放把文字压到 12 以下，放不下就换行或删减信息。
-/// 数字读数统一用 [metricHero] / [metric] / [metricMid] / [metricSmall] / [metricLabel] / [metricCaption] / [meta]（等宽数字）。
+/// 文字层级标准（全应用唯一来源，页面与组件不手写 fontSize，也不新增字号档位）：
+/// 1. 标题类（700）：页面/大区块 [title] 20、导航栏/弹窗 [nav] 17、卡片/列表项 [headline] 16。
+/// 2. 正文类（400）：正文 [body] 15、次级说明 [bodySmall] 13、元信息/概览 [meta] 14（等宽数字）。
+/// 3. 操作/标签类：[label] 14/500 用于按钮、筛选、短标签；[labelStrong] 14/700 用于提示条标题、行内小标题。
+/// 4. 脚注/徽标：[caption] 12/400、[captionStrong] 12/500；12 仅限徽标、角标与地图标注。
+/// 5. 读数类：metricHero 36 / metric 22 / metricMid 18 / metricSmall 14 / metricLabel 12 / metricCaption 13。
+/// 字重只用 400 / 500 / 700，避免中文合成半粗发糊；标题与关键数值 700，正文与说明 400，按钮短标签 500。
+/// 链接类操作使用 [label] + 强调色，不得用 [headline]；禁止用 FittedBox / Transform 缩放把文字压到 12 以下。
 class AppText {
   /// 全应用字号下限。
   static const double minFontSize = 12;
 
-  static const TextStyle largeTitle = TextStyle(
-    fontSize: 26,
-    fontWeight: FontWeight.w700,
-    letterSpacing: -0.2,
-    color: AppColors.ink,
-    height: 1.25,
-  );
+  /// 页面 / 大区块标题：20 / 700。
   static const TextStyle title = TextStyle(
-    fontSize: 17,
+    fontSize: 20,
     fontWeight: FontWeight.w700,
     color: AppColors.ink,
     height: 1.3,
   );
 
-  /// 导航栏标题、弹窗标题、按钮文字：17 / 600。
+  /// 导航栏标题、弹窗标题：17 / 700。
   static const TextStyle nav = TextStyle(
     fontSize: 17,
-    fontWeight: FontWeight.w600,
+    fontWeight: FontWeight.w700,
     color: AppColors.ink,
     height: 1.3,
   );
 
-  /// 大号正文（输入框、强调说明）：16 / 400。
-  static const TextStyle bodyLarge = TextStyle(
-    fontSize: 16,
-    fontWeight: FontWeight.w400,
-    color: AppColors.ink,
-    height: 1.5,
-  );
-
-  /// 列表卡片标题、分组标题：16 / 500。
+  /// 卡片标题、列表项标题、弹窗区块标题：16 / 700。
   static const TextStyle headline = TextStyle(
     fontSize: 16,
-    fontWeight: FontWeight.w500,
+    fontWeight: FontWeight.w700,
     color: AppColors.ink,
     height: 1.35,
   );
@@ -303,10 +292,18 @@ class AppText {
     height: 1.5,
   );
 
-  /// 小号强调（小按钮、标签文字）：14 / 500。
+  /// 小号强调（按钮、筛选、短标签）：14 / 500。
   static const TextStyle label = TextStyle(
     fontSize: 14,
     fontWeight: FontWeight.w500,
+    color: AppColors.ink,
+    height: 1.3,
+  );
+
+  /// 行内小标题（提示条标题、对照表头）：14 / 700。
+  static const TextStyle labelStrong = TextStyle(
+    fontSize: 14,
+    fontWeight: FontWeight.w700,
     color: AppColors.ink,
     height: 1.3,
   );
@@ -319,7 +316,7 @@ class AppText {
     height: 1.45,
   );
 
-  /// 列表元信息（距离、爬升、用时、人数）：14 / 400，等宽数字。
+  /// 列表元信息（距离、爬升、用时、人数）：14 / 400，等宽数字，弱于正文与 [metricSmall]。
   static const TextStyle meta = TextStyle(
     fontSize: 14,
     fontWeight: FontWeight.w400,
@@ -328,7 +325,7 @@ class AppText {
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
-  /// 徽标 / 角标：12 / 500。
+  /// 徽标 / 角标：12 / 500（仅徽标、角标、地图标注允许 12）。
   static const TextStyle captionStrong = TextStyle(
     fontSize: 12,
     fontWeight: FontWeight.w500,
@@ -370,10 +367,10 @@ class AppText {
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
-  /// 行内读数（卡片距离、列表数值）：14 / 600。
+  /// 行内读数（卡片距离、列表数值、对照表数值）：14 / 700。
   static const TextStyle metricSmall = TextStyle(
     fontSize: 14,
-    fontWeight: FontWeight.w600,
+    fontWeight: FontWeight.w700,
     height: 1.2,
     color: AppColors.ink,
     fontFeatures: [FontFeature.tabularFigures()],
@@ -479,7 +476,7 @@ ThemeData buildAppTheme() {
         side: const BorderSide(color: AppColors.lineSoft, width: 1),
       ),
       titleTextStyle: AppText.nav,
-      contentTextStyle: AppText.bodySmall,
+      contentTextStyle: AppText.body,
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: AppColors.paper,
@@ -508,7 +505,7 @@ ThemeData buildAppTheme() {
         disabledBackgroundColor: AppColors.forest.withValues(alpha: 0.35),
         disabledForegroundColor: AppColors.snow.withValues(alpha: 0.85),
         shape: const StadiumBorder(),
-        textStyle: AppText.nav,
+        textStyle: AppText.headline,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -518,7 +515,7 @@ ThemeData buildAppTheme() {
         foregroundColor: AppColors.forest,
         backgroundColor: AppColors.surface,
         shape: const StadiumBorder(),
-        textStyle: AppText.headline,
+        textStyle: AppText.label,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -526,7 +523,7 @@ ThemeData buildAppTheme() {
         foregroundColor: AppColors.forest,
         minimumSize: const Size(44, 44),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        textStyle: AppText.headline,
+        textStyle: AppText.label,
       ),
     ),
     snackBarTheme: SnackBarThemeData(

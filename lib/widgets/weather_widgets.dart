@@ -24,81 +24,6 @@ import 'ui_kit.dart';
   return (icon: AppIcons.partlyCloudy, color: AppColors.inkSub);
 }
 
-/// 逐小时天气条：时间 / 图标 / 温度 / 降水概率（≥30% 才显示），等宽排列。
-class HourlyWeatherStrip extends StatelessWidget {
-  const HourlyWeatherStrip({
-    super.key,
-    required this.hours,
-    this.textColor,
-    this.subColor,
-  });
-
-  final List<HourWeather> hours;
-  final Color? textColor;
-  final Color? subColor;
-
-  @override
-  Widget build(BuildContext context) {
-    if (hours.isEmpty) return const SizedBox.shrink();
-    final fg = textColor ?? AppColors.ink;
-    final sub = subColor ?? AppColors.inkSub;
-    // 行高随系统字号放大，但默认字号下保持原尺寸不变
-    final scaler = MediaQuery.textScalerOf(context);
-    double lineH(double min, double size, double height) =>
-        math.max(min, scaler.scale(size) * height);
-    return Row(
-      children: [
-        for (var i = 0; i < hours.length; i++)
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: lineH(18, 13, 1.3),
-                  child: Text(
-                    i == 0 ? '现在' : hours[i].hourLabel,
-                    maxLines: 1,
-                    style: AppText.bodySmall.copyWith(color: sub, height: 1.3),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                SizedBox(
-                  height: 22,
-                  child: Icon(
-                    weatherGlyph(hours[i].code).icon,
-                    size: 18,
-                    color: weatherGlyph(hours[i].code).color,
-                  ),
-                ),
-                const SizedBox(height: 1),
-                SizedBox(
-                  height: lineH(17, 13, 1.3),
-                  child: Text(
-                    '${hours[i].temp.round()}°',
-                    style: AppText.label.copyWith(color: fg),
-                  ),
-                ),
-                SizedBox(
-                  height: lineH(18, 13, 1.3),
-                  child: hours[i].precipProb >= 30
-                      ? Text(
-                          '${hours[i].precipProb}%',
-                          style: AppText.bodySmall.copyWith(
-                            color: AppColors.blue,
-                            fontWeight: FontWeight.w500,
-                            height: 1.3,
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-}
-
 /// 搜索结果顶部的目的地天气：一句话结论 + 未来 7 天。
 /// 弱网/离线时只展示已缓存内容，没有缓存则静默隐藏。
 class DestinationWeatherCard extends StatefulWidget {
@@ -180,7 +105,7 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                       place.displayName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppText.label.copyWith(color: AppColors.ink),
+                      style: AppText.headline.copyWith(color: AppColors.ink),
                     ),
                   ),
                   Text(
@@ -199,7 +124,7 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                     Expanded(
                       child: Text(
                         advice,
-                        style: AppText.label.copyWith(color: AppColors.ink, height: 1.35),
+                        style: AppText.body.copyWith(color: AppColors.ink, height: 1.4),
                       ),
                     ),
                   ],
@@ -269,7 +194,7 @@ class _DayCell extends StatelessWidget {
           height: lineH(17, 13, 1.3),
           child: Text(
             '${d.maxTemp.round()}°',
-            style: AppText.label.copyWith(color: AppColors.ink),
+            style: AppText.metricSmall.copyWith(color: AppColors.ink),
           ),
         ),
         SizedBox(

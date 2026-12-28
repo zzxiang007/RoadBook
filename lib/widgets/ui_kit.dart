@@ -229,7 +229,7 @@ class SectionCard extends StatelessWidget {
   }
 }
 
-/// iOS 分组列表标题（小号次要文字）。
+/// 分组标题（16 / 700，深林色）。
 class SectionHeader extends StatelessWidget {
   const SectionHeader({super.key, required this.title, this.trailing});
 
@@ -549,7 +549,7 @@ class AppStateNotice extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: AppText.label.copyWith(color: _titleColor),
+                style: AppText.labelStrong.copyWith(color: _titleColor),
               ),
               if (message != null) ...[
                 const SizedBox(height: 2),
@@ -726,55 +726,4 @@ void showIosToast(BuildContext context, String text, {double bottom = 24}) {
       shape: const StadiumBorder(),
     ),
   );
-}
-
-/// 主操作按钮：松林绿实色胶囊（无渐变、无投影，靠色块本身成为页面唯一主行动）。
-class AlpinePrimaryButton extends StatelessWidget {
-  const AlpinePrimaryButton({
-    super.key,
-    required this.label,
-    this.onPressed,
-    this.busy = false,
-    this.busyLabel,
-  });
-
-  final String label;
-  final VoidCallback? onPressed;
-  final bool busy;
-  final String? busyLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onPressed != null && !busy;
-    return AppPressable(
-      onTap: enabled ? onPressed : null,
-      borderRadius: BorderRadius.circular(999),
-      pressedScale: 0.98,
-      child: AnimatedOpacity(
-        duration: AppMotion.fast,
-        opacity: enabled || busy ? 1 : 0.55,
-        child: Container(
-          height: 52,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: AppColors.forest,
-            borderRadius: BorderRadius.circular(AppRadius.pill),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (busy) ...[
-                const AlpineLoader(size: 20, onDark: true),
-                const SizedBox(width: 10),
-              ],
-              Text(
-                busy ? (busyLabel ?? label) : label,
-                style: AppText.nav.copyWith(letterSpacing: 0.6, color: AppColors.snow),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }

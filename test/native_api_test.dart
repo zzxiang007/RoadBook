@@ -491,47 +491,6 @@ void main() {
       expect(link.resolvedRouteId, '290180');
     });
 
-    test('路评映射：作者/内容/时间/推荐/已走完/回复与有用数', () {
-      final c = routeCommentFromRaw({
-        'routeComment': {
-          'id': 6157,
-          'simpleUserInfo': {'nickName': '厦门-胡一刀'},
-          'content': '本来想去西海大峡谷的，说关闭了',
-          'createTime': 1797826715000,
-          'recommend': -1,
-          'isCompleted': 0,
-          'replayNum': 2,
-          'usefulNum': 3,
-        },
-      })!;
-      expect(c.id, 6157);
-      expect(c.author, '厦门-胡一刀');
-      expect(c.content, '本来想去西海大峡谷的，说关闭了');
-      expect(c.recommend, -1);
-      expect(c.completed, isFalse);
-      expect(c.replies, 2);
-      expect(c.useful, 3);
-      expect(c.date, matches(r'^\d{4}-\d{2}-\d{2}$'));
-      final recommended = routeCommentFromRaw({
-        'routeComment': {
-          'id': 1,
-          'content': '值得走',
-          'recommend': 1,
-          'isCompleted': 1,
-        },
-      })!;
-      expect(recommended.author, '山友');
-      expect(recommended.recommend, 1);
-      expect(recommended.completed, isTrue);
-      expect(
-        routeCommentFromRaw({
-          'routeComment': {'content': '  '},
-        }),
-        isNull,
-      );
-      expect(routeCommentFromRaw({'routeComment': null}), isNull);
-    });
-
     test('标注点照片缓存往返；旧缓存无 photos 回退空列表', () {
       final d = TrackDetail(
         trackId: '1',

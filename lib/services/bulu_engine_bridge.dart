@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/track_models.dart';
@@ -18,18 +17,6 @@ class BridgeBuluEngine implements BuluDataSource {
 
   // 复用连接，避免每次请求重新握手
   final http.Client _client = http.Client();
-
-  @override
-  String get modeLabel => '真实数据（本机 · 两步路实时）';
-
-  @override
-  bool get requiresLogin => true;
-
-  @override
-  Widget? buildOffscreenHost() => null;
-
-  @override
-  Future<void> warmUp() async {}
 
   @override
   Future<TrackExtrasResult> fetchTrackExtras(
@@ -111,78 +98,6 @@ class BridgeBuluEngine implements BuluDataSource {
 
   @override
   Future<NativeTrackMeta?> fetchTrackMeta(String id) async => null;
-
-  @override
-  Future<RouteCommentsOutcome> fetchRouteComments(
-    String routeId, {
-    int page = 1,
-    int pageSize = 3,
-  }) async => const RouteCommentsOutcome.ok([], hasMore: false);
-
-  @override
-  Future<AuthStatus> checkLogin() async {
-    final data = await _get(
-      '/api/status',
-      const {},
-      timeout: const Duration(seconds: 4),
-    );
-    if (data == null) return const AuthStatus(loggedIn: false);
-    if (data['error'] != null) {
-      return AuthStatus(loggedIn: false, error: _errorOf(data, '登录态检测失败'));
-    }
-    final username = data['username']?.toString();
-    return AuthStatus(
-      loggedIn: data['logged'] == true,
-      username: (username == null || username.isEmpty) ? null : username,
-    );
-  }
-
-  @override
-  Future<AuthStatus> checkLoginFast() async {
-    final data = await _get('/api/status', const {
-      'fast': '1',
-    }, timeout: const Duration(seconds: 3));
-    if (data == null) return const AuthStatus(loggedIn: false);
-    final username = data['username']?.toString();
-    return AuthStatus(
-      loggedIn: data['logged'] == true,
-      username: (username == null || username.isEmpty) ? null : username,
-      error: data['error'] == null ? null : _errorOf(data, '登录态检测失败'),
-    );
-  }
-
-  @override
-  Future<LoginResult> login(String username, String password) async =>
-      const LoginResult.error('网页预览不支持账号密码直接登录，请使用 APK 版本');
-
-  @override
-  Future<SmsCodeResult> sendSmsCode(String phone) async =>
-      const SmsCodeResult.error('网页预览不支持短信验证码登录，请使用 APK 版本');
-
-  @override
-  Future<LoginResult> loginWithSms(String phone, String code) async =>
-      const LoginResult.error('网页预览不支持短信验证码登录，请使用 APK 版本');
-
-  @override
-  Future<LoginLaunch> openLogin() async {
-    final data = await _get(
-      '/api/login',
-      const {},
-      timeout: const Duration(seconds: 6),
-    );
-    final error = data?['error'];
-    if (error != null) {
-      return LoginLaunch(
-        LoginKind.externalBrowser,
-        message:
-            '自动打开登录页失败：${sanitizeError(error, fallback: '请手动打开 Edge 窗口登录')}',
-      );
-    }
-    return const LoginLaunch(
-      LoginKind.externalBrowser,
-      message: '已在 Edge 窗口打开两步路登录页，登录完成后回到这里会自动检测。',
-    );
-  }
 
   @override
   Future<CityResult> detectCity({double? lat, double? lng}) async {

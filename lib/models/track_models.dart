@@ -892,7 +892,7 @@ class NearbyOutcome {
   final bool needLogin;
 }
 
-/// 数据引擎返回的结果：要么有 detail，要么有错误/需要登录标记。
+/// 数据引擎返回的结果：要么有 detail，要么有错误 / 被站点拦截标记。
 class TrackFetchResult {
   const TrackFetchResult.ok(this.detail) : error = null, needLogin = false;
 
@@ -942,45 +942,4 @@ class TrackExtrasResult {
   final TrackDetail? detail;
 
   bool get anyRequested => requestedMarkers || requestedImages;
-}
-
-/// 两步路线路路评（只读）。
-class RouteComment {
-  const RouteComment({
-    required this.id,
-    required this.author,
-    required this.content,
-    this.date,
-    this.recommend = 0,
-    this.completed = false,
-    this.replies = 0,
-    this.useful = 0,
-  });
-
-  final int id;
-  final String author;
-  final String content;
-
-  /// 评论日期（yyyy-MM-dd）。
-  final String? date;
-
-  /// 1 表示推荐；其余值不展示推荐标记。
-  final int recommend;
-
-  /// 作者是否已走完该线路。
-  final bool completed;
-  final int replies;
-  final int useful;
-}
-
-class RouteCommentsOutcome {
-  const RouteCommentsOutcome.ok(this.items, {this.hasMore = false})
-    : error = null;
-  const RouteCommentsOutcome.error(this.error)
-    : items = const [],
-      hasMore = false;
-
-  final List<RouteComment> items;
-  final bool hasMore;
-  final String? error;
 }

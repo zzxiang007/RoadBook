@@ -218,7 +218,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
               children: [
                 Text(
                   '取消收藏',
-                  style: AppText.headline.copyWith(color: Colors.white),
+                  style: AppText.label.copyWith(color: Colors.white),
                 ),
                 SizedBox(width: 6),
                 Icon(AppIcons.favoriteBroken, size: 18, color: Colors.white),
@@ -234,7 +234,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     '将《${item.displayTitle}》移出收藏，已下载的离线包会保留。',
-                    style: AppText.bodySmall,
+                    style: AppText.body.copyWith(color: AppColors.inkSub),
                   ),
                 ),
                 actions: [

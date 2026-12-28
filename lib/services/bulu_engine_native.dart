@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:flutter/widgets.dart';
-
 import '../models/track_models.dart';
 import 'bulu_data_source.dart';
 import 'bulu_native_api.dart';
@@ -19,18 +17,6 @@ class NativeBuluEngine implements BuluDataSource {
   final Map<String, List<List<TrackPoint>>> _pathCache = {};
 
   static const int _nearbyWorkers = 3;
-
-  @override
-  String get modeLabel => '两步路原生接口';
-
-  @override
-  bool get requiresLogin => false;
-
-  @override
-  Widget? buildOffscreenHost() => null;
-
-  @override
-  Future<void> warmUp() async {}
 
   // ---------------------------------------------------------------- 搜索
 
@@ -282,25 +268,6 @@ class NativeBuluEngine implements BuluDataSource {
     );
   }
 
-  // ---------------------------------------------------------------- 路评
-
-  @override
-  Future<RouteCommentsOutcome> fetchRouteComments(
-    String routeId, {
-    int page = 1,
-    int pageSize = 3,
-  }) async {
-    final id = routeId.trim();
-    if (id.isEmpty) return const RouteCommentsOutcome.ok([], hasMore: false);
-    try {
-      return await _api.fetchRouteComments(id, page: page, pageSize: pageSize);
-    } on BuluApiException catch (e) {
-      return RouteCommentsOutcome.error(e.message);
-    } catch (_) {
-      return const RouteCommentsOutcome.error('路评加载失败');
-    }
-  }
-
   // ---------------------------------------------------------------- 附近线路
 
   @override
@@ -416,30 +383,7 @@ class NativeBuluEngine implements BuluDataSource {
     return _safeSimpleMeta(clean);
   }
 
-  // ---------------------------------------------------------------- 登录态 / 城市
-
-  @override
-  Future<AuthStatus> checkLogin() async => const AuthStatus(loggedIn: false);
-
-  @override
-  Future<AuthStatus> checkLoginFast() async =>
-      const AuthStatus(loggedIn: false);
-
-  @override
-  Future<LoginLaunch> openLogin() async =>
-      const LoginLaunch(LoginKind.inAppWebView);
-
-  @override
-  Future<LoginResult> login(String username, String password) async =>
-      const LoginResult.error('原生接口免登录，无需账号登录');
-
-  @override
-  Future<SmsCodeResult> sendSmsCode(String phone) async =>
-      const SmsCodeResult.error('原生接口免登录，无需短信验证码');
-
-  @override
-  Future<LoginResult> loginWithSms(String phone, String code) async =>
-      const LoginResult.error('原生接口免登录，无需账号登录');
+  // ---------------------------------------------------------------- 城市
 
   static String _normalizeCity(String city) {
     var c = city.trim();

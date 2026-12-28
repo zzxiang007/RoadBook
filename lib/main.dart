@@ -8,7 +8,6 @@ import 'models/track_models.dart';
 import 'pages/home_page.dart';
 
 import 'pages/track_detail_page.dart';
-import 'services/auth_store.dart';
 import 'services/bulu_data_source.dart';
 import 'services/detail_cache.dart';
 import 'services/engine_factory.dart';
@@ -40,12 +39,10 @@ Future<void> main() async {
     ),
   );
   // 冷启动前只等首屏必需的轻量读取（SharedPreferences / 平台通道）：
-  // 登录态直接按上次结果渲染，不再先闪一下“未登录”再确认；
   // 如果应用曾在轨迹详情页被系统回收，第一屏就直接是原轨迹详情页（数据走本地缓存）。
   final restoreFuture = SessionStore.readDetail();
   final launchLinkFuture = NativeBridge.takeLaunchLink();
   final launchFileFuture = NativeBridge.takeLaunchTrackFile();
-  final authFuture = AuthStore.load();
   final favoritesFuture = FavoritesStore.load();
   // 文件型缓存与索引不阻塞首帧：与首帧渲染并行加载，完成后通过 notifier 刷新界面，
   // 保证任何时候点开应用都能立刻看到首屏。
@@ -54,7 +51,6 @@ Future<void> main() async {
   // 旧版搜索/附近缓存存在 SharedPreferences 里，首帧后迁入文件缓存并清理，缩小 prefs 体积
   unawaited(SearchCache.migrateLegacyPrefs().then((_) => NearbyCache.migrateLegacyPrefs()));
   final restoreDetail = await restoreFuture;
-  await authFuture;
   await favoritesFuture;
   final launchLink = await launchLinkFuture;
   final launchFile = await launchFileFuture;
@@ -91,10 +87,8 @@ class _RoadBookAppState extends State<RoadBookApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     NativeBridge.setLinkListener(_onIncomingLink);
     NativeBridge.setTrackFileListener(_onIncomingTrackFile);
-    // 首帧之后立刻预热离屏 WebView 的签名请求环境，与首页缓存渲染并行，
-    // 让首次搜索/点开详情少等一段初始化时间。
+    // 首帧之后补齐收藏轨迹未完成的离线包，与首页缓存渲染并行。
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      unawaited(_engine.warmUp());
       unawaited(_autoCompleteOffline());
       // 若运行中/启动瞬间收到的链接/文件尚未消费，这里补一次关闭竞态
       final pending = await NativeBridge.takeLaunchLink();
@@ -198,74 +192,29 @@ class _RoadBookAppState extends State<RoadBookApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final host = _engine.buildOffscreenHost();
     final restoring = widget.restoreDetail != null;
     return EngineScope(
       engine: _engine,
-      // Stack 位于 MaterialApp 外层，需要显式提供文字方向，否则会在启动时报错。
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: Stack(
-          children: [
-            MaterialApp(
-              title: '找轨迹',
-              navigatorKey: _navKey,
-              debugShowCheckedModeBanner: false,
-              theme: buildAppTheme(),
-              themeMode: ThemeMode.light,
-              builder: (context, child) => MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.3,
-                child: CupertinoTheme(
-                  data: buildCupertinoTheme(),
-                  child: child ?? const SizedBox.shrink(),
-                ),
-              ),
-              home: restoring ? null : const HomePage(),
-              initialRoute: restoring ? '/' : null,
-              onGenerateInitialRoutes: restoring ? _initialRoutes : null,
-              onGenerateRoute: restoring
-                  ? (settings) =>
-                      CupertinoPageRoute<void>(builder: (_) => const HomePage())
-                  : null,
-            ),
-            // 离屏 WebView：承担两步路网页的登录态与取数，平时不参与界面展示。
-            // Android 的平台视图（PlatformView）由原生层绘制，Visibility/Opacity 对它无效，
-            // 平时必须把它移出屏幕。登录验证码阶段通过 loginCaptchaOverlayActive 把它
-            // 临时提到前台，让用户亲手拖动滑块完成阿里云验证。
-            if (host != null)
-              ValueListenableBuilder<bool>(
-                valueListenable: loginCaptchaOverlayActive,
-                builder: (context, active, _) {
-                  // 保持 host 始终处于相同的父级链路，只移动位置与尺寸：
-                  // PlatformView 在不同父级之间迁移会触发 child == _child 断言。
-                  return Positioned.fill(
-                    child: IgnorePointer(
-                      ignoring: !active,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ColoredBox(
-                            color: active
-                                ? Colors.black.withValues(alpha: 0.6)
-                                : Colors.transparent,
-                          ),
-                          Positioned(
-                            left: active ? 0 : -10000,
-                            top: active ? 0 : -10000,
-                            right: active ? 0 : null,
-                            bottom: active ? 0 : null,
-                            width: active ? null : 390,
-                            height: active ? null : 780,
-                            child: host,
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-          ],
+      child: MaterialApp(
+        title: '找轨迹',
+        navigatorKey: _navKey,
+        debugShowCheckedModeBanner: false,
+        theme: buildAppTheme(),
+        themeMode: ThemeMode.light,
+        builder: (context, child) => MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.3,
+          child: CupertinoTheme(
+            data: buildCupertinoTheme(),
+            child: child ?? const SizedBox.shrink(),
+          ),
         ),
+        home: restoring ? null : const HomePage(),
+        initialRoute: restoring ? '/' : null,
+        onGenerateInitialRoutes: restoring ? _initialRoutes : null,
+        onGenerateRoute: restoring
+            ? (settings) =>
+                CupertinoPageRoute<void>(builder: (_) => const HomePage())
+            : null,
       ),
     );
   }
