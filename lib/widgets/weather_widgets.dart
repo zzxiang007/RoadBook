@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../services/weather_service.dart';
 import '../theme.dart';
-import '../utils/formatters.dart';
 import 'alpine_motion.dart';
 import 'outdoor_icons.dart';
 import 'ui_kit.dart';
@@ -119,7 +118,17 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(AppIcons.partlyCloudy, size: 14, color: AppColors.sunrise),
+                    SizedBox(
+                      width: 14,
+                      height: MediaQuery.textScalerOf(context).scale(15) * 1.4,
+                      child: const Center(
+                        child: Icon(
+                          AppIcons.partlyCloudy,
+                          size: 14,
+                          color: AppColors.sunrise,
+                        ),
+                      ),
+                    ),
                     const SizedBox(width: 5),
                     Expanded(
                       child: Text(
@@ -147,14 +156,6 @@ class _DestinationWeatherCardState extends State<DestinationWeatherCard> {
                       Expanded(child: _DayCell(d: days[i])),
                     ],
                   ],
-                ),
-                const SizedBox(height: 9),
-                Text(
-                  '未来 7 天预报 · 更新于 ${formatShortDateTime(snap.at)}',
-                  style: AppText.bodySmall.copyWith(
-                    color: AppColors.inkTertiary,
-                    height: 1.35,
-                  ),
                 ),
               ],
             ],

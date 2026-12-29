@@ -1224,21 +1224,9 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                                   ],
                                 ),
                               ),
-                              Positioned(
-                                top: 10,
-                                right: 10,
-                                child: GlassIconButton(
-                                  icon: AppIcons.fullscreen,
-                                  iconSize: 19,
-                                  iconColor: AppColors.ink,
-                                  tooltip: '徒步详情页',
-                                  size: 42,
-                                  onTap: _openFullMap,
-                                ),
-                              ),
                               // 轨迹操作放在地图控制区，悬在内容之上会遮住海拔剖面
                               Positioned(
-                                top: 58,
+                                top: 10,
                                 right: 10,
                                 child: GlassIconButton(
                                   icon: AppIcons.more,
@@ -1308,19 +1296,18 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                                   onTap: _locating ? null : _centerOnMe,
                                 ),
                               ),
-                              // 只有地图被拖走/缩放后才出现，平时不占地图角落
-                              if (_mapMoved)
-                                Positioned(
-                                  right: 10,
-                                  bottom: 10,
-                                  child: GlassIconButton(
-                                    icon: AppIcons.fitTrack,
-                                    iconSize: 19,
-                                    tooltip: '适应轨迹',
-                                    size: 42,
-                                    onTap: _refit,
-                                  ),
+                              // 适应轨迹常驻，地图拖走/缩放后随时可一键回正
+                              Positioned(
+                                right: 10,
+                                bottom: 10,
+                                child: GlassIconButton(
+                                  icon: AppIcons.fitTrack,
+                                  iconSize: 19,
+                                  tooltip: '适应轨迹',
+                                  size: 42,
+                                  onTap: _refit,
                                 ),
+                              ),
                               Positioned(
                                 left: 10,
                                 bottom: 10,

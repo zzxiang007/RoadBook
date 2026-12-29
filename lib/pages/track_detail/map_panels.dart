@@ -1092,41 +1092,31 @@ class _MapElevationPanelState extends State<_MapElevationPanel> {
   Widget build(BuildContext context) {
     final sel = widget.selDist;
     final user = widget.userDist;
-    final totalKm = widget.totalDist / 1000;
-    final String info;
-    if (sel != null) {
-      info =
-          '${(sel / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(sel).round()} m';
-    } else if (user != null) {
-      info =
-          '已走 ${(user / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(user).round()} m';
-    } else {
-      info = '全程 ${totalKm.toStringAsFixed(totalKm >= 10 ? 1 : 2)} km';
-    }
+    // 默认只留标题；点选或行进中才显示当前里程与海拔读数
+    final String? readout = sel != null
+        ? '${(sel / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(sel).round()} m'
+        : (user != null
+              ? '已走 ${(user / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(user).round()} m'
+              : null);
 
     final header = Row(
       children: [
         Text('海拔剖面', style: AppText.label.copyWith(color: AppColors.ink)),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            info,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppText.captionStrong.copyWith(
-              color: AppColors.inkSub,
-              fontFeatures: [FontFeature.tabularFigures()],
+        if (readout != null) ...[
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              readout,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: AppText.captionStrong.copyWith(
+                color: AppColors.inkSub,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 4),
-        Text(
-          '${widget.minEle.round()}–${widget.maxEle.round()} m',
-          style: AppText.caption.copyWith(
-            color: AppColors.inkSub,
-            fontFeatures: [FontFeature.tabularFigures()],
-          ),
-        ),
+        ],
       ],
     );
 
@@ -1214,7 +1204,7 @@ class _MapProfilePainter extends CustomPainter {
     final range = math.max(maxEle - minEle, 1.0);
     double xOf(double d) => (d / totalDist).clamp(0.0, 1.0) * w;
     double yOf(double e) =>
-        2 + (1 - ((e - minEle) / range).clamp(0.0, 1.0)) * (chartH - 4);
+        5 + (1 - ((e - minEle) / range).clamp(0.0, 1.0)) * (chartH - 10);
 
     final grid = Paint()
       ..color = AppColors.line.withValues(alpha: 0.62)
@@ -1255,6 +1245,42 @@ class _MapProfilePainter extends CustomPainter {
     canvas.drawPath(area, AppElevationPaint.fill(plot));
     canvas.drawPath(line, AppElevationPaint.shadow(strokeWidth: 5.0));
     canvas.drawPath(line, AppElevationPaint.line(plot, strokeWidth: 2.2));
+
+    // 最高/最低点：直接在曲线对应位置标出海拔，替代顶部范围数字
+    var hiIdx = 0;
+    var loIdx = 0;
+    for (var i = 1; i < samples.length; i++) {
+      if (samples[i].ele > samples[hiIdx].ele) hiIdx = i;
+      if (samples[i].ele < samples[loIdx].ele) loIdx = i;
+    }
+    void drawExtremum(int idx, {required bool high}) {
+      final s = samples[idx];
+      final x = xOf(s.dist);
+      final y = yOf(s.ele);
+      final color = high ? AppColors.sunriseInk : AppColors.forest;
+      canvas.drawCircle(Offset(x, y), 4.2, Paint()..color = AppColors.surface);
+      canvas.drawCircle(Offset(x, y), 2.6, Paint()..color = color);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${s.ele.round()}',
+          style: AppText.caption.copyWith(
+            color: color,
+            fontWeight: FontWeight.w700,
+            height: 1.0,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      var left = x + 6;
+      if (left + tp.width > w - 1) left = x - 6 - tp.width;
+      left = left.clamp(0.0, math.max(0.0, w - tp.width)).toDouble();
+      final top = high ? 0.5 : math.max(0.5, chartH - tp.height - 0.5);
+      tp.paint(canvas, Offset(left, top));
+    }
+
+    drawExtremum(loIdx, high: false);
+    drawExtremum(hiIdx, high: true);
 
     // 当前轨迹位置：蓝色竖线 + 蓝点
     final u = userDist;
