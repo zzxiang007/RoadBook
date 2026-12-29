@@ -40,7 +40,8 @@ class TrackCard extends StatelessWidget {
       ascentMeters: item.ascentMeters ?? meta?.climbMeters,
     );
     final publishDate =
-        (item.publishDate ?? meta?.publishDate ?? meta?.recordDate ?? '').trim();
+        (item.publishDate ?? meta?.publishDate ?? meta?.recordDate ?? '')
+            .trim();
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.card),
@@ -103,7 +104,7 @@ class TrackCard extends StatelessWidget {
                         ),
                         if (publishDate.isNotEmpty)
                           Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 5),
+                            padding: const EdgeInsets.symmetric(horizontal: 5),
                             child: Text(
                               '·',
                               style: AppText.bodySmall.copyWith(
@@ -271,7 +272,9 @@ class _ThumbState extends State<_Thumb> {
       final preview = _preview;
       if (preview == null) return fallback;
       return ClipRRect(
-        borderRadius: const BorderRadius.all(Radius.circular(AppRadius.control)),
+        borderRadius: const BorderRadius.all(
+          Radius.circular(AppRadius.control),
+        ),
         child: TrackRoutePreview(preview: preview, width: _w, height: _h),
       );
     }
@@ -315,7 +318,7 @@ class _ThumbState extends State<_Thumb> {
 }
 
 /// 轨迹概览数据：爬升 / 最高海拔 / 下载量（线型小图标 + 14 号数值，一行放得下）。
-/// 记录日期等次要信息留在详情页，不挤占列表卡片。
+/// 发布日期决定路线是否还可用，下载量反映热度，均保留在列表卡片上。
 class TrackStatsRow extends StatelessWidget {
   const TrackStatsRow({
     super.key,

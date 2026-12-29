@@ -298,13 +298,13 @@ class _CachePageState extends State<CachePage> {
         ),
         physics: const BouncingScrollPhysics(),
         children: [
+          const SectionHeader(title: '出行偏好'),
+          _buildPaceCard(),
+          const SizedBox(height: 24),
           if (_statsFailed)
             _buildStatsErrorCard()
           else
             _buildSummaryCard(totalText),
-          const SizedBox(height: 24),
-          const SectionHeader(title: '出行偏好'),
-          _buildPaceCard(),
           const SizedBox(height: 24),
           const SectionHeader(title: '缓存管理'),
           SectionCard(
@@ -418,60 +418,31 @@ class _CachePageState extends State<CachePage> {
   }
 
   Widget _buildSummaryCard(String totalText) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadius.card),
-        border: Border.all(color: AppColors.lineSoft, width: 0.5),
-      ),
+    return SectionCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: AppColors.forest,
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                ),
-                child: const Icon(AppIcons.offlineDone, size: 24, color: AppColors.snow),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '离线缓存',
-                      style: AppText.title.copyWith(color: AppColors.ink, height: 1.2),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '收藏即自动缓存 · 最多保留 300 条',
-                      style: AppText.bodySmall.copyWith(color: AppColors.inkSub, height: 1.3),
-                    ),
-                  ],
-                ),
+              const Icon(
+                AppIcons.offlineDone,
+                size: 18,
+                color: AppColors.forest,
               ),
               const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: AppColors.surface.withValues(alpha: 0.9),
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
-                  border: Border.all(color: AppColors.line, width: 1),
-                ),
-                child: Text(
-                  _countValue(_trackCount, '条'),
-                  style: AppText.label.copyWith(color: AppColors.forestDeep, fontFeatures: [FontFeature.tabularFigures()]),
+              Text('离线缓存', style: AppText.headline),
+              const Spacer(),
+              Text(
+                _countValue(_trackCount, '条'),
+                style: AppText.bodySmall.copyWith(
+                  color: AppColors.inkSub,
+                  fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
@@ -480,64 +451,33 @@ class _CachePageState extends State<CachePage> {
                 totalText,
                 style: _loading
                     ? AppText.metric.copyWith(color: AppColors.forestDeep)
-                    : AppText.metricHero.copyWith(
+                    : AppText.metric.copyWith(
                         color: AppColors.forestDeep,
-                        letterSpacing: -0.6,
+                        letterSpacing: -0.3,
                       ),
               ),
               const SizedBox(width: 8),
-              Text(
-                '已占用空间',
-                style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
               Expanded(
-                child: _CacheTile(
-                  icon: AppIcons.route,
-                  color: AppColors.forest,
-                  title: '轨迹与海拔',
-                  value: _countValue(_trackCount, '条'),
-                  sub: _bytesValue(_trackBytes),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _CacheTile(
-                  icon: AppIcons.photo,
-                  color: AppColors.sunriseInk,
-                  title: '相册照片',
-                  value: _countValue(_photoFiles, '张'),
-                  sub: _bytesValue(_photoBytes),
+                child: Text(
+                  '已占用 · 收藏自动缓存，最多 300 条',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _CacheTile(
-                  icon: AppIcons.grid,
-                  color: AppColors.blue,
-                  title: '底图与等高线',
-                  value: _countValue(_tileFiles, '张'),
-                  sub: _bytesValue(_tileBytes),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _CacheTile(
-                  icon: AppIcons.thumb,
-                  color: AppColors.moss,
-                  title: '列表缩略图',
-                  value: _countValue(_thumbFiles, '张'),
-                  sub: _bytesValue(_thumbBytes),
-                ),
-              ),
+          const SizedBox(height: 10),
+          _CacheBreakdown(
+            items: [
+              if (_trackBytes > 0 || _trackCount > 0)
+                ('轨迹与海拔', '${_countValue(_trackCount, '条')} · ${_bytesValue(_trackBytes)}'),
+              if (_photoBytes > 0 || _photoFiles > 0)
+                ('相册照片', '${_countValue(_photoFiles, '张')} · ${_bytesValue(_photoBytes)}'),
+              if (_tileBytes > 0 || _tileFiles > 0)
+                ('底图与等高线', '${_countValue(_tileFiles, '张')} · ${_bytesValue(_tileBytes)}'),
+              if (_thumbBytes > 0 || _thumbFiles > 0)
+                ('列表缩略图', '${_countValue(_thumbFiles, '张')} · ${_bytesValue(_thumbBytes)}'),
             ],
           ),
         ],
@@ -546,63 +486,33 @@ class _CachePageState extends State<CachePage> {
   }
 }
 
-class _CacheTile extends StatelessWidget {
-  const _CacheTile({
-    required this.icon,
-    required this.color,
-    required this.title,
-    required this.value,
-    required this.sub,
-  });
+/// 缓存明细一行展示：各分项体积用「 · 」分隔。
+class _CacheBreakdown extends StatelessWidget {
+  const _CacheBreakdown({required this.items});
 
-  final IconData icon;
-  final Color color;
-  final String title;
-  final String value;
-  final String sub;
+  final List<(String, String)> items;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(11, 10, 11, 11),
-      decoration: BoxDecoration(
-        color: AppColors.surface.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.lineSoft, width: 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 15, color: color),
-              const SizedBox(width: 5),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.label.copyWith(color: AppColors.inkSub),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 7),
+    if (items.isEmpty) {
+      return Text(
+        '暂无离线内容',
+        style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
+      );
+    }
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      children: [
+        for (final item in items)
           Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppText.headline.copyWith(color: AppColors.ink, height: 1.2, fontFeatures: [FontFeature.tabularFigures()]),
+            '${item.$1} ${item.$2}',
+            style: AppText.bodySmall.copyWith(
+              color: AppColors.inkSub,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            sub,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary, fontFeatures: [FontFeature.tabularFigures()]),
-          ),
-        ],
-      ),
+      ],
     );
   }
 }

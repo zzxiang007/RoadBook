@@ -1,47 +1,56 @@
 part of '../track_detail_page.dart';
 
 /// 徒步详情页“图层与工具”入口：点开底部面板统一开关各图层，不再占一列图标按钮。
-class _MapToolsButton extends StatelessWidget {
-  const _MapToolsButton({
-    required this.loading,
+/// 地图右侧工具坞中的单个图标按钮：统一 44×44 点击区，无独立浮层影。
+class _MapDockButton extends StatelessWidget {
+  const _MapDockButton({
+    required this.icon,
+    required this.tooltip,
     required this.onTap,
+    this.loading = false,
   });
 
-  final bool loading;
+  final IconData icon;
+  final String tooltip;
   final VoidCallback onTap;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
-    final btn = AppPressable(
-      onTap: onTap,
-      pressedScale: 0.92,
-      semanticLabel: '图层与工具',
-      borderRadius: BorderRadius.circular(22),
-      child: GlassSurface(
-        borderRadius: BorderRadius.circular(22),
-        padding: EdgeInsets.zero,
-        blur: 0,
-        tint: AppColors.glassTint,
-        borderColor: AppColors.glassBorder,
-        shadow: true,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: loading
-                ? const AlpineLoader(size: 20)
-                : const Icon(
-                    AppIcons.layers,
-                    size: 20,
-                    color: AppColors.ink,
-                  ),
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        child: AppPressable(
+          onTap: onTap,
+          pressedScale: 0.92,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: loading
+                  ? const AlpineLoader(size: 18)
+                  : Icon(icon, size: 20, color: AppColors.ink),
+            ),
           ),
         ),
       ),
     );
-    return Tooltip(
-      message: '图层与工具',
-      child: Semantics(button: true, label: '图层与工具', child: btn),
+  }
+}
+
+/// 工具坞按钮之间的发丝分隔线。
+class _MapDockDivider extends StatelessWidget {
+  const _MapDockDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 24,
+      height: 0.5,
+      color: AppColors.lineSoft,
     );
   }
 }
@@ -89,7 +98,6 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
   Widget _row({
     required IconData icon,
     required String title,
-    String? subtitle,
     Widget? trailing,
     VoidCallback? onTap,
     bool loading = false,
@@ -117,24 +125,9 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    style: AppText.headline.copyWith(color: AppColors.ink),
-                  ),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 1),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-                    ),
-                  ],
-                ],
+              child: Text(
+                title,
+                style: AppText.headline.copyWith(color: AppColors.ink),
               ),
             ),
             ?trailing,
@@ -172,7 +165,6 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
             _row(
               icon: AppIcons.rain,
               title: '降水雷达',
-              subtitle: '未来 1 小时降雨预报，打开即自动播放',
               loading: _radar && widget.radarLoading,
               trailing: CupertinoSwitch(
                 value: _radar,
@@ -191,7 +183,6 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
               _row(
                 icon: AppIcons.profile,
                 title: '海拔剖面',
-                subtitle: '地图底部显示海拔曲线与当前位置',
                 trailing: CupertinoSwitch(
                   value: _profile,
                   activeTrackColor: AppColors.forest,
@@ -209,7 +200,6 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
               _row(
                 icon: AppIcons.kilometer,
                 title: '公里数',
-                subtitle: '在轨迹上标出每 1 公里的里程',
                 trailing: CupertinoSwitch(
                   value: _km,
                   activeTrackColor: AppColors.forest,
@@ -226,7 +216,6 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
             _row(
               icon: AppIcons.voice,
               title: '语音播报',
-              subtitle: '到站、拐弯、偏航语音提醒',
               trailing: CupertinoSwitch(
                 value: _voice,
                 activeTrackColor: AppColors.forest,
@@ -293,24 +282,37 @@ class _ScaleAttribution extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.88),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: AppColors.line.withValues(alpha: 0.8), width: 0.6),
+        border: Border.all(
+          color: AppColors.line.withValues(alpha: 0.8),
+          width: 0.6,
+        ),
       ),
       child: ValueListenableBuilder<({String label, double width})>(
         valueListenable: scale,
         builder: (_, s, __) => Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('© 高德地图', style: AppText.caption.copyWith(color: AppColors.inkSub)),
+            Text(
+              '© 高德地图',
+              style: AppText.caption.copyWith(color: AppColors.inkSub),
+            ),
             if (s.label.isNotEmpty) ...[
               const SizedBox(width: 5),
-              Container(width: 0.5, height: 10, color: AppColors.inkSub.withValues(alpha: 0.2)),
+              Container(
+                width: 0.5,
+                height: 10,
+                color: AppColors.inkSub.withValues(alpha: 0.2),
+              ),
               const SizedBox(width: 5),
               Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
                     s.label,
-                    style: AppText.captionStrong.copyWith(height: 1.05, color: AppColors.inkSub),
+                    style: AppText.captionStrong.copyWith(
+                      height: 1.05,
+                      color: AppColors.inkSub,
+                    ),
                   ),
                   const SizedBox(height: 1),
                   Container(
@@ -329,9 +331,9 @@ class _ScaleAttribution extends StatelessWidget {
 }
 
 /// 徒步详情页顶部信息面板：
-/// - 靠近轨迹 3 km 内展示完整导航信息（当前状态、剩余里程/爬升/耗时/预计到达、前方拐弯、撤回/继续对比）；
-/// - 远离轨迹或无定位时压成状态条，明确说明定位进度、失败原因或距离；
-/// - 顶部状态条统一使用“状态标签 + 说明文字”，定位、偏航、在轨迹上、轨迹附近、远离轨迹都有明确名称。
+/// - 常态只保留当前状态、距终点与预计到达；拐弯提示仅在临近时出现；
+/// - 日落只在剩余不足 30 分钟或已过时提醒，安全时不再常驻；
+/// - 远离轨迹或无定位时压成状态条，明确说明定位进度、失败原因或距离。
 class _MapInfoPanel extends StatelessWidget {
   const _MapInfoPanel({
     required this.me,
@@ -344,13 +346,10 @@ class _MapInfoPanel extends StatelessWidget {
     required this.locating,
     required this.locErr,
     required this.inTrack,
-    required this.selected,
-    required this.onDecisionTap,
     required this.onRejoin,
     required this.onRetry,
     required this.blur,
     required this.turnHints,
-    required this.checkin,
   });
 
   final LatLng? me;
@@ -363,13 +362,10 @@ class _MapInfoPanel extends StatelessWidget {
   final bool locating;
   final String? locErr;
   final bool inTrack;
-  final _DecisionSel? selected;
-  final ValueChanged<_DecisionSel> onDecisionTap;
   final VoidCallback onRejoin;
   final VoidCallback onRetry;
   final double blur;
   final TurnHintCache turnHints;
-  final ({int done, int total, String? nextName})? checkin;
 
   static const Color _offColor = _kOffColor;
   static const Color _offBg = _kOffBg;
@@ -379,13 +375,6 @@ class _MapInfoPanel extends StatelessWidget {
     if (meters < 1000) return '${meters.round()} m';
     final km = meters / 1000;
     return '${km >= 10 ? km.toStringAsFixed(1) : km.toStringAsFixed(2)} km';
-  }
-
-  static String _fmtDuration(int minutes) {
-    if (minutes < 60) return '$minutes 分';
-    final h = minutes ~/ 60;
-    final m = minutes % 60;
-    return m == 0 ? '$h 小时' : '$h 小时 $m 分';
   }
 
   static String _clock(DateTime now, int minutes) {
@@ -409,10 +398,16 @@ class _MapInfoPanel extends StatelessWidget {
       hasError: locErr != null,
     );
     final offset = p?.offsetMeters;
-    final String? rejoinDirection =
-        offTrack && me != null
-            ? compassDirection(bearingDegrees(me!.latitude, me!.longitude, p.point.lat, p.point.lng))
-            : null;
+    final String? rejoinDirection = offTrack && me != null
+        ? compassDirection(
+            bearingDegrees(
+              me!.latitude,
+              me!.longitude,
+              p.point.lat,
+              p.point.lng,
+            ),
+          )
+        : null;
 
     final status = trackStatusInfo(
       hasLocation: hasLocation,
@@ -437,24 +432,17 @@ class _MapInfoPanel extends StatelessWidget {
     final statusBg = switch (status.kind) {
       TrackStatusKind.locating => AppColors.forest.withValues(alpha: 0.09),
       TrackStatusKind.locFailed => AppColors.danger.withValues(alpha: 0.09),
-      TrackStatusKind.stale ||
-      TrackStatusKind.offTrack =>
-        _offBg,
+      TrackStatusKind.stale || TrackStatusKind.offTrack => _offBg,
       TrackStatusKind.onTrack => AppColors.forest.withValues(alpha: 0.10),
-      TrackStatusKind.nearTrack ||
-      TrackStatusKind.away =>
-        AppColors.surfaceAlt,
+      TrackStatusKind.nearTrack || TrackStatusKind.away => AppColors.surfaceAlt,
     };
     final statusIcon = switch (status.kind) {
       TrackStatusKind.locating => AppIcons.myLocation,
       TrackStatusKind.locFailed ||
       TrackStatusKind.stale ||
-      TrackStatusKind.offTrack =>
-        AppIcons.warning,
+      TrackStatusKind.offTrack => AppIcons.warning,
       TrackStatusKind.onTrack => AppIcons.check,
-      TrackStatusKind.nearTrack ||
-      TrackStatusKind.away =>
-        AppIcons.route,
+      TrackStatusKind.nearTrack || TrackStatusKind.away => AppIcons.route,
     };
     final statusDetailColor = switch (status.kind) {
       TrackStatusKind.locFailed => AppColors.danger,
@@ -462,8 +450,7 @@ class _MapInfoPanel extends StatelessWidget {
       TrackStatusKind.locating ||
       TrackStatusKind.onTrack ||
       TrackStatusKind.nearTrack ||
-      TrackStatusKind.away =>
-        AppColors.inkSub,
+      TrackStatusKind.away => AppColors.inkSub,
     };
 
     final statusChip = _StatusChip(
@@ -473,6 +460,11 @@ class _MapInfoPanel extends StatelessWidget {
       bg: statusBg,
       loading: status.kind == TrackStatusKind.locating,
     );
+
+    // 偏航时右侧已有「回轨迹」动作按钮，说明只留距离，避免同一语义重复三遍。
+    final detailText = offTrack && rejoinDirection != null && offset != null
+        ? '距轨迹 ${_fmtDist(offset)}'
+        : status.detail;
 
     final Widget? retryChip =
         showRetry && status.kind != TrackStatusKind.locating
@@ -524,21 +516,12 @@ class _MapInfoPanel extends StatelessWidget {
         lng: points.last.lng,
       )?.sunset;
       if (sunset != null) {
-        sunsetMargin =
-            sunset.difference(now.add(Duration(minutes: d.continueMinutes))).inMinutes;
+        sunsetMargin = sunset
+            .difference(now.add(Duration(minutes: d.continueMinutes)))
+            .inMinutes;
       }
     }
     final sunsetWarn = sunsetMargin != null && sunsetMargin < 30;
-
-    final c = checkin;
-    final checkinAllDone = c != null && c.done >= c.total;
-    final String? checkinText = c == null
-        ? null
-        : checkinAllDone
-        ? '沿途标注点 ${c.total} 个已全部打卡'
-        : c.done == 0
-        ? '沿途标注点 ${c.total} 个 · 走到即自动打卡'
-        : '标注点已打卡 ${c.done}/${c.total} · 下一个 ${c.nextName ?? ''}';
 
     final panel = GlassSurface(
       borderRadius: BorderRadius.circular(20),
@@ -563,22 +546,29 @@ class _MapInfoPanel extends StatelessWidget {
                 const SizedBox(width: 8),
                 AppPressable(
                   onTap: onRejoin,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(10),
                   semanticLabel: '查看回到轨迹的路线',
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
                     decoration: BoxDecoration(
-                      color: _offBg,
-                      borderRadius: BorderRadius.circular(8),
+                      color: _offColor,
+                      borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(AppIcons.myLocation, size: 12, color: _offColor),
-                        SizedBox(width: 4),
+                        const Icon(
+                          AppIcons.myLocation,
+                          size: 13,
+                          color: AppColors.snow,
+                        ),
+                        const SizedBox(width: 4),
                         Text(
                           '回轨迹',
-                          style: AppText.label.copyWith(color: _offColor),
+                          style: AppText.label.copyWith(color: AppColors.snow),
                         ),
                       ],
                     ),
@@ -587,90 +577,69 @@ class _MapInfoPanel extends StatelessWidget {
               ],
             ],
           ),
-          if (status.detail != null) ...[
+          if (detailText != null) ...[
             const SizedBox(height: 6),
             Text(
-              status.detail!,
+              detailText,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: AppText.bodySmall.copyWith(color: statusDetailColor),
             ),
           ],
-          if (checkinText != null) ...[
-            const SizedBox(height: 7),
-            Row(
-              children: [
-                Icon(
-                  checkinAllDone ? AppIcons.check : AppIcons.marker,
-                  size: 14,
-                  color: checkinAllDone ? AppColors.forest : AppColors.inkSub,
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    checkinText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.bodySmall.copyWith(
-                      color: checkinAllDone
-                          ? AppColors.forest
-                          : AppColors.inkSub,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
           if (showDetails) ...[
             const SizedBox(height: 9),
-            Container(height: 0.5, color: AppColors.line.withValues(alpha: 0.8)),
+            Container(
+              height: 0.5,
+              color: AppColors.line.withValues(alpha: 0.8),
+            ),
             const SizedBox(height: 9),
             Opacity(
               opacity: isStale ? 0.45 : 1,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 第一层：按轨迹继续走的主指标，行进中扫一眼就够
+                  // 行进主指标：距终点 / 剩余爬升 / 预计到达
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: _Metric(label: '距终点', value: _fmtDist(d.continueDist)),
+                        child: _Metric(
+                          label: '距终点',
+                          value: _fmtDist(d.continueDist),
+                        ),
                       ),
                       const _MetricDivider(),
                       Expanded(
-                        child: _Metric(label: '剩余爬升', value: '${d.continueAscent.round()} m'),
+                        child: _Metric(
+                          label: '剩余爬升',
+                          value: '${d.continueAscent.round()} m',
+                        ),
                       ),
                       const _MetricDivider(),
                       Expanded(
-                        child: _Metric(label: '预计到达', value: _clock(now, d.continueMinutes)),
+                        child: _Metric(
+                          label: '预计到达',
+                          value: _clock(now, d.continueMinutes),
+                        ),
                       ),
                     ],
                   ),
-                  if (sunset != null && sunsetMargin != null) ...[
+                  if (sunsetWarn && sunset != null) ...[
                     const SizedBox(height: 7),
                     Row(
                       children: [
-                        Icon(
-                          AppIcons.sunny,
-                          size: 15,
-                          color: sunsetWarn ? _offColor : AppColors.inkSub,
-                        ),
+                        Icon(AppIcons.sunny, size: 15, color: _offColor),
                         const SizedBox(width: 5),
                         Expanded(
                           child: Text(
-                            sunsetMargin >= 30
-                                ? '日落 ${two(sunset.hour)}:${two(sunset.minute)} · 预计日落前 ${_fmtDuration(sunsetMargin)} 到达'
-                                : (sunsetMargin >= 0
-                                    ? '日落 ${two(sunset.hour)}:${two(sunset.minute)} · 距日落不足 30 分钟'
-                                    : '日落 ${two(sunset.hour)}:${two(sunset.minute)} · 预计到达已过日落'),
+                            sunsetMargin >= 0
+                                ? '日落 ${two(sunset.hour)}:${two(sunset.minute)} · 距日落不足 30 分钟'
+                                : '日落 ${two(sunset.hour)}:${two(sunset.minute)} · 预计到达已过日落',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppText.bodySmall.copyWith(
-                              color: sunsetWarn ? _offColor : AppColors.inkSub,
-                              fontWeight: sunsetWarn
-                                  ? FontWeight.w500
-                                  : FontWeight.w400,
+                              color: _offColor,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
@@ -692,18 +661,6 @@ class _MapInfoPanel extends StatelessWidget {
                           style: AppText.label.copyWith(color: AppColors.ink),
                         ),
                       ],
-                    ),
-                  ],
-                  // 第二层：备选方案（撤回起点），点按高亮已走路段；已接近起点时没意义，不占位
-                  if (d.retreatDist >= 300) ...[
-                    const SizedBox(height: 9),
-                    _RetreatRow(
-                      bearing: compassDirection(d.retreatBearing),
-                      dist: _fmtDist(d.retreatDist),
-                      ascent: d.retreatAscent.round(),
-                      minutes: _fmtDuration(d.retreatMinutes),
-                      selected: selected == _DecisionSel.retreat,
-                      onTap: () => onDecisionTap(_DecisionSel.retreat),
                     ),
                   ],
                 ],
@@ -739,7 +696,10 @@ class _StatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -748,10 +708,7 @@ class _StatusChip extends StatelessWidget {
           else
             Icon(icon, size: 13, color: color),
           const SizedBox(width: 4),
-          Text(
-            text,
-            style: AppText.label.copyWith(color: color),
-          ),
+          Text(text, style: AppText.label.copyWith(color: color)),
         ],
       ),
     );
@@ -782,7 +739,10 @@ class _Metric extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: AppText.bodySmall.copyWith(color: AppColors.inkSub, height: 1.3),
+          style: AppText.bodySmall.copyWith(
+            color: AppColors.inkSub,
+            height: 1.3,
+          ),
         ),
       ],
     );
@@ -799,71 +759,6 @@ class _MetricDivider extends StatelessWidget {
       height: 26,
       margin: const EdgeInsets.only(right: 10),
       color: AppColors.line,
-    );
-  }
-}
-
-/// 备选方案：撤回起点。点按高亮已走路段，再点取消。
-class _RetreatRow extends StatelessWidget {
-  const _RetreatRow({
-    required this.bearing,
-    required this.dist,
-    required this.ascent,
-    required this.minutes,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String bearing;
-  final String dist;
-  final int ascent;
-  final String minutes;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = selected ? _kOffColor : AppColors.ink;
-    return AppPressable(
-      onTap: onTap,
-      pressedScale: 0.99,
-      borderRadius: BorderRadius.circular(10),
-      semanticLabel: '撤回起点，$bearing $dist，需爬升 $ascent 米，约 $minutes',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? _kOffBg : AppColors.forest.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? _kOffColor.withValues(alpha: 0.45) : Colors.transparent,
-            width: 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(AppIcons.uTurnLeft, size: 15, color: selected ? _kOffColor : AppColors.inkSub),
-            const SizedBox(width: 6),
-            Text(
-              '撤回起点',
-              style: AppText.label.copyWith(color: fg),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                '$bearing $dist · 爬升 $ascent m · 约 $minutes',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppText.bodySmall.copyWith(color: AppColors.inkSub, fontFeatures: [FontFeature.tabularFigures()]),
-              ),
-            ),
-            Icon(
-              selected ? AppIcons.check : AppIcons.chevronRight,
-              size: selected ? 15 : 17,
-              color: selected ? _kOffColor : AppColors.inkTertiary,
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -909,8 +804,7 @@ class _RadarPanel extends StatelessWidget {
   static List<RadarFrame> _ticks(List<RadarFrame> frames) {
     if (frames.length <= 5) return frames;
     return [
-      for (var i = 0; i < 5; i++)
-        frames[(i * (frames.length - 1) / 4).round()],
+      for (var i = 0; i < 5; i++) frames[(i * (frames.length - 1) / 4).round()],
     ];
   }
 
@@ -920,10 +814,10 @@ class _RadarPanel extends StatelessWidget {
     final f = frame;
     final hasTimeline = f != null && frames.length > 1;
     final title = (t?.hasForecast ?? false) ? '降水预报' : '降水雷达';
-    final frameText = f == null ? '' : '${_hm(f.time)}${f.forecast ? ' 预报' : ''}';
-    final fallback = loading
-        ? '正在加载天气图层…'
-        : (t == null ? '离线或暂无雷达图层' : '');
+    final frameText = f == null
+        ? ''
+        : '${_hm(f.time)}${f.forecast ? ' 预报' : ''}';
+    final fallback = loading ? '正在加载天气图层…' : (t == null ? '离线或暂无雷达图层' : '');
     final subtitle = compact
         ? (t == null ? fallback : '')
         : (advice.isNotEmpty ? advice : fallback);
@@ -936,10 +830,7 @@ class _RadarPanel extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         child: Row(
           children: [
-            Text(
-              title,
-              style: AppText.label.copyWith(color: AppColors.ink),
-            ),
+            Text(title, style: AppText.label.copyWith(color: AppColors.ink)),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -971,15 +862,15 @@ class _RadarPanel extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(
-                title,
-                style: AppText.label.copyWith(color: AppColors.ink),
-              ),
+              Text(title, style: AppText.label.copyWith(color: AppColors.ink)),
               const Spacer(),
               if (frameText.isNotEmpty)
                 Text(
                   frameText,
-                  style: AppText.label.copyWith(color: AppColors.ink, fontFeatures: [FontFeature.tabularFigures()]),
+                  style: AppText.label.copyWith(
+                    color: AppColors.ink,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
                 ),
             ],
           ),
@@ -990,7 +881,10 @@ class _RadarPanel extends StatelessWidget {
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: AppText.bodySmall.copyWith(color: AppColors.inkSub, height: 1.25),
+                style: AppText.bodySmall.copyWith(
+                  color: AppColors.inkSub,
+                  height: 1.25,
+                ),
               ),
             ),
           if (hasTimeline) ...[
@@ -1028,8 +922,12 @@ class _RadarPanel extends StatelessWidget {
                             activeTrackColor: AppColors.forest,
                             inactiveTrackColor: AppColors.line,
                             thumbColor: AppColors.forest,
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 9),
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 9,
+                            ),
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5,
+                            ),
                             trackShape: const RectangularSliderTrackShape(),
                           ),
                           child: Slider(
@@ -1049,7 +947,14 @@ class _RadarPanel extends StatelessWidget {
                             for (final tf in _ticks(frames))
                               Text(
                                 _hm(tf.time),
-                                style: AppText.caption.copyWith(color: tf.forecast ? AppColors.blue : AppColors.inkSub, fontFeatures: const [FontFeature.tabularFigures()]),
+                                style: AppText.caption.copyWith(
+                                  color: tf.forecast
+                                      ? AppColors.blue
+                                      : AppColors.inkSub,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                           ],
                         ),
@@ -1062,7 +967,10 @@ class _RadarPanel extends StatelessWidget {
             const SizedBox(height: 4),
             Row(
               children: [
-                Text('弱', style: AppText.caption.copyWith(color: AppColors.inkSub)),
+                Text(
+                  '弱',
+                  style: AppText.caption.copyWith(color: AppColors.inkSub),
+                ),
                 const SizedBox(width: 5),
                 Expanded(
                   child: Container(
@@ -1070,12 +978,17 @@ class _RadarPanel extends StatelessWidget {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(3),
                       // 与 LibreWXR 实际回波瓦片取到的调色板一致：浅青 → 蓝 → 深蓝
-                      gradient: const LinearGradient(colors: AppColors.radarRamp),
+                      gradient: const LinearGradient(
+                        colors: AppColors.radarRamp,
+                      ),
                     ),
                   ),
                 ),
                 const SizedBox(width: 5),
-                Text('强', style: AppText.caption.copyWith(color: AppColors.inkSub)),
+                Text(
+                  '强',
+                  style: AppText.caption.copyWith(color: AppColors.inkSub),
+                ),
               ],
             ),
           ],
@@ -1182,53 +1095,58 @@ class _MapElevationPanelState extends State<_MapElevationPanel> {
     final totalKm = widget.totalDist / 1000;
     final String info;
     if (sel != null) {
-      info = '${(sel / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(sel).round()} m';
+      info =
+          '${(sel / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(sel).round()} m';
     } else if (user != null) {
-      info = '已走 ${(user / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(user).round()} m';
+      info =
+          '已走 ${(user / 1000).toStringAsFixed(2)} km · 海拔 ${_eleAt(user).round()} m';
     } else {
       info = '全程 ${totalKm.toStringAsFixed(totalKm >= 10 ? 1 : 2)} km';
     }
 
     final header = Row(
       children: [
-        Text(
-          '海拔剖面',
-          style: AppText.label.copyWith(color: AppColors.ink),
-        ),
+        Text('海拔剖面', style: AppText.label.copyWith(color: AppColors.ink)),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
             info,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AppText.captionStrong.copyWith(color: AppColors.inkSub, fontFeatures: [FontFeature.tabularFigures()]),
+            style: AppText.captionStrong.copyWith(
+              color: AppColors.inkSub,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
           ),
         ),
         const SizedBox(width: 4),
         Text(
           '${widget.minEle.round()}–${widget.maxEle.round()} m',
-          style: AppText.caption.copyWith(color: AppColors.inkSub, fontFeatures: [FontFeature.tabularFigures()]),
+          style: AppText.caption.copyWith(
+            color: AppColors.inkSub,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
         ),
       ],
     );
 
     return GlassSurface(
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(16),
       blur: widget.blur,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapDown: (d) => _selectAt(d.localPosition.dx),
             onHorizontalDragUpdate: (d) => _selectAt(d.localPosition.dx),
             child: SizedBox(
               key: _chartKey,
-              height: 58,
+              height: 50,
               width: double.infinity,
               child: CustomPaint(
                 painter: _MapProfilePainter(
@@ -1383,7 +1301,11 @@ class _MapProfilePainter extends CustomPainter {
         7.5,
         Paint()..color = AppColors.sunrise.withValues(alpha: 0.22),
       );
-      canvas.drawCircle(Offset(sx, sy), 4.2, Paint()..color = AppColors.sunrise);
+      canvas.drawCircle(
+        Offset(sx, sy),
+        4.2,
+        Paint()..color = AppColors.sunrise,
+      );
       canvas.drawCircle(
         Offset(sx, sy),
         4.2,
@@ -1401,16 +1323,21 @@ class _MapProfilePainter extends CustomPainter {
         text: TextSpan(text: text, style: labelStyle),
         textDirection: TextDirection.ltr,
       )..layout();
-      final dx = (alignRight
-              ? (x - tp.width).clamp(0.0, math.max(0.0, w - tp.width))
-              : x.clamp(0.0, math.max(0.0, w - tp.width)))
-          .toDouble();
+      final dx =
+          (alignRight
+                  ? (x - tp.width).clamp(0.0, math.max(0.0, w - tp.width))
+                  : x.clamp(0.0, math.max(0.0, w - tp.width)))
+              .toDouble();
       tp.paint(canvas, Offset(dx, chartH + 1));
     }
 
     drawLabel('0', 0);
     final km = totalDist / 1000;
-    drawLabel('${km.toStringAsFixed(km >= 10 ? 1 : 2)} km', w, alignRight: true);
+    drawLabel(
+      '${km.toStringAsFixed(km >= 10 ? 1 : 2)} km',
+      w,
+      alignRight: true,
+    );
   }
 
   @override

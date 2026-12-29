@@ -458,7 +458,7 @@ void main() {
       final a = LocationAttempt();
       final g1 = a.start(silent: false)!;
       a.watchFailed(g1, '旧错误');
-      final g2 = a.start(silent: false)!;
+      expect(a.start(silent: false), isNotNull);
       final now = DateTime.now();
 
       expect(a.settleOnFix(g1, fixAt: now, now: now), isFalse);

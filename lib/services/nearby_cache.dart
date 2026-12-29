@@ -78,21 +78,38 @@ class NearbyCache {
   ) =>
       _readPayload(_key(lat, lng));
 
+  static Future<void> _saveChain = Future<void>.value();
+
   static Future<void> save(
     double lat,
     double lng,
     List<NearbyTrack> items,
     bool hasMore,
+  ) {
+    if (items.isEmpty) return Future<void>.value();
+    // 编码分块后多次保存会交错完成，串行排队保证最后调用的快照落盘
+    final at = DateTime.now().millisecondsSinceEpoch;
+    final task = _saveChain
+        .catchError((_) {})
+        .then((_) => _saveNow(lat, lng, items, hasMore, at));
+    _saveChain = task;
+    return task;
+  }
+
+  static Future<void> _saveNow(
+    double lat,
+    double lng,
+    List<NearbyTrack> items,
+    bool hasMore,
+    int at,
   ) async {
-    if (items.isEmpty) return;
     try {
       final key = _key(lat, lng);
-      final payload = jsonEncode({
-        'v': 2,
-        'at': DateTime.now().millisecondsSinceEpoch,
-        'hasMore': hasMore,
-        'items': [for (final t in items) _trackToJson(t)],
-      });
+      final payload = await encodeNearbyCachePayload(
+        at: at,
+        hasMore: hasMore,
+        items: items,
+      );
       await _store.write(key, payload);
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
@@ -161,26 +178,67 @@ class NearbyCache {
     } catch (_) {}
     return DateTime.now().millisecondsSinceEpoch;
   }
-
-  static Map<String, dynamic> _trackToJson(NearbyTrack t) => {
-        'id': t.id,
-        'title': t.title,
-        if (t.distanceKm != null) 'distanceKm': t.distanceKm,
-        if (t.distanceFromPointKm != null)
-          'distanceFromPointKm': t.distanceFromPointKm,
-        if (t.ascentMeters != null) 'ascentMeters': t.ascentMeters,
-        if (t.maxEle != null) 'maxEle': t.maxEle,
-        if (t.publishDate != null) 'publishDate': t.publishDate,
-        if (t.downloads != null) 'downloads': t.downloads,
-        if (t.summary != null) 'summary': t.summary!.toJson(),
-        'paths': [
-          for (final seg in t.paths)
-            [
-              for (final p in seg) [p.lat, p.lng, p.ele, p.timeMs, p.speed],
-            ],
-        ],
-      };
 }
+
+/// 逐块异步编码路网缓存载荷：大载荷 2MB 时一次性 jsonEncode 会卡住 UI 线程数十毫秒，
+/// 这里按轨迹/点段切块并在块间让出事件循环，保证保存期间列表与地图不掉帧。
+const int _encodeChunkPoints = 600;
+
+Future<String> encodeNearbyCachePayload({
+  required int at,
+  required bool hasMore,
+  required List<NearbyTrack> items,
+}) async {
+  final b = StringBuffer('{"v":2,"at":$at,"hasMore":$hasMore,"items":[');
+  for (var i = 0; i < items.length; i++) {
+    if (i > 0) b.write(',');
+    await _writeNearbyTrackJson(b, items[i]);
+  }
+  b.write(']}');
+  return b.toString();
+}
+
+Future<void> _writeNearbyTrackJson(
+  StringBuffer b,
+  NearbyTrack t,
+) async {
+  final head = jsonEncode(_trackHeaderJson(t));
+  b.write(head.substring(0, head.length - 1));
+  b.write(',"paths":[');
+  for (var si = 0; si < t.paths.length; si++) {
+    if (si > 0) b.write(',');
+    final seg = t.paths[si];
+    b.write('[');
+    for (var start = 0; start < seg.length; start += _encodeChunkPoints) {
+      if (start > 0) b.write(',');
+      final end = start + _encodeChunkPoints < seg.length
+          ? start + _encodeChunkPoints
+          : seg.length;
+      final chunk = <List<Object?>>[
+        for (var i = start; i < end; i++)
+          [seg[i].lat, seg[i].lng, seg[i].ele, seg[i].timeMs, seg[i].speed],
+      ];
+      final encoded = jsonEncode(chunk);
+      b.write(encoded.substring(1, encoded.length - 1));
+      await Future<void>.delayed(Duration.zero);
+    }
+    b.write(']');
+  }
+  b.write(']}');
+}
+
+Map<String, dynamic> _trackHeaderJson(NearbyTrack t) => {
+      'id': t.id,
+      'title': t.title,
+      if (t.distanceKm != null) 'distanceKm': t.distanceKm,
+      if (t.distanceFromPointKm != null)
+        'distanceFromPointKm': t.distanceFromPointKm,
+      if (t.ascentMeters != null) 'ascentMeters': t.ascentMeters,
+      if (t.maxEle != null) 'maxEle': t.maxEle,
+      if (t.publishDate != null) 'publishDate': t.publishDate,
+      if (t.downloads != null) 'downloads': t.downloads,
+      if (t.summary != null) 'summary': t.summary!.toJson(),
+    };
 
 /// 旧版附近缓存（v1）的轨迹线是两步路 WGS-84，转 GCJ-02 并丢弃按旧坐标算的距离。
 NearbyTrack _migrateLegacyTrack(NearbyTrack t) => NearbyTrack(

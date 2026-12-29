@@ -117,10 +117,7 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
       setState(() => _result = TrackFetchResult.ok(d));
     }
     if (notify && out.error != null && mounted) {
-      showIosToast(
-        context,
-        out.needLogin ? '部分内容暂时无法加载，可稍后下拉刷新' : out.error!,
-      );
+      showIosToast(context, out.needLogin ? '部分内容暂时无法加载，可稍后下拉刷新' : out.error!);
     }
   }
 
@@ -237,7 +234,7 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
               );
             },
           ),
-        ],
+          ],
       ),
       body: _buildBody(),
     );
@@ -326,7 +323,6 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   // 未来一周天气（按当前起点坐标）
   int _weatherSeq = 0;
   List<DayWeather> _weather = const [];
-  DateTime? _weatherAt;
 
   // 几何数据只算一次：剖面拖动 / 定位更新时不再重建几千个对象
   bool _reversed = false;
@@ -465,15 +461,13 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   /// 持续定位只订阅一次：首个点到达即刻清掉「定位中」并上图。
   void _startWatching() {
     if (_posSub != null) return;
-    _posSub = _location
-        .watch()
-        .listen(
-          (loc) {
-            if (mounted) _applyLocation(loc);
-          },
-          onError: (_) {},
-          cancelOnError: false,
-        );
+    _posSub = _location.watch().listen(
+      (loc) {
+        if (mounted) _applyLocation(loc);
+      },
+      onError: (_) {},
+      cancelOnError: false,
+    );
   }
 
   Future<void> _oneShotFix({required bool showFeedback}) async {
@@ -572,9 +566,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   void _initGeometry() {
     final d = widget.detail;
     _forwardFlat = d.flatPoints;
-    final forwardLatLngs = [
-      for (final p in _forwardFlat) LatLng(p.lat, p.lng),
-    ];
+    final forwardLatLngs = [for (final p in _forwardFlat) LatLng(p.lat, p.lng)];
     _bounds = forwardLatLngs.isEmpty
         ? LatLngBounds.fromPoints(const [LatLng(30.5928, 114.3055)])
         : LatLngBounds.fromPoints(forwardLatLngs);
@@ -623,7 +615,10 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     _latLngs = [for (final p in _flat) LatLng(p.lat, p.lng)];
     _polylines = _buildTrackPolylines();
     _buildMarkerLayer(zoom: _markerZoomBucket / 2);
-    _basePolylineLayer = PolylineLayer(polylines: _polylines);
+    _basePolylineLayer = PolylineLayer(
+      simplificationTolerance: 0.45,
+      polylines: _polylines,
+    );
     _markerDistCache = null;
   }
 
@@ -712,9 +707,11 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
           (m) => m.name.trim().isNotEmpty || (m.desc ?? '').trim().isNotEmpty,
         )
         .toList();
-    // 与徒步详情页一致：按当前缩放下的屏幕间距抽稀，避免低缩放挤成一团
+    // 与徒步详情页一致：低倍只看轨迹与起终点，放大后按屏幕间距抽稀
     final mpp = metersPerPixel(_bounds.center.latitude, zoom.clamp(3.0, 20.0));
-    final shown = thinMarkers(markers, 14 * mpp);
+    final shown = zoom < 14.5
+        ? const <TrackMarker>[]
+        : thinMarkers(markers, 24 * mpp);
     final loop =
         _latLngs.length > 1 && _looksLikeLoop(_latLngs, d.distanceMeters);
     return <Marker>[
@@ -806,16 +803,15 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     if (cached != null && cached.days.isNotEmpty) {
       setState(() {
         _weather = cached.days;
-        _weatherAt = cached.at;
       });
     }
     final online = await NativeBridge.isNetworkAvailable();
     if (!online || !mounted || seq != _weatherSeq) return;
     final snap = await WeatherService.instance.refresh(start.lat, start.lng);
-    if (!mounted || seq != _weatherSeq || snap == null || snap.days.isEmpty) return;
+    if (!mounted || seq != _weatherSeq || snap == null || snap.days.isEmpty)
+      return;
     setState(() {
       _weather = snap.days;
-      _weatherAt = snap.at;
     });
   }
 
@@ -938,13 +934,8 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
       _applyDirectionGeometry();
       _selectedDist.value = null;
       _weather = const [];
-      _weatherAt = null;
     });
-    showIosToast(
-      context,
-      _reversed ? '已反向，从终点出发' : '已恢复正向轨迹',
-      bottom: 78,
-    );
+    showIosToast(context, _reversed ? '已反向，从终点出发' : '已恢复正向轨迹', bottom: 78);
     unawaited(_loadWeather());
   }
 
@@ -1148,22 +1139,23 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     final latLngs = _latLngs;
     // 起终点相距不足 200 m 或不到总里程 3%（上限 500 m）判为环线
     final isLoop = _looksLikeLoop(latLngs, d.distanceMeters);
+    final visiblePhotos = _isOffline
+        ? d.images.where(_cachedPhotos.contains).toList()
+        : d.images;
     final screenH = MediaQuery.sizeOf(context).height;
     // 剖面放大时压缩关键数据卡，把省出的空间让给地图，地图与剖面同屏联动
     final mapHeight = _chartZoomed
         ? (screenH * 0.54).clamp(340.0, 480.0)
         : (screenH * 0.44).clamp(290.0, 410.0);
 
-    return Stack(
-      children: [
-        CustomScrollView(
-          physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics(),
-          ),
-          slivers: [
-            CupertinoSliverRefreshControl(onRefresh: widget.onRefresh),
-            SliverList.list(
-              children: [
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      slivers: [
+        CupertinoSliverRefreshControl(onRefresh: widget.onRefresh),
+        SliverList.list(
+          children: [
                 FadeSlideIn(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -1242,6 +1234,19 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                                   tooltip: '徒步详情页',
                                   size: 42,
                                   onTap: _openFullMap,
+                                ),
+                              ),
+                              // 轨迹操作放在地图控制区，悬在内容之上会遮住海拔剖面
+                              Positioned(
+                                top: 58,
+                                right: 10,
+                                child: GlassIconButton(
+                                  icon: AppIcons.more,
+                                  iconSize: 19,
+                                  iconColor: AppColors.ink,
+                                  tooltip: '轨迹操作',
+                                  size: 42,
+                                  onTap: _showDetailActions,
                                 ),
                               ),
                               if (_reversed)
@@ -1361,17 +1366,17 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                       child: _KeyFactsCard(
                         detail: d,
                         meta: meta,
-                        publishDate:
-                            widget.summary.publishDate ?? meta?.publishDate,
-                        author: widget.summary.author ?? meta?.author,
-                        downloads: widget.summary.downloads ?? meta?.downloads,
                         isLoop: isLoop,
                         compact: _chartZoomed,
+                        downloads: widget.summary.downloads ?? meta?.downloads,
+                        publishDate:
+                            widget.summary.publishDate ?? meta?.publishDate,
                       ),
                     ),
                   ),
                 ),
                 const SizedBox(height: 12),
+                // 海拔剖面紧跟地图与关键数据：点选曲线时地图游标同屏可见
                 FadeSlideIn(
                   delay: const Duration(milliseconds: 95),
                   child: Padding(
@@ -1390,6 +1395,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                             _slopeMode = on;
                             _polylines = _buildTrackPolylines();
                             _basePolylineLayer = PolylineLayer(
+                              simplificationTolerance: 0.45,
                               polylines: _polylines,
                             );
                           });
@@ -1404,41 +1410,24 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 12),
                 FadeSlideIn(
-                  delay: const Duration(milliseconds: 120),
+                  delay: const Duration(milliseconds: 140),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: _SunsetPlanCard(points: flat),
                   ),
                 ),
-                if ((_isOffline
-                        ? d.images.where(_cachedPhotos.contains).toList()
-                        : d.images)
-                    .isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 190),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _PhotoStrip(
-                        images: _isOffline
-                            ? d.images.where(_cachedPhotos.contains).toList()
-                            : d.images,
-                      ),
-                    ),
-                  ),
-                ],
                 if (_weather.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   FadeSlideIn(
-                    delay: const Duration(milliseconds: 190),
+                    delay: const Duration(milliseconds: 185),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _WeatherCard(days: _weather, updatedAt: _weatherAt),
+                      child: _WeatherCard(days: _weather),
                     ),
                   ),
                 ],
                 if (meta != null) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 24),
                   FadeSlideIn(
                     delay: const Duration(milliseconds: 230),
                     child: Padding(
@@ -1451,19 +1440,21 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                     ),
                   ),
                 ],
-                // 底部留白：末尾卡片可滚动到右下悬浮按钮上方，不被遮挡
-                SizedBox(height: 86 + MediaQuery.paddingOf(context).bottom),
+                if (visiblePhotos.isNotEmpty) ...[
+                  const SizedBox(height: 24),
+                  FadeSlideIn(
+                    delay: const Duration(milliseconds: 270),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: _PhotoStrip(images: visiblePhotos),
+                    ),
+                  ),
+                ],
+                // 底部留白：最后一段说明不被手势条遮挡
+                SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
               ],
             ),
           ],
-        ),
-        // 右下悬浮操作入口：直接浮在内容之上，不占整行、不设底栏
-        Positioned(
-          right: 16,
-          bottom: 16 + MediaQuery.paddingOf(context).bottom,
-          child: _DetailActionButton(onTap: _showDetailActions),
-        ),
-      ],
-    );
+        );
   }
 }

@@ -263,7 +263,11 @@ class BreathingHalo extends StatefulWidget {
 
 class _BreathingHaloState extends State<BreathingHalo>
     with SingleTickerProviderStateMixin {
+  // 光晕只在前 5s 呼吸后收住：持续 60fps 会让蓝点所在整张地图反复重绘
+  static const Duration _pulseWindow = Duration(seconds: 5);
   late final AnimationController _controller;
+  Timer? _settleTimer;
+  bool _tickerModeEnabled = true;
 
   @override
   void initState() {
@@ -272,11 +276,44 @@ class _BreathingHaloState extends State<BreathingHalo>
       vsync: this,
       duration: widget.period,
       animationBehavior: AnimationBehavior.preserve,
-    )..repeat(reverse: true);
+    );
+    _startPulse();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled == _tickerModeEnabled) return;
+    _tickerModeEnabled = enabled;
+    if (enabled) {
+      _startPulse();
+    } else {
+      _settleTimer?.cancel();
+      _controller.stop();
+      _controller.value = 0;
+    }
+  }
+
+  void _startPulse() {
+    _settleTimer?.cancel();
+    _controller.value = 0;
+    _controller.repeat(reverse: true);
+    _settleTimer = Timer(_pulseWindow, _settle);
+  }
+
+  void _settle() {
+    _controller.stop();
+    _controller.animateBack(
+      0,
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOut,
+    );
   }
 
   @override
   void dispose() {
+    _settleTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }

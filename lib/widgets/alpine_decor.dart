@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../theme.dart';
 
@@ -52,46 +55,86 @@ class AlpineHeaderArt extends StatefulWidget {
 
 class _AlpineHeaderArtState extends State<AlpineHeaderArt>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _life;
+  static const Duration _cycle = Duration(seconds: 26);
+  static const Duration _frameStep = Duration(milliseconds: 50); // 20fps
+  // 进场时播放约 5s 氛围动效即可，长时间静置不持续重绘整块头图，避免耗电与掉帧
+  static const Duration _ambientWindow = Duration(seconds: 5);
+  final ValueNotifier<double> _life = ValueNotifier<double>(0);
+  late final Ticker _ticker;
+  Timer? _stopTimer;
+  Duration _lastPaint = Duration.zero;
+  bool _tickerModeEnabled = true;
 
   @override
   void initState() {
     super.initState();
-    _life = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 26),
-      animationBehavior: AnimationBehavior.preserve,
-    )..repeat();
+    _ticker = createTicker(_onTick);
+    _startAmbient();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled == _tickerModeEnabled) return;
+    _tickerModeEnabled = enabled;
+    if (enabled) {
+      _startAmbient();
+    } else {
+      _stopTimer?.cancel();
+      _ticker.stop();
+    }
+  }
+
+  void _startAmbient() {
+    _stopTimer?.cancel();
+    _lastPaint = Duration.zero;
+    _life.value = 0;
+    if (!_ticker.isActive) _ticker.start();
+    _stopTimer = Timer(_ambientWindow, _ticker.stop);
+  }
+
+  void _onTick(Duration elapsed) {
+    if (elapsed - _lastPaint < _frameStep) return;
+    _lastPaint = elapsed;
+    _life.value =
+        (elapsed.inMicroseconds % _cycle.inMicroseconds) /
+        _cycle.inMicroseconds;
   }
 
   @override
   void dispose() {
+    _stopTimer?.cancel();
+    _ticker.dispose();
     _life.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: Stack(
+    return Stack(
         fit: StackFit.expand,
         children: [
-          const CustomPaint(
-            painter: AlpineScenePainter(
-              showTrail: true,
-              showContours: true,
-              showSun: true,
-              ridges: 3,
+          // 静态山景与氛围层各自成层：氛围动画重绘时不再重画整幅山脊/渐变
+          const RepaintBoundary(
+            child: CustomPaint(
+              painter: AlpineScenePainter(
+                showTrail: true,
+                showContours: true,
+                showSun: true,
+                ridges: 3,
+              ),
+              child: SizedBox.expand(),
             ),
-            child: SizedBox.expand(),
           ),
-          CustomPaint(
-            painter: _HeaderLifePainter(_life),
-            child: const SizedBox.expand(),
+          RepaintBoundary(
+            child: CustomPaint(
+              painter: _HeaderLifePainter(_life),
+              child: const SizedBox.expand(),
+            ),
           ),
         ],
-      ),
-    );
+      );
   }
 }
 
@@ -99,7 +142,7 @@ class _AlpineHeaderArtState extends State<AlpineHeaderArt>
 class _HeaderLifePainter extends CustomPainter {
   _HeaderLifePainter(this.t) : super(repaint: t);
 
-  final Animation<double> t;
+  final ValueListenable<double> t;
 
   @override
   void paint(Canvas canvas, Size size) {

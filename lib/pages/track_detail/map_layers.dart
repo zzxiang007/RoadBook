@@ -303,7 +303,7 @@ class _ContourLabelLayer extends StatelessWidget {
       }
       if (blocked) continue;
       final tp = _contourLabelPainter(l.text, isIndex: l.isIndex);
-      final w = tp.width + (l.isIndex ? 8 : 2);
+      final w = tp.width + 2;
       final h = tp.height + 3;
       final ca = math.cos(l.angle).abs();
       final sa = math.sin(l.angle).abs();
@@ -337,29 +337,17 @@ class _ContourLabelPainter extends CustomPainter {
 
   final List<_ContourLabelPlacement> placements;
 
-  static final Paint _bgPaint = Paint()..color = Colors.white.withValues(alpha: 0.9);
-
   @override
   void paint(Canvas canvas, Size size) {
     for (final p in placements) {
       final tp = p.painter;
+      final outline = _contourLabelPainter(p.text, isIndex: p.isIndex, stroke: true);
       canvas.save();
       canvas.translate(p.center.dx, p.center.dy);
       if (p.angle != 0) canvas.rotate(p.angle);
-      if (p.isIndex) {
-        // 计曲线（每 5 条）：白底小标签，方便一眼找到主等高线读数
-        final rect = RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset.zero, width: tp.width + 8, height: tp.height + 3),
-          const Radius.circular(4),
-        );
-        canvas.drawRRect(rect, _bgPaint);
-        tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
-      } else {
-        // 普通等高线：白色描边 + 棕色文字，不铺白底块，减少对底图的遮挡
-        final outline = _contourLabelPainter(p.text, isIndex: false, stroke: true);
-        outline.paint(canvas, Offset(-outline.width / 2, -outline.height / 2));
-        tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
-      }
+      // 统一白色描边 + 棕色文字，不铺白底块，减少对底图的遮挡
+      outline.paint(canvas, Offset(-outline.width / 2, -outline.height / 2));
+      tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
       canvas.restore();
     }
   }

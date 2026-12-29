@@ -447,43 +447,10 @@ class _ElevationChartState extends State<ElevationChart>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
           children: [
-            const Text(
-              '海拔剖面',
-              style: AppText.headline,
-            ),
+            const Text('海拔剖面', style: AppText.headline),
             const Spacer(),
-            Text.rich(
-              TextSpan(
-                style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-                children: [
-                  const TextSpan(text: '最低 '),
-                  TextSpan(
-                    text: '${minEle.round()} m',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.forest,
-                    ),
-                  ),
-                  const TextSpan(text: '  ·  最高 '),
-                  TextSpan(
-                    text: '${maxEle.round()} m',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.sunriseInk,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        if (widget.onSlopeModeChanged != null) ...[
-          const SizedBox(height: 8),
-          Row(
-            children: [
+            if (widget.onSlopeModeChanged != null) ...[
               _colorTab(
                 '海拔',
                 active: !widget.slopeMode,
@@ -496,8 +463,8 @@ class _ElevationChartState extends State<ElevationChart>
                 onTap: () => widget.onSlopeModeChanged!(true),
               ),
             ],
-          ),
-        ],
+          ],
+        ),
         const SizedBox(height: 12),
         RepaintBoundary(
           child: RawGestureDetector(

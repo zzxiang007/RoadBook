@@ -56,6 +56,8 @@ class _HomePageState extends State<HomePage> {
   TrackListFilter _filter = const TrackListFilter();
   final ScrollController _scroll = ScrollController();
   final ValueNotifier<bool> _showBackToTop = ValueNotifier<bool>(false);
+  // 头图完全收起后暂停 26s 循环动效，避免列表浏览时持续 60fps 重绘
+  final ValueNotifier<bool> _headerAlive = ValueNotifier<bool>(true);
 
   // 分页
   int _page = 1;
@@ -111,6 +113,7 @@ class _HomePageState extends State<HomePage> {
     _focus.removeListener(_onSearchFocusChanged);
     _scroll.dispose();
     _showBackToTop.dispose();
+    _headerAlive.dispose();
     _loadMoreTick.dispose();
     _ctrl.dispose();
     _focus.dispose();
@@ -134,8 +137,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 后台缓存索引加载完成后刷新列表里的“已缓存”标记。
+  /// 仅离线库视图依赖该状态；在线列表不展示缓存标记，缩略图预取触发的详情落盘不应整页重建。
   void _onCacheRevision() {
-    if (mounted) setState(() {});
+    if (!mounted || !_offlineMode) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    setState(() {});
   }
 
   // ---------------------------------------------------------------- 城市热门
@@ -429,8 +435,11 @@ class _HomePageState extends State<HomePage> {
 
   void _onScroll() {
     if (_scroll.hasClients) {
-      final showTop = _scroll.position.pixels > 480;
+      final pixels = _scroll.position.pixels;
+      final showTop = pixels > 480;
       if (_showBackToTop.value != showTop) _showBackToTop.value = showTop;
+      final headerAlive = pixels < 56;
+      if (_headerAlive.value != headerAlive) _headerAlive.value = headerAlive;
     }
     if (!_hasMore || _loadingMore || _loading || _loadMoreError != null) return;
     // 提前约 600px 预取下一页，滚到底时新卡片已就位，避免在底部等加载
@@ -769,20 +778,9 @@ class _HomePageState extends State<HomePage> {
             ? '筛选后 $visibleCount 条 · 仅前 $_maxSearchItems 条'
             : '筛选后 $visibleCount 条')
         : (_hasMore ? '已加载 $total 条' : '共 $total 条');
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: AppColors.forest.withValues(alpha: 0.09),
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-        border: Border.all(color: AppColors.forest.withValues(alpha: 0.16)),
-      ),
-      child: Text(
-        label,
-        style: AppText.label.copyWith(
-          color: AppColors.forest,
-          letterSpacing: 0.1,
-        ),
-      ),
+    return Text(
+      label,
+      style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
     );
   }
 
@@ -804,7 +802,7 @@ class _HomePageState extends State<HomePage> {
   Widget _buildFilterBar() {
     final f = _filter;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: SizedBox(
         height: 40,
         child: ListView(
@@ -936,7 +934,7 @@ class _HomePageState extends State<HomePage> {
               SliverAppBar(
                 pinned: true,
                 stretch: true,
-                expandedHeight: 176,
+                expandedHeight: 112,
                 backgroundColor: AppColors.forestDeep,
                 surfaceTintColor: Colors.transparent,
                 elevation: 0,
@@ -962,7 +960,7 @@ class _HomePageState extends State<HomePage> {
                   expandedTitleScale: 1.30,
                   titlePadding: const EdgeInsetsDirectional.only(
                     start: 20,
-                    bottom: 14,
+                    bottom: 12,
                     end: 96,
                   ),
                   title: Text(
@@ -973,56 +971,11 @@ class _HomePageState extends State<HomePage> {
                       height: 1.1,
                     ),
                   ),
-                  background: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      const AlpineHeaderArt(),
-                      SafeArea(
-                        bottom: false,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 44, 20, 0),
-                          child: Align(
-                            alignment: Alignment.topLeft,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                BreathingHalo(
-                                  period: const Duration(milliseconds: 2800),
-                                  minScale: 0.85,
-                                  maxScale: 1.35,
-                                  minOpacity: 0.55,
-                                  maxOpacity: 1.0,
-                                  child: Container(
-                                    width: 5,
-                                    height: 5,
-                                    decoration: BoxDecoration(
-                                      color: AppColors.sunrise,
-                                      shape: BoxShape.circle,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: AppArt.sunGlow.withValues(
-                                            alpha: 0.6,
-                                          ),
-                                          blurRadius: 6,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 7),
-                                Text(
-                                  '高山 · 森林 · 旷野',
-                                  style: AppText.label.copyWith(
-                                    letterSpacing: 2.4,
-                                    color: AppColors.mossSoft,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                  background: ValueListenableBuilder<bool>(
+                    valueListenable: _headerAlive,
+                    child: const AlpineHeaderArt(),
+                    builder: (_, alive, child) =>
+                        TickerMode(enabled: alive, child: child!),
                   ),
                 ),
               ),
@@ -1086,60 +1039,41 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildHeader() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 三个核心入口：导入、收藏、附近轨迹，并排且带副标题
-          Row(
-            children: [
-              Expanded(
-                child: FadeSlideIn(
-                  child: _QuickAction(
-                    icon: AppIcons.importTrack,
-                    color: AppColors.forest,
-                    label: '导入',
-                    subtitle: '支持 GPX / KML',
-                    semanticLabel: '导入 GPX / KML',
-                    onTap: _importLocalTrack,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FadeSlideIn(
-                  delay: const Duration(milliseconds: 55),
-                  child: _QuickAction(
-                    icon: AppIcons.favorite,
-                    color: AppColors.sunrise,
-                    label: '收藏',
-                    subtitle: '离线也能秒开',
-                    semanticLabel: '收藏',
-                    onTap: _openFavorites,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FadeSlideIn(
-                  delay: const Duration(milliseconds: 110),
-                  child: _QuickAction(
-                    icon: AppIcons.route,
-                    color: AppColors.forestDeep,
-                    label: '路网',
-                    subtitle: '加载附近轨迹',
-                    semanticLabel: '路网：加载附近轨迹',
-                    onTap: _openNearbyMap,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
           // 搜索框（含搜索按钮）：默认搜索当前城市的热门轨迹
           FadeSlideIn(
             delay: const Duration(milliseconds: 165),
             child: _buildSearchBar(),
+          ),
+          const SizedBox(height: 12),
+          // 路网是产品差异化入口：单独给一级视觉权重；导入/收藏保留轻量文字入口
+          Row(
+            children: [
+              _QuickAction(
+                icon: AppIcons.route,
+                label: '路网',
+                semanticLabel: '路网：加载附近轨迹',
+                featured: true,
+                onTap: _openNearbyMap,
+              ),
+              const Spacer(),
+              _QuickAction(
+                icon: AppIcons.importTrack,
+                label: '导入',
+                semanticLabel: '导入 GPX / KML',
+                onTap: _importLocalTrack,
+              ),
+              const SizedBox(width: 2),
+              _QuickAction(
+                icon: AppIcons.favorite,
+                label: '收藏',
+                semanticLabel: '收藏',
+                onTap: _openFavorites,
+              ),
+            ],
           ),
         ],
       ),
@@ -1343,7 +1277,7 @@ class _HomePageState extends State<HomePage> {
           key: ValueKey('note-$note'),
           offset: 8,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
             child: Row(
               children: [
                 const AlpineRidgeGlyph(size: 18),
@@ -1626,71 +1560,53 @@ class _HomeSearchField extends StatelessWidget {
 }
 
 
-/// 首页核心入口按钮：山野渐变图标 + 主标题 + 副标题，三个并排。
+/// 首页入口：默认是无底无边的轻量文字；[featured] 用于路网这类核心差异化入口。
 class _QuickAction extends StatelessWidget {
   const _QuickAction({
     required this.icon,
-    required this.color,
     required this.label,
-    required this.subtitle,
     required this.semanticLabel,
     required this.onTap,
+    this.featured = false,
   });
 
   final IconData icon;
-  final Color color;
   final String label;
-  final String subtitle;
   final String semanticLabel;
   final VoidCallback onTap;
+  final bool featured;
 
   @override
   Widget build(BuildContext context) {
+    final fg = featured ? AppColors.forest : AppColors.inkSub;
     return AppPressable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadius.card),
-      pressedScale: 0.97,
+      borderRadius: BorderRadius.circular(featured ? AppRadius.pill : AppRadius.control),
+      pressedScale: 0.96,
       semanticLabel: semanticLabel,
       child: Container(
-        height: 96,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(AppRadius.card),
-          border: Border.all(color: AppColors.lineSoft, width: 0.5),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+        height: 40,
+        padding: EdgeInsets.symmetric(horizontal: featured ? 14 : 10),
+        decoration: featured
+            ? BoxDecoration(
+                color: AppColors.forest.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+                border: Border.all(
+                  color: AppColors.forest.withValues(alpha: 0.28),
+                  width: 0.8,
+                ),
+              )
+            : null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(AppRadius.control),
-              ),
-              child: Icon(icon, size: 18, color: AppColors.snow),
-            ),
-            const SizedBox(height: 7),
+            Icon(icon, size: featured ? 18 : 16, color: fg),
+            SizedBox(width: featured ? 6 : 5),
             Text(
               label,
               maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.headline.copyWith(
-                color: AppColors.ink,
-                letterSpacing: 0.1,
-                height: 1.15,
-              ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: AppText.bodySmall.copyWith(
-                color: AppColors.inkSub,
-                height: 1.2,
+              style: (featured ? AppText.labelStrong : AppText.label).copyWith(
+                color: fg,
               ),
             ),
           ],

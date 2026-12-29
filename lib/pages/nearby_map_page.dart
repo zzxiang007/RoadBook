@@ -1118,6 +1118,8 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
     List<Color>? colors,
   ]) {
     return PolylineLayer(
+      // 路网一次叠 15–20 条轨迹，放大容差减少平移缩放时逐帧投影点数
+      simplificationTolerance: 0.6,
       polylines: [
         for (var i = 0; i < paths.length; i++)
           for (final seg in paths[i])
@@ -2130,8 +2132,6 @@ class _NearbyRow extends StatelessWidget {
         .trim();
     final climb = item.ascentMeters ?? meta?.climbMeters;
     final maxEle = item.maxEle ?? item.summary?.maxEle ?? meta?.maxEle;
-    final downloads =
-        item.downloads ?? item.summary?.downloads ?? meta?.downloads;
     final grade = TrackGradeBadge.resolve(
       difficultyName: meta?.difficultyName,
       distanceKm: item.distanceKm,
@@ -2237,15 +2237,11 @@ class _NearbyRow extends StatelessWidget {
                         ),
                     ],
                   ),
-                  if (climb != null ||
-                      maxEle != null ||
-                      downloads != null ||
-                      pathStatus != null) ...[
+                  if (climb != null || maxEle != null || pathStatus != null) ...[
                     const SizedBox(height: 7),
                     TrackStatsRow(
                       ascentMeters: climb,
                       maxEle: maxEle,
-                      downloads: downloads,
                       trailing: pathStatus,
                     ),
                   ],

@@ -35,10 +35,7 @@ typedef _RouteDecision = ({
   double continueBearing,
 });
 
-/// 决策块选中态：无 / 撤回起点 / 继续到终点。
-enum _DecisionSel { retreat, proceed }
-
-/// 徒步详情页路段与决策块共用的配色：已走暖灰、剩余松绿、选中日出橙（文字用加深版保证对比度 ≥4.5:1）。
+/// 徒步详情页路段配色：已走暖灰、选中日出橙（文字用加深版保证对比度 ≥4.5:1）。
 const Color _kWalkedColor = AppColors.trackWalked;
 const Color _kPickColor = AppColors.sunrise;
 const Color _kPickTextColor = AppColors.sunriseInk;
@@ -102,10 +99,6 @@ class _FullMapPageState extends State<_FullMapPage>
   // 底部比例尺读数与线宽
   final ValueNotifier<({String label, double width})> _scale =
       ValueNotifier<({String label, double width})>((label: '', width: 0));
-  // 决策块选中态（撤回起点 / 继续到终点）
-  final ValueNotifier<_DecisionSel?> _decision = ValueNotifier<_DecisionSel?>(
-    null,
-  );
   Timer? _gestureTimer;
   double? _gpsHeading;
   double? _compassHeading;
@@ -245,7 +238,10 @@ class _FullMapPageState extends State<_FullMapPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _basePolylineLayer = PolylineLayer(polylines: widget.polylines);
+    _basePolylineLayer = PolylineLayer(
+      simplificationTolerance: 0.45,
+      polylines: widget.polylines,
+    );
     _markerZoomBucket = 13 * 2;
     _baseMarkerLayer = MarkerLayer(markers: _buildBaseMarkers(13));
     _trackTotalMeters = trackDistanceMeters(widget.points);
@@ -764,85 +760,78 @@ class _FullMapPageState extends State<_FullMapPage>
     }
   }
 
-  /// 屏幕上最多保留的等高线数字个数（候选更多，由图层按屏幕避让后截断）。
+  /// 屏幕上最多保留的等高线数字个数：只标计曲线，宁少勿乱。
   static int _contourLabelCapFor(double zoom) =>
-      zoom >= 16 ? 80 : (zoom >= 14.5 ? 40 : (zoom >= 12.5 ? 30 : 20));
+      zoom >= 16 ? 12 : (zoom >= 14.5 ? 8 : (zoom >= 12.5 ? 4 : 0));
 
-  /// 沿等高线按间距生成海拔数字候选（计曲线排前面优先）；
-  /// 实际显示数量、互相避让、屏幕边距和水平回正都在 [_ContourLabelLayer] 里按屏幕坐标处理。
+  /// 沿计曲线按较大间距生成海拔数字候选；实际显示数量与避让在 [_ContourLabelLayer] 处理。
   List<_ContourLabel> _buildContourLabels(
     List<ContourLine> lines,
     double zoom,
     LatLngBounds bounds,
   ) {
-    if (zoom < 11) return const [];
+    if (zoom < 12.5) return const [];
     final dense = zoom >= 16;
-    // 高倍按屏幕像素定间距（约 110 逻辑像素一个读数），放大后读数密度不下降
     final spacing = dense
-        ? 110.0 * metersPerPixel(bounds.center.latitude, zoom)
-        : (zoom >= 14.5 ? 380.0 : (zoom >= 12.5 ? 780.0 : 1600.0));
-    // 候选上限放宽，多留给屏幕避让去筛
-    final cap = dense ? 360 : (zoom >= 14.5 ? 90 : (zoom >= 12.5 ? 60 : 40));
+        ? 220.0 * metersPerPixel(bounds.center.latitude, zoom)
+        : (zoom >= 14.5 ? 520.0 : 900.0);
+    final cap = dense ? 60 : 24;
     final out = <_ContourLabel>[];
-    for (final indexPass in const [true, false]) {
-      for (final line in lines) {
-        if (line.isIndex != indexPass) continue;
-        if (!line.isIndex && !dense) continue;
-        final pts = line.points;
-        if (pts.length < 2) continue;
-        final cum = List<double>.filled(pts.length, 0);
-        for (var i = 1; i < pts.length; i++) {
-          cum[i] = cum[i - 1] + _metersBetween(pts[i - 1], pts[i]);
+    for (final line in lines) {
+      if (!line.isIndex) continue;
+      final pts = line.points;
+      if (pts.length < 2) continue;
+      final cum = List<double>.filled(pts.length, 0);
+      for (var i = 1; i < pts.length; i++) {
+        cum[i] = cum[i - 1] + _metersBetween(pts[i - 1], pts[i]);
+      }
+      final len = cum.last;
+      if (len < (dense ? math.max(35.0, spacing * 0.45) : 140.0)) continue;
+      // 短于间距的线段在中点放一个，避免整条线没有读数
+      final targets = <double>[];
+      if (len < spacing) {
+        targets.add(len * 0.5);
+      } else {
+        for (var t = spacing * 0.5; t < len; t += spacing) {
+          targets.add(t);
         }
-        final len = cum.last;
-        if (len < (dense ? math.max(35.0, spacing * 0.45) : 140.0)) continue;
-        // 短于间距的线段在中点放一个，避免整条线没有读数
-        final targets = <double>[];
-        if (len < spacing) {
-          targets.add(len * 0.5);
-        } else {
-          for (var t = spacing * 0.5; t < len; t += spacing) {
-            targets.add(t);
-          }
+      }
+      var idx = 1;
+      for (final target in targets) {
+        if (out.length >= cap) break;
+        while (idx < pts.length && cum[idx] < target) {
+          idx++;
         }
-        var idx = 1;
-        for (final target in targets) {
-          if (out.length >= cap) break;
-          while (idx < pts.length && cum[idx] < target) {
-            idx++;
-          }
-          if (idx >= pts.length) break;
-          final a = pts[idx - 1];
-          final b = pts[idx];
-          final seg = cum[idx] - cum[idx - 1];
-          final t = seg > 0
-              ? ((target - cum[idx - 1]) / seg).clamp(0.0, 1.0)
-              : 0.0;
-          final lat = a.latitude + (b.latitude - a.latitude) * t;
-          final lng = a.longitude + (b.longitude - a.longitude) * t;
-          if (lat < bounds.south ||
-              lat > bounds.north ||
-              lng < bounds.west ||
-              lng > bounds.east) {
-            continue;
-          }
-          // 屏幕为北朝上：按线段在屏幕上的斜率旋转数字，保持文字不倒置；过陡（竖排）时回正水平
-          final dx =
-              (b.longitude - a.longitude) * math.cos(lat * math.pi / 180);
-          final dy = b.latitude - a.latitude;
-          var ang = math.atan2(-dy, dx);
-          if (ang > math.pi / 2) ang -= math.pi;
-          if (ang < -math.pi / 2) ang += math.pi;
-          if (ang.abs() > math.pi / 4) ang = 0;
-          out.add(
-            _ContourLabel(
-              point: LatLng(lat, lng),
-              text: '${line.elevation}m',
-              angle: ang,
-              isIndex: line.isIndex,
-            ),
-          );
+        if (idx >= pts.length) break;
+        final a = pts[idx - 1];
+        final b = pts[idx];
+        final seg = cum[idx] - cum[idx - 1];
+        final t = seg > 0
+            ? ((target - cum[idx - 1]) / seg).clamp(0.0, 1.0)
+            : 0.0;
+        final lat = a.latitude + (b.latitude - a.latitude) * t;
+        final lng = a.longitude + (b.longitude - a.longitude) * t;
+        if (lat < bounds.south ||
+            lat > bounds.north ||
+            lng < bounds.west ||
+            lng > bounds.east) {
+          continue;
         }
+        // 屏幕为北朝上：按线段在屏幕上的斜率旋转数字，保持文字不倒置；过陡（竖排）时回正水平
+        final dx = (b.longitude - a.longitude) * math.cos(lat * math.pi / 180);
+        final dy = b.latitude - a.latitude;
+        var ang = math.atan2(-dy, dx);
+        if (ang > math.pi / 2) ang -= math.pi;
+        if (ang < -math.pi / 2) ang += math.pi;
+        if (ang.abs() > math.pi / 4) ang = 0;
+        out.add(
+          _ContourLabel(
+            point: LatLng(lat, lng),
+            text: '${line.elevation}',
+            angle: ang,
+            isIndex: line.isIndex,
+          ),
+        );
       }
     }
     return out;
@@ -863,7 +852,10 @@ class _FullMapPageState extends State<_FullMapPage>
       widget.bounds.center.latitude,
       zoom.clamp(3.0, 20.0),
     );
-    final shown = thinMarkers(widget.markers, 14 * mpp);
+    // 低倍只看轨迹与起终点，不铺标注点；放大后按屏幕间距抽稀
+    final shown = zoom < 14.5
+        ? const <TrackMarker>[]
+        : thinMarkers(widget.markers, 24 * mpp);
     return <Marker>[
       for (final m in shown) _buildMarkerPin(m),
       if (points.length > 1 && start != null)
@@ -921,21 +913,6 @@ class _FullMapPageState extends State<_FullMapPage>
         ),
       ),
     );
-  }
-
-  /// 沿途标注点打卡进度（无贴身轨迹标注点时返回 null，面板不占位）。
-  ({int done, int total, String? nextName})? get _markerProgress {
-    if (_routeMarkers.isEmpty) return null;
-    var done = 0;
-    String? next;
-    for (final r in _routeMarkers) {
-      if (_checkedMarkers.contains(r.index)) {
-        done++;
-      } else {
-        next ??= _markerName(widget.markers[r.index]);
-      }
-    }
-    return (done: done, total: _routeMarkers.length, nextName: next);
   }
 
   /// 恢复上次中断的徒步进度（打卡与脚印），过期或轨迹不匹配则忽略。
@@ -1298,7 +1275,6 @@ class _FullMapPageState extends State<_FullMapPage>
     _clockTick.dispose();
     _gestureMoving.dispose();
     _scale.dispose();
-    _decision.dispose();
     _radarIndex.dispose();
     NativeBridge.setKeepScreenOn(false);
     // 离开页面即丢弃本次定位数据，并清掉旧版本可能留下的定位缓存
@@ -1448,13 +1424,12 @@ class _FullMapPageState extends State<_FullMapPage>
         ? proj.offsetMeters <= threshold
         : _metersBetween(gcj, anchor) <= threshold;
     final action = nextFollowAction(wasInTrack: _inTrack, nowOnTrack: onTrack);
-    final canFollow = _decision.value == null;
     if (action == FollowAction.zoomToMe) {
       _inTrack = true;
       _userInteracted = false;
-      if (canFollow && _mapReady) _zoomToMe(gcj);
+      if (_mapReady) _zoomToMe(gcj);
     }
-    if (_inTrack && canFollow && _mapReady && !_userInteracted) {
+    if (_inTrack && _mapReady && !_userInteracted) {
       if (_metersBetween(_map.camera.center, gcj) > 0.4) {
         try {
           _map.move(gcj, _map.camera.zoom);
@@ -1545,18 +1520,6 @@ class _FullMapPageState extends State<_FullMapPage>
     } catch (_) {}
   }
 
-  void _fitPath(List<LatLng>? path) {
-    if (path == null || path.length < 2 || !_mapReady) return;
-    try {
-      _map.fitCamera(
-        CameraFit.bounds(
-          bounds: LatLngBounds.fromPoints(path),
-          padding: EdgeInsets.fromLTRB(28, 200, 28, _bottomPanelInset + 24),
-        ),
-      );
-    } catch (_) {}
-  }
-
   void _centerOnMe() {
     final v = _live.value;
     final me = v.me;
@@ -1567,7 +1530,6 @@ class _FullMapPageState extends State<_FullMapPage>
     }
     AppHaptics.light();
     _userInteracted = false;
-    _decision.value = null;
     _zoomToMe(me);
     if (v.stale) unawaited(_refreshLocation());
   }
@@ -1577,31 +1539,7 @@ class _FullMapPageState extends State<_FullMapPage>
     AppHaptics.light();
     // 手动切到全景后暂停自动跟随，避免下一次定位又立刻拉回人所在位置
     _userInteracted = true;
-    _decision.value = null;
     _fitOverview();
-  }
-
-  /// 点击“撤回起点 / 继续到终点”：高亮对应路段并适应到该段；再次点击取消。
-  void _onDecisionTap(_DecisionSel sel) {
-    final v = _live.value;
-    if (v.stale) {
-      showIosToast(context, '定位已过期，请先重新定位后再选择路线');
-      unawaited(_refreshLocation());
-      return;
-    }
-    final next = _decision.value == sel ? null : sel;
-    _decision.value = next;
-    if (next == null) {
-      _userInteracted = false;
-      final me = v.me;
-      if (_inTrack && me != null) {
-        _zoomToMe(me);
-      } else {
-        _fitOverview();
-      }
-      return;
-    }
-    _fitPath(next == _DecisionSel.retreat ? v.walkedPath : v.remainingPath);
   }
 
   Future<void> _openTools() async {
@@ -1663,7 +1601,6 @@ class _FullMapPageState extends State<_FullMapPage>
       return;
     }
     AppHaptics.light();
-    _decision.value = null;
     _userInteracted = true;
     setState(() {
       _backtracking = true;
@@ -1704,7 +1641,6 @@ class _FullMapPageState extends State<_FullMapPage>
     final proj = v.proj;
     if (me == null || proj == null || !_mapReady) return;
     AppHaptics.light();
-    _decision.value = null;
     _userInteracted = true;
     final target = LatLng(proj.point.lat, proj.point.lng);
     try {
@@ -1761,72 +1697,22 @@ class _FullMapPageState extends State<_FullMapPage>
                       ),
                     _contourLayer,
                     _basePolylineLayer,
-                    // 已走/未走折线与偏离虚线：只监听实时定位，不重建底图与主轨迹线
+                    // 已走段与偏离虚线：只监听实时定位，不重建底图与主轨迹线
                     ListenableBuilder(
-                      listenable: Listenable.merge([_live, _decision]),
+                      listenable: _live,
                       builder: (_, __) {
                         final fix = _live.value;
                         final me = fix.me;
                         final proj = fix.proj;
                         final walked = fix.walkedPath;
-                        final remain = fix.remainingPath;
-                        final sel = _decision.value;
                         return PolylineLayer(
                           polylines: [
-                            // 默认：已走段用低饱和暖灰淡出，突出当前位置与前方未走段
-                            if (sel == null &&
-                                walked != null &&
-                                walked.length > 1)
+                            // 已走段用低饱和暖灰淡出，突出当前位置与前方未走段
+                            if (walked != null && walked.length > 1)
                               Polyline(
                                 points: walked,
                                 strokeWidth: 3.2,
                                 color: _kWalkedColor,
-                                strokeCap: StrokeCap.round,
-                                strokeJoin: StrokeJoin.round,
-                              ),
-                            // 选中“撤回起点”：高亮来时路，淡出未走段
-                            if (sel == _DecisionSel.retreat &&
-                                walked != null &&
-                                walked.length > 1)
-                              Polyline(
-                                points: walked,
-                                strokeWidth: 4.0,
-                                color: _kPickColor,
-                                strokeCap: StrokeCap.round,
-                                strokeJoin: StrokeJoin.round,
-                              ),
-                            if (sel == _DecisionSel.retreat &&
-                                remain != null &&
-                                remain.length > 1)
-                              Polyline(
-                                points: remain,
-                                strokeWidth: 3.2,
-                                color: AppColors.surface.withValues(
-                                  alpha: 0.6,
-                                ),
-                                strokeCap: StrokeCap.round,
-                                strokeJoin: StrokeJoin.round,
-                              ),
-                            // 选中“继续到终点”：高亮未走段，淡出已走段
-                            if (sel == _DecisionSel.proceed &&
-                                remain != null &&
-                                remain.length > 1)
-                              Polyline(
-                                points: remain,
-                                strokeWidth: 4.0,
-                                color: _kPickColor,
-                                strokeCap: StrokeCap.round,
-                                strokeJoin: StrokeJoin.round,
-                              ),
-                            if (sel == _DecisionSel.proceed &&
-                                walked != null &&
-                                walked.length > 1)
-                              Polyline(
-                                points: walked,
-                                strokeWidth: 3.2,
-                                color: AppColors.surface.withValues(
-                                  alpha: 0.6,
-                                ),
                                 strokeCap: StrokeCap.round,
                                 strokeJoin: StrokeJoin.round,
                               ),
@@ -1868,11 +1754,8 @@ class _FullMapPageState extends State<_FullMapPage>
                     if (_backtracking) _breadcrumbLayer,
                     // 未走轨迹上的方向箭头：低倍看全貌辨方向，近处只画当前位置前方
                     ListenableBuilder(
-                      listenable: Listenable.merge([_live, _decision]),
+                      listenable: _live,
                       builder: (_, __) {
-                        if (_decision.value == _DecisionSel.retreat) {
-                          return const SizedBox.shrink();
-                        }
                         final fix = _live.value;
                         final p = fix.proj;
                         final near =
@@ -1985,7 +1868,6 @@ class _FullMapPageState extends State<_FullMapPage>
                           _live,
                           _clockTick,
                           _gestureMoving,
-                          _decision,
                         ]),
                         builder: (_, __) {
                           final fix = _live.value;
@@ -2035,13 +1917,10 @@ class _FullMapPageState extends State<_FullMapPage>
                                 locating: _locating,
                                 locErr: _locErr,
                                 inTrack: _inTrack,
-                                selected: _decision.value,
-                                onDecisionTap: _onDecisionTap,
                                 onRejoin: _rejoinTrack,
                                 onRetry: () => unawaited(_refreshLocation()),
                                 blur: _gestureMoving.value ? 0 : 12,
                                 turnHints: _turnHints,
-                                checkin: _markerProgress,
                               ),
                             ],
                           );
@@ -2127,42 +2006,46 @@ class _FullMapPageState extends State<_FullMapPage>
                     Positioned(
                       right: 12,
                       bottom: 12,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: _MapToolsButton(
-                              loading:
-                                  _contourLoading ||
-                                  (_radarOn && _radarLoading && _radar == null),
-                              onTap: _openTools,
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: ValueListenableBuilder<_LiveFix>(
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _gestureMoving,
+                        builder: (_, moving, _) =>
+                            ValueListenableBuilder<_LiveFix>(
                               valueListenable: _live,
-                              builder: (_, fix, __) => GlassIconButton(
-                                icon: AppIcons.myLocation,
-                                iconSize: 18,
-                                iconColor: AppColors.ink,
-                                tooltip: fix.me == null ? '开始定位' : '我的位置',
-                                size: 44,
-                                onTap: _centerOnMe,
-                              ),
+                              builder: (_, fix, _) => GlassSurface(
+                            borderRadius: BorderRadius.circular(22),
+                            blur: moving ? 0 : 10,
+                            padding: EdgeInsets.zero,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _MapDockButton(
+                                  icon: AppIcons.layers,
+                                  tooltip: '图层与工具',
+                                  loading:
+                                      _contourLoading ||
+                                      (_radarOn &&
+                                          _radarLoading &&
+                                          _radar == null),
+                                  onTap: _openTools,
+                                ),
+                                const _MapDockDivider(),
+                                _MapDockButton(
+                                  icon: AppIcons.myLocation,
+                                  tooltip: fix.me == null ? '开始定位' : '我的位置',
+                                  onTap: _centerOnMe,
+                                ),
+                                if (points.length > 1) ...[
+                                  const _MapDockDivider(),
+                                  _MapDockButton(
+                                    icon: AppIcons.fitTrack,
+                                    tooltip: '适应轨迹',
+                                    onTap: _refit,
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
-                          if (points.length > 1)
-                            GlassIconButton(
-                              icon: AppIcons.fitTrack,
-                              iconSize: 19,
-                              tooltip: '适应轨迹',
-                              size: 44,
-                              onTap: _refit,
-                            ),
-                        ],
+                        ),
                       ),
                     ),
                   ],

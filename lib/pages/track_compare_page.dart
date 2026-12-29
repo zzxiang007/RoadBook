@@ -216,6 +216,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
                 children: [
                   _tileLayer,
                   PolylineLayer(
+                    simplificationTolerance: 0.5,
                     polylines: [
                       if (latLngsA.length >= 2)
                         Polyline(
@@ -429,9 +430,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
       ('里程', a.distance, b.distance),
       ('累计爬升', a.ascent, b.ascent),
       ('最高海拔', a.maxEle, b.maxEle),
-      ('最低海拔', a.minEle, b.minEle),
       ('用时', a.duration, b.duration),
-      ('难度', a.difficulty, b.difficulty),
     ];
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
@@ -598,17 +597,13 @@ class _CompareStats {
     required this.distance,
     required this.ascent,
     required this.maxEle,
-    required this.minEle,
     required this.duration,
-    required this.difficulty,
   });
 
   final String distance;
   final String ascent;
   final String maxEle;
-  final String minEle;
   final String duration;
-  final String difficulty;
 
   static _CompareStats of(TrackDetail d) {
     final m = d.meta;
@@ -616,28 +611,13 @@ class _CompareStats {
     final ascentM = m?.climbMeters ?? d.ascentMeters;
     final ascent = ascentM > 0 ? '${ascentM.round()} m' : '--';
     final maxE = m?.maxEle ?? d.maxEle;
-    final minE = m?.minEle ?? d.minEle;
     final maxEle = maxE != null ? '${maxE.round()} m' : '--';
-    final minEle = minE != null ? '${minE.round()} m' : '--';
     final duration = formatTrackDuration(d);
-    // 与详情页强度标签同口径：优先站点难度，缺失时按距离与爬升推导
-    final nativeDiff = m?.difficultyName?.trim() ?? '';
-    final distM = m?.distanceMeters ?? d.distanceMeters;
-    final diff = nativeDiff.isNotEmpty
-        ? nativeDiff
-        : (distM <= 0 && ascentM <= 0
-            ? null
-            : intensityLabelOf(
-                distanceKm: distM / 1000,
-                ascentMeters: ascentM,
-              ));
     return _CompareStats(
       distance: dist,
       ascent: ascent,
       maxEle: maxEle,
-      minEle: minEle,
       duration: duration,
-      difficulty: diff ?? '--',
     );
   }
 }
