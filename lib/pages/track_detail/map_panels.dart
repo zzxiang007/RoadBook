@@ -76,6 +76,8 @@ class _MapToolsSheet extends StatefulWidget {
     required this.onToggleHillshade,
     required this.onMeasure,
     required this.onReturnBack,
+    required this.markerCounts,
+    required this.onTerrain3d,
   });
 
   final bool radarOn;
@@ -95,6 +97,8 @@ class _MapToolsSheet extends StatefulWidget {
   final VoidCallback onToggleHillshade;
   final VoidCallback onMeasure;
   final VoidCallback onReturnBack;
+  final Map<MarkerKind, int> markerCounts;
+  final VoidCallback onTerrain3d;
 
   @override
   State<_MapToolsSheet> createState() => _MapToolsSheetState();
@@ -213,6 +217,38 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                     widget.onToggleHillshade();
                   },
                 ),
+                if (widget.markerCounts.isNotEmpty)
+                  _row(
+                    icon: AppIcons.marker,
+                    title: '标注点分类',
+                    trailing: ValueListenableBuilder<Set<MarkerKind>>(
+                      valueListenable: MapLayerPrefs.markerKinds,
+                      builder: (_, selected, _) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            selected.isEmpty ? '全部' : '已选 ${selected.length} 类',
+                            style: AppText.bodySmall.copyWith(
+                              color: AppColors.inkSub,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          const Icon(
+                            AppIcons.chevronRight,
+                            size: 18,
+                            color: AppColors.moss,
+                          ),
+                        ],
+                      ),
+                    ),
+                    onTap: () {
+                      final nav = Navigator.of(context);
+                      nav.pop();
+                      unawaited(
+                        _showMarkerKindSheet(nav.context, widget.markerCounts),
+                      );
+                    },
+                  ),
                 Container(
                   height: 0.5,
                   margin: const EdgeInsets.symmetric(vertical: 8),
@@ -283,6 +319,19 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
               onTap: () {
                 setState(() => _voice = !_voice);
                 widget.onToggleVoice();
+              },
+            ),
+            _row(
+              icon: AppIcons.terrain3d,
+              title: '3D 地形',
+              trailing: const Icon(
+                AppIcons.chevronRight,
+                size: 18,
+                color: AppColors.moss,
+              ),
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onTerrain3d();
               },
             ),
             _row(

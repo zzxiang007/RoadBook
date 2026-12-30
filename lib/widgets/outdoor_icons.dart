@@ -54,6 +54,7 @@ class AppIcons {
   static const IconData layers = Icons.layers_outlined;
   static const IconData satellite = Icons.satellite_alt_outlined;
   static const IconData hillshade = Icons.landscape_outlined;
+  static const IconData terrain3d = Icons.view_in_ar_outlined;
   static const IconData ruler = Icons.straighten_outlined;
   static const IconData copy = Icons.content_copy_outlined;
   static const IconData navigation = Icons.navigation_outlined;
@@ -78,6 +79,19 @@ class AppIcons {
   static const IconData speed = Icons.speed_outlined;
   static const IconData trackPoints = Icons.scatter_plot_outlined;
   static const IconData marker = Icons.flag_outlined;
+
+  // 标注点分类（同一线型家族）
+  static const IconData waterSource = Icons.water_drop_outlined;
+  static const IconData campSite = Icons.cabin_outlined;
+  static const IconData peakSite = Icons.terrain_outlined;
+  static const IconData junction = Icons.call_split_outlined;
+  static const IconData parking = Icons.local_parking_outlined;
+  static const IconData toilet = Icons.wc_outlined;
+  static const IconData supply = Icons.storefront_outlined;
+  static const IconData viewpoint = Icons.visibility_outlined;
+  static const IconData shelter = Icons.cottage_outlined;
+  static const IconData village = Icons.holiday_village_outlined;
+  static const IconData transit = Icons.directions_bus_outlined;
   static const IconData comment = Icons.chat_bubble_outline_rounded;
   static const IconData collect = Icons.bookmark_outline_rounded;
   static const IconData like = Icons.thumb_up_outlined;

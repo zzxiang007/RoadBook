@@ -8,7 +8,6 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/track_models.dart';
 import '../utils/app_log.dart';
-import '../utils/route_weather.dart';
 import 'bulu_data_source.dart';
 import 'contour_service.dart';
 import 'detail_cache.dart';
@@ -89,19 +88,19 @@ class OfflinePack {
   }
 
   Map<String, dynamic> toJson() => {
-        'href': href,
-        'summary': summary.toJson(),
-        'updatedAt': updatedAt.millisecondsSinceEpoch,
-        'photosKnown': photosKnown,
-        'photosTotal': photosTotal,
-        'photosCached': photosCached,
-        'tilesTotal': tilesTotal,
-        'tilesOk': tilesOk,
-        'contoursTotal': contoursTotal,
-        'contoursOk': contoursOk,
-        'detailBytes': detailBytes,
-        'photoBytes': photoBytes,
-      };
+    'href': href,
+    'summary': summary.toJson(),
+    'updatedAt': updatedAt.millisecondsSinceEpoch,
+    'photosKnown': photosKnown,
+    'photosTotal': photosTotal,
+    'photosCached': photosCached,
+    'tilesTotal': tilesTotal,
+    'tilesOk': tilesOk,
+    'contoursTotal': contoursTotal,
+    'contoursOk': contoursOk,
+    'detailBytes': detailBytes,
+    'photoBytes': photoBytes,
+  };
 
   static OfflinePack? fromJson(Map<String, dynamic> m) {
     try {
@@ -109,7 +108,9 @@ class OfflinePack {
       if (href.isEmpty) return null;
       final rawSummary = m['summary'];
       if (rawSummary is! Map) return null;
-      final summary = TrackSummary.fromJson(Map<String, dynamic>.from(rawSummary));
+      final summary = TrackSummary.fromJson(
+        Map<String, dynamic>.from(rawSummary),
+      );
       return OfflinePack(
         href: href,
         summary: summary,
@@ -134,7 +135,12 @@ class OfflinePack {
 
 /// 后台离线任务的实时进度。
 class OfflineProgress {
-  const OfflineProgress(this.stage, {this.done = 0, this.total = 0, this.error});
+  const OfflineProgress(
+    this.stage, {
+    this.done = 0,
+    this.total = 0,
+    this.error,
+  });
 
   /// detail / extras / photos / tiles / done
   final String stage;
@@ -271,8 +277,7 @@ class OfflineManager {
         continue;
       }
       // 已有未完成包时原地重试；没有包且名额已满则不再新增。
-      if (!_map.containsKey(href) &&
-          _map.length + _jobs.length >= maxPacks) {
+      if (!_map.containsKey(href) && _map.length + _jobs.length >= maxPacks) {
         break;
       }
       final t = now ?? DateTime.now();
@@ -286,7 +291,8 @@ class OfflineManager {
   static Future<void> _dropPacksOutside(Set<String> allowedHrefs) async {
     final stale = [
       for (final p in _map.values)
-        if (!allowedHrefs.contains(p.href) && !_jobs.containsKey(p.href)) p.href,
+        if (!allowedHrefs.contains(p.href) && !_jobs.containsKey(p.href))
+          p.href,
     ];
     if (stale.isEmpty) return;
     for (final href in stale) {
@@ -299,15 +305,17 @@ class OfflineManager {
   static OfflineProgress? progressFor(String href) => progress.value[href];
 
   static Future<void> _persist() {
-    _writeChain = _writeChain.then((_) async {
-      try {
-        final dir = _dir ?? await getApplicationSupportDirectory();
-        _dir = dir;
-        final file = File('${dir.path}${_sep()}$_fileName');
-        final list = [for (final p in _map.values) p.toJson()];
-        await file.writeAsString(jsonEncode(list), flush: true);
-      } catch (_) {}
-    }).catchError((_) {});
+    _writeChain = _writeChain
+        .then((_) async {
+          try {
+            final dir = _dir ?? await getApplicationSupportDirectory();
+            _dir = dir;
+            final file = File('${dir.path}${_sep()}$_fileName');
+            final list = [for (final p in _map.values) p.toJson()];
+            await file.writeAsString(jsonEncode(list), flush: true);
+          } catch (_) {}
+        })
+        .catchError((_) {});
     return _writeChain;
   }
 
@@ -402,9 +410,7 @@ class OfflineManager {
       detail = DetailCache.peek(href) ?? await DetailCache.read(href);
     }
     if (detail == null) {
-      final msg = fetched.needLogin
-          ? '当前内容暂时无法加载，请稍后重试'
-          : '详情缓存失败，请检查网络后重试';
+      final msg = fetched.needLogin ? '当前内容暂时无法加载，请稍后重试' : '详情缓存失败，请检查网络后重试';
       _notify(job, OfflineProgress('detail', error: msg));
       return OfflineRunResult(error: msg);
     }
@@ -433,7 +439,10 @@ class OfflineManager {
           final ok = await PhotoCache.prefetch(images[i]);
           if (ok) photosCached++;
           done++;
-          _notify(job, OfflineProgress('photos', done: done, total: images.length));
+          _notify(
+            job,
+            OfflineProgress('photos', done: done, total: images.length),
+          );
         }
       }
 
@@ -474,20 +483,20 @@ class OfflineManager {
       );
       if (r.total > 0) {
         contoursTotal = r.total;
-        contoursOk = r.ok >= r.total ? r.ok : (r.ok > contoursOk ? r.ok : contoursOk);
+        contoursOk = r.ok >= r.total
+            ? r.ok
+            : (r.ok > contoursOk ? r.ok : contoursOk);
       }
     }
 
-    // 6) 天气快照：起点 + 沿线采样点（离线时也能显示已缓存天气；失败不影响离线包）
+    // 6) 天气快照：起点（离线时也能显示已缓存天气；失败不影响离线包）
     if (points.isNotEmpty) {
       try {
-        await WeatherService.instance.refresh(points.first.lat, points.first.lng);
+        await WeatherService.instance.refresh(
+          points.first.lat,
+          points.first.lng,
+        );
       } catch (_) {}
-      for (final s in routeWeatherSamples(points)) {
-        try {
-          await WeatherService.instance.refresh(s.lat, s.lng);
-        } catch (_) {}
-      }
     }
 
     final detailBytes = await DetailCache.bytesOf(href);

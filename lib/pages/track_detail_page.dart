@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart';
@@ -26,8 +27,10 @@ import '../services/offline_manager.dart';
 import '../services/pace_settings.dart';
 import '../services/photo_cache.dart';
 import '../services/radar_service.dart';
+import '../services/terrain_sampler.dart';
 import '../services/weather_service.dart';
 import '../theme.dart';
+import '../utils/departure_window.dart';
 import '../utils/error_sanitizer.dart';
 import '../utils/formatters.dart';
 import '../utils/geo.dart';
@@ -36,9 +39,10 @@ import '../utils/hike_cues.dart';
 import '../utils/hike_plan.dart';
 import '../utils/map_nav.dart';
 import '../utils/map_pick.dart';
-import '../utils/route_weather.dart';
+import '../utils/marker_kind.dart';
 import '../utils/slope_stats.dart';
 import '../utils/sun_times.dart';
+import '../utils/terrain_mesh.dart';
 import '../utils/track_season.dart';
 import '../widgets/alpine_decor.dart';
 import '../widgets/alpine_motion.dart';
@@ -54,6 +58,7 @@ part 'track_detail/full_map_page.dart';
 part 'track_detail/map_layers.dart';
 part 'track_detail/map_panels.dart';
 part 'track_detail/pick_layers.dart';
+part 'track_detail/terrain_3d_page.dart';
 
 /// 轨迹详情：高德底图 + 轨迹线 + 关键数据 + 海拔剖面 + 照片 + 天气。
 class TrackDetailPage extends StatefulWidget {
@@ -240,7 +245,7 @@ class _TrackDetailPageState extends State<TrackDetailPage> {
               );
             },
           ),
-          ],
+        ],
       ),
       body: _buildBody(),
     );
@@ -353,7 +358,9 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   bool _markerRebuildPending = false;
 
   // 底图图层：随底图偏好（标准 / 卫星）与山体阴影开关即时重建
-  late List<TileLayer> _baseLayers = buildBaseMapLayers(MapLayerPrefs.base.value);
+  late List<TileLayer> _baseLayers = buildBaseMapLayers(
+    MapLayerPrefs.base.value,
+  );
   TileLayer? _hillshadeLayer;
 
   // 长按取点与测距：_pickPoint 兼作取点标记与测距起点 A
@@ -368,6 +375,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     _hillshadeLayer = _buildHillshadeLayer();
     MapLayerPrefs.base.addListener(_syncMapLayers);
     MapLayerPrefs.hillshade.addListener(_syncMapLayers);
+    MapLayerPrefs.markerKinds.addListener(_syncMarkerFilter);
     _initGeometry();
     _startLocation();
     _loadWeather();
@@ -385,6 +393,11 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
       _baseLayers = buildBaseMapLayers(MapLayerPrefs.base.value);
       _hillshadeLayer = _buildHillshadeLayer();
     });
+  }
+
+  void _syncMarkerFilter() {
+    if (!mounted) return;
+    setState(() => _buildMarkerLayer(zoom: _markerZoomBucket / 2));
   }
 
   @override
@@ -440,6 +453,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     MapLayerPrefs.base.removeListener(_syncMapLayers);
     MapLayerPrefs.hillshade.removeListener(_syncMapLayers);
+    MapLayerPrefs.markerKinds.removeListener(_syncMarkerFilter);
     _locatingTimeout?.cancel();
     _posSub?.cancel();
     unawaited(LocationService.clearSaved());
@@ -741,11 +755,13 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
           (m) => m.name.trim().isNotEmpty || (m.desc ?? '').trim().isNotEmpty,
         )
         .toList();
-    // 与徒步详情页一致：低倍只看轨迹与起终点，放大后按屏幕间距抽稀
+    final filtered = filterMarkersByKinds(
+      markers,
+      MapLayerPrefs.markerKinds.value,
+    );
+    // 各缩放级别都展示标注点，只按屏幕间距抽稀；分类筛选沿用图层选择。
     final mpp = metersPerPixel(_bounds.center.latitude, zoom.clamp(3.0, 20.0));
-    final shown = zoom < 14.5
-        ? const <TrackMarker>[]
-        : thinMarkers(markers, 24 * mpp);
+    final shown = thinMarkers(filtered, 28 * mpp);
     final loop =
         _latLngs.length > 1 && _looksLikeLoop(_latLngs, d.distanceMeters);
     return <Marker>[
@@ -757,18 +773,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => _showMarker(m),
-            child: Center(
-              child: Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: AppColors.sunrise,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
-                  boxShadow: AppShadows.tiny,
-                ),
-              ),
-            ),
+            child: Center(child: _MarkerKindBadge(kind: markerKindOf(m))),
           ),
         ),
       // 环线起终点几乎重合：合并成一枚徽标，避免「终」压住「起」
@@ -1012,7 +1017,11 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
       context: context,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.18),
-      builder: (_) => _DetailLayerSheet(onMeasure: _startMeasure),
+      builder: (_) => _DetailLayerSheet(
+        onMeasure: _startMeasure,
+        markerCounts: _markerKindCounts(widget.detail.markers),
+        onTerrain3d: _openTerrain3d,
+      ),
     );
   }
 
@@ -1210,6 +1219,24 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     );
   }
 
+  /// 打开 3D 地形预览：基于本地高程瓦片渲染可旋转地形与轨迹。
+  void _openTerrain3d() {
+    AppHaptics.light();
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        opaque: true,
+        transitionDuration: const Duration(milliseconds: 260),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
+        pageBuilder: (_, __, ___) => _Terrain3DPage(
+          title: widget.summary.displayTitle,
+          points: List<TrackPoint>.of(_flat),
+        ),
+        transitionsBuilder: (_, animation, __, child) =>
+            FadeTransition(opacity: animation, child: child),
+      ),
+    );
+  }
+
   /// 进入徒步详情页（默认展示整条轨迹全景，检测到人在轨迹中再自动放大到当前位置）。
   void _openFullMap() {
     AppHaptics.light();
@@ -1268,331 +1295,316 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
         CupertinoSliverRefreshControl(onRefresh: widget.onRefresh),
         SliverList.list(
           children: [
-                FadeSlideIn(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(AppRadius.card),
-                      ),
-                      padding: const EdgeInsets.all(1),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(AppRadius.card - 1),
-                        child: AnimatedContainer(
-                          duration: AppMotion.normal,
-                          curve: AppMotion.easeOut,
-                          height: mapHeight,
-                          child: Stack(
-                            children: [
-                              RepaintBoundary(
-                                child: FlutterMap(
-                                  mapController: _map,
-                                  options: _mapOptions,
-                                  children: [
-                                    ..._baseLayers,
-                                    if (_hillshadeLayer != null)
-                                      _hillshadeLayer!,
-                                    _basePolylineLayer,
-                                    _baseMarkerLayer,
-                                    ..._pickMeasureLayers(
-                                      anchor: _pickPoint,
-                                      end: _measureEnd,
-                                      measuring: _measuring,
-                                    ),
-                                    // 剖面游标标记：只监听选中距离，拖动时不重建底图与页面
-                                    ValueListenableBuilder<double?>(
-                                      valueListenable: _selectedDist,
-                                      builder: (_, dist, __) {
-                                        if (dist == null || latLngs.isEmpty) {
-                                          return const MarkerLayer(markers: []);
-                                        }
-                                        final p = pointAtDistance(
-                                          points: flat,
-                                          distance: dist,
-                                        );
-                                        return MarkerLayer(
-                                          markers: [
-                                            Marker(
-                                              point: LatLng(p.lat, p.lng),
-                                              width: 30,
-                                              height: 36,
-                                              // flutter_map 的 alignment 指组件相对点的方位：topCenter = 组件整体在点上方、底端落在点上
-                                              alignment: Alignment.topCenter,
-                                              child: const _TrackPointer(),
-                                            ),
-                                          ],
-                                        );
-                                      },
-                                    ),
-                                    // 我的位置蓝点：只监听定位变化
-                                    ValueListenableBuilder<LatLng?>(
-                                      valueListenable: _myGcj,
-                                      builder: (_, me, __) => MarkerLayer(
-                                        markers: [
-                                          if (me != null)
-                                            Marker(
-                                              point: me,
-                                              width: 40,
-                                              height: 40,
-                                              child: const _MyLocationBadge(),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              // 轨迹操作放在地图控制区，悬在内容之上会遮住海拔剖面
-                              Positioned(
-                                top: 10,
-                                right: 10,
-                                child: GlassIconButton(
-                                  icon: AppIcons.more,
-                                  iconSize: 19,
-                                  iconColor: AppColors.ink,
-                                  tooltip: '轨迹操作',
-                                  size: 42,
-                                  onTap: _showDetailActions,
-                                ),
-                              ),
-                              Positioned(
-                                top: 60,
-                                right: 10,
-                                child: GlassIconButton(
-                                  icon: AppIcons.layers,
-                                  iconSize: 19,
-                                  iconColor: AppColors.ink,
-                                  tooltip: '底图与图层',
-                                  size: 42,
-                                  onTap: _showLayerSheet,
-                                ),
-                              ),
-                              if (_measuring)
-                                Positioned(
-                                  left: 10,
-                                  top: 10,
-                                  right: 62,
-                                  child: _MeasureBar(
-                                    start: _pickPoint,
-                                    end: _measureEnd,
-                                    onClose: _endMeasure,
-                                  ),
-                                )
-                              else if (_reversed)
-                                Positioned(
-                                  left: 10,
-                                  top: 10,
-                                  child: IgnorePointer(
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.9,
-                                        ),
-                                        borderRadius: BorderRadius.circular(
-                                          AppRadius.pill,
-                                        ),
-                                        border: Border.all(
-                                          color: AppColors.sunrise.withValues(
-                                            alpha: 0.45,
-                                          ),
-                                          width: 0.8,
-                                        ),
-                                        boxShadow: AppShadows.tiny,
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            AppIcons.reverse,
-                                            size: 13,
-                                            color: AppColors.sunriseInk,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            '反向',
-                                            style: AppText.captionStrong
-                                                .copyWith(
-                                                  color: AppColors.sunriseInk,
-                                                  height: 1.1,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              Positioned(
-                                right: 10,
-                                bottom: 58,
-                                child: GlassIconButton(
-                                  icon: AppIcons.myLocation,
-                                  iconSize: 18,
-                                  iconColor: AppColors.ink,
-                                  tooltip: '我的位置',
-                                  size: 42,
-                                  onTap: _locating ? null : _centerOnMe,
-                                ),
-                              ),
-                              // 适应轨迹常驻，地图拖走/缩放后随时可一键回正
-                              Positioned(
-                                right: 10,
-                                bottom: 10,
-                                child: GlassIconButton(
-                                  icon: AppIcons.fitTrack,
-                                  iconSize: 19,
-                                  tooltip: '适应轨迹',
-                                  size: 42,
-                                  onTap: _refit,
-                                ),
-                              ),
-                              Positioned(
-                                left: 10,
-                                bottom: 10,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.88),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(
-                                      color: AppColors.line.withValues(
-                                        alpha: 0.8,
-                                      ),
-                                      width: 0.6,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    '© 高德地图',
-                                    style: AppText.caption.copyWith(
-                                      color: AppColors.inkSub,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+            FadeSlideIn(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.card),
                   ),
-                ),
-                const SizedBox(height: 12),
-                FadeSlideIn(
-                  delay: const Duration(milliseconds: 60),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: AnimatedSize(
+                  padding: const EdgeInsets.all(1),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(AppRadius.card - 1),
+                    child: AnimatedContainer(
                       duration: AppMotion.normal,
                       curve: AppMotion.easeOut,
-                      alignment: Alignment.topCenter,
-                      child: _KeyFactsCard(
-                        detail: d,
-                        meta: meta,
-                        isLoop: isLoop,
-                        compact: _chartZoomed,
-                        downloads: widget.summary.downloads ?? meta?.downloads,
-                        publishDate:
-                            widget.summary.publishDate ?? meta?.publishDate,
+                      height: mapHeight,
+                      child: Stack(
+                        children: [
+                          RepaintBoundary(
+                            child: FlutterMap(
+                              mapController: _map,
+                              options: _mapOptions,
+                              children: [
+                                ..._baseLayers,
+                                if (_hillshadeLayer != null) _hillshadeLayer!,
+                                _basePolylineLayer,
+                                _baseMarkerLayer,
+                                ..._pickMeasureLayers(
+                                  anchor: _pickPoint,
+                                  end: _measureEnd,
+                                  measuring: _measuring,
+                                ),
+                                // 剖面游标标记：只监听选中距离，拖动时不重建底图与页面
+                                ValueListenableBuilder<double?>(
+                                  valueListenable: _selectedDist,
+                                  builder: (_, dist, __) {
+                                    if (dist == null || latLngs.isEmpty) {
+                                      return const MarkerLayer(markers: []);
+                                    }
+                                    final p = pointAtDistance(
+                                      points: flat,
+                                      distance: dist,
+                                    );
+                                    return MarkerLayer(
+                                      markers: [
+                                        Marker(
+                                          point: LatLng(p.lat, p.lng),
+                                          width: 30,
+                                          height: 36,
+                                          // flutter_map 的 alignment 指组件相对点的方位：topCenter = 组件整体在点上方、底端落在点上
+                                          alignment: Alignment.topCenter,
+                                          child: const _TrackPointer(),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                                // 我的位置蓝点：只监听定位变化
+                                ValueListenableBuilder<LatLng?>(
+                                  valueListenable: _myGcj,
+                                  builder: (_, me, __) => MarkerLayer(
+                                    markers: [
+                                      if (me != null)
+                                        Marker(
+                                          point: me,
+                                          width: 40,
+                                          height: 40,
+                                          child: const _MyLocationBadge(),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          // 轨迹操作放在地图控制区，悬在内容之上会遮住海拔剖面
+                          Positioned(
+                            top: 10,
+                            right: 10,
+                            child: GlassIconButton(
+                              icon: AppIcons.more,
+                              iconSize: 19,
+                              iconColor: AppColors.ink,
+                              tooltip: '轨迹操作',
+                              size: 42,
+                              onTap: _showDetailActions,
+                            ),
+                          ),
+                          Positioned(
+                            top: 60,
+                            right: 10,
+                            child: GlassIconButton(
+                              icon: AppIcons.layers,
+                              iconSize: 19,
+                              iconColor: AppColors.ink,
+                              tooltip: '底图与图层',
+                              size: 42,
+                              onTap: _showLayerSheet,
+                            ),
+                          ),
+                          if (_measuring)
+                            Positioned(
+                              left: 10,
+                              top: 10,
+                              right: 62,
+                              child: _MeasureBar(
+                                start: _pickPoint,
+                                end: _measureEnd,
+                                onClose: _endMeasure,
+                              ),
+                            )
+                          else if (_reversed)
+                            Positioned(
+                              left: 10,
+                              top: 10,
+                              child: IgnorePointer(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.9),
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.pill,
+                                    ),
+                                    border: Border.all(
+                                      color: AppColors.sunrise.withValues(
+                                        alpha: 0.45,
+                                      ),
+                                      width: 0.8,
+                                    ),
+                                    boxShadow: AppShadows.tiny,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        AppIcons.reverse,
+                                        size: 13,
+                                        color: AppColors.sunriseInk,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '反向',
+                                        style: AppText.captionStrong.copyWith(
+                                          color: AppColors.sunriseInk,
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          Positioned(
+                            right: 10,
+                            bottom: 58,
+                            child: GlassIconButton(
+                              icon: AppIcons.myLocation,
+                              iconSize: 18,
+                              iconColor: AppColors.ink,
+                              tooltip: '我的位置',
+                              size: 42,
+                              onTap: _locating ? null : _centerOnMe,
+                            ),
+                          ),
+                          // 适应轨迹常驻，地图拖走/缩放后随时可一键回正
+                          Positioned(
+                            right: 10,
+                            bottom: 10,
+                            child: GlassIconButton(
+                              icon: AppIcons.fitTrack,
+                              iconSize: 19,
+                              tooltip: '适应轨迹',
+                              size: 42,
+                              onTap: _refit,
+                            ),
+                          ),
+                          Positioned(
+                            left: 10,
+                            bottom: 10,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.88),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: AppColors.line.withValues(alpha: 0.8),
+                                  width: 0.6,
+                                ),
+                              ),
+                              child: Text(
+                                '© 高德地图',
+                                style: AppText.caption.copyWith(
+                                  color: AppColors.inkSub,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
-                // 海拔剖面紧跟地图与关键数据：点选曲线时地图游标同屏可见
-                FadeSlideIn(
-                  delay: const Duration(milliseconds: 95),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: SectionCard(
-                      padding: const EdgeInsets.fromLTRB(16, 15, 16, 12),
-                      child: ElevationChart(
-                        points: flat,
-                        totalKmOverride: d.displayDistanceKm,
-                        selectedDist: _selectedDist,
-                        onSelect: _onSelectDistance,
-                        slopeMode: _slopeMode,
-                        onSlopeModeChanged: (on) {
-                          if (_slopeMode == on) return;
-                          setState(() {
-                            _slopeMode = on;
-                            _polylines = _buildTrackPolylines();
-                            _basePolylineLayer = PolylineLayer(
-                              simplificationTolerance: 0.45,
-                              polylines: _polylines,
-                            );
-                          });
-                        },
-                        onZoomChanged: (zoomed) {
-                          if (!mounted || zoomed == _chartZoomed) return;
-                          setState(() => _chartZoomed = zoomed);
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                FadeSlideIn(
-                  delay: const Duration(milliseconds: 140),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _SunsetPlanCard(points: flat),
-                  ),
-                ),
-                if (flat.length >= 2) ...[
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 160),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _RouteWeatherCard(points: flat),
-                    ),
-                  ),
-                ],
-                if (_weather.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 185),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _WeatherCard(days: _weather),
-                    ),
-                  ),
-                ],
-                if (meta != null) ...[
-                  const SizedBox(height: 24),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 230),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _TrackInfoCard(
-                        meta: meta,
-                        isLoop: isLoop,
-                        reversed: _reversed,
-                      ),
-                    ),
-                  ),
-                ],
-                if (visiblePhotos.isNotEmpty) ...[
-                  const SizedBox(height: 24),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 270),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _PhotoStrip(images: visiblePhotos),
-                    ),
-                  ),
-                ],
-                // 底部留白：最后一段说明不被手势条遮挡
-                SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
-              ],
+              ),
             ),
+            const SizedBox(height: 12),
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 60),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: AnimatedSize(
+                  duration: AppMotion.normal,
+                  curve: AppMotion.easeOut,
+                  alignment: Alignment.topCenter,
+                  child: _KeyFactsCard(
+                    detail: d,
+                    meta: meta,
+                    isLoop: isLoop,
+                    compact: _chartZoomed,
+                    downloads: widget.summary.downloads ?? meta?.downloads,
+                    publishDate:
+                        widget.summary.publishDate ?? meta?.publishDate,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            // 海拔剖面紧跟地图与关键数据：点选曲线时地图游标同屏可见
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 95),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SectionCard(
+                  padding: const EdgeInsets.fromLTRB(16, 15, 16, 12),
+                  child: ElevationChart(
+                    points: flat,
+                    totalKmOverride: d.displayDistanceKm,
+                    selectedDist: _selectedDist,
+                    onSelect: _onSelectDistance,
+                    slopeMode: _slopeMode,
+                    onSlopeModeChanged: (on) {
+                      if (_slopeMode == on) return;
+                      setState(() {
+                        _slopeMode = on;
+                        _polylines = _buildTrackPolylines();
+                        _basePolylineLayer = PolylineLayer(
+                          simplificationTolerance: 0.45,
+                          polylines: _polylines,
+                        );
+                      });
+                    },
+                    onZoomChanged: (zoomed) {
+                      if (!mounted || zoomed == _chartZoomed) return;
+                      setState(() => _chartZoomed = zoomed);
+                    },
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 125),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _SunsetPlanCard(points: flat),
+              ),
+            ),
+            if (_weather.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              FadeSlideIn(
+                delay: const Duration(milliseconds: 185),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _WeatherCard(days: _weather),
+                ),
+              ),
+            ],
+            if (meta != null) ...[
+              const SizedBox(height: 24),
+              FadeSlideIn(
+                delay: const Duration(milliseconds: 230),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _TrackInfoCard(
+                    meta: meta,
+                    isLoop: isLoop,
+                    reversed: _reversed,
+                  ),
+                ),
+              ),
+            ],
+            if (visiblePhotos.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              FadeSlideIn(
+                delay: const Duration(milliseconds: 270),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _PhotoStrip(images: visiblePhotos),
+                ),
+              ),
+            ],
+            // 底部留白：最后一段说明不被手势条遮挡
+            SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
           ],
-        );
+        ),
+      ],
+    );
   }
 }

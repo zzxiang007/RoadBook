@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/marker_kind.dart';
+
 /// 底图样式：标准矢量底图 / 高德卫星影像。
 enum BaseMapLayer { standard, satellite }
 
@@ -15,6 +17,15 @@ class MapLayerPrefs {
     BaseMapLayer.standard,
   );
   static final ValueNotifier<bool> hillshade = ValueNotifier(false);
+
+  /// 标注点分类筛选：空集合表示显示全部（仅会话内生效，不持久化）。
+  static final ValueNotifier<Set<MarkerKind>> markerKinds = ValueNotifier(
+    const <MarkerKind>{},
+  );
+
+  static void setMarkerKinds(Set<MarkerKind> kinds) {
+    markerKinds.value = Set.unmodifiable(kinds);
+  }
 
   static Future<void> load() async {
     try {

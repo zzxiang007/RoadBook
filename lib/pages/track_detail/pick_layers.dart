@@ -525,11 +525,41 @@ class _MeasureBadge extends StatelessWidget {
   }
 }
 
-/// 轨迹详情页「底图与图层」面板：卫星影像、山体阴影开关与测距入口。
+/// 统计各标注点分类数量（忽略空文本标注点）。
+Map<MarkerKind, int> _markerKindCounts(Iterable<TrackMarker> markers) {
+  final counts = <MarkerKind, int>{};
+  for (final m in markers) {
+    if (m.name.trim().isEmpty && (m.desc ?? '').trim().isEmpty) continue;
+    final k = markerKindOf(m);
+    counts[k] = (counts[k] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/// 标注点分类筛选面板：多选类别，空集合代表全部显示。
+Future<void> _showMarkerKindSheet(
+  BuildContext context,
+  Map<MarkerKind, int> counts,
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.18),
+    builder: (_) => _MarkerKindFilterSheet(counts: counts),
+  );
+}
+
+/// 轨迹详情页「底图与图层」面板：卫星影像、山体阴影、标注点分类、3D 地形与测距。
 class _DetailLayerSheet extends StatefulWidget {
-  const _DetailLayerSheet({required this.onMeasure});
+  const _DetailLayerSheet({
+    required this.onMeasure,
+    required this.markerCounts,
+    required this.onTerrain3d,
+  });
 
   final VoidCallback onMeasure;
+  final Map<MarkerKind, int> markerCounts;
+  final VoidCallback onTerrain3d;
 
   @override
   State<_DetailLayerSheet> createState() => _DetailLayerSheetState();
@@ -594,6 +624,10 @@ class _DetailLayerSheetState extends State<_DetailLayerSheet> {
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
+    final kinds = [
+      for (final k in MarkerKind.values)
+        if ((widget.markerCounts[k] ?? 0) > 0) k,
+    ];
     return Container(
       margin: EdgeInsets.fromLTRB(12, 0, 12, 12 + bottom),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
@@ -635,10 +669,52 @@ class _DetailLayerSheetState extends State<_DetailLayerSheet> {
             ),
             onTap: () => _setHillshade(!_hillshade),
           ),
+          if (kinds.isNotEmpty)
+            _row(
+              icon: AppIcons.marker,
+              title: '标注点分类',
+              trailing: ValueListenableBuilder<Set<MarkerKind>>(
+                valueListenable: MapLayerPrefs.markerKinds,
+                builder: (_, selected, _) => Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      selected.isEmpty ? '全部' : '已选 ${selected.length} 类',
+                      style: AppText.bodySmall.copyWith(
+                        color: AppColors.inkSub,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(
+                      AppIcons.chevronRight,
+                      size: 18,
+                      color: AppColors.moss,
+                    ),
+                  ],
+                ),
+              ),
+              onTap: () {
+                Navigator.of(context).pop();
+                unawaited(_showMarkerKindSheet(context, widget.markerCounts));
+              },
+            ),
           Container(
             height: 0.5,
             margin: const EdgeInsets.symmetric(vertical: 8),
             color: AppColors.lineSoft,
+          ),
+          _row(
+            icon: AppIcons.terrain3d,
+            title: '3D 地形',
+            trailing: const Icon(
+              AppIcons.chevronRight,
+              size: 18,
+              color: AppColors.moss,
+            ),
+            onTap: () {
+              Navigator.of(context).pop();
+              widget.onTerrain3d();
+            },
           ),
           _row(
             icon: AppIcons.ruler,
@@ -654,6 +730,165 @@ class _DetailLayerSheetState extends State<_DetailLayerSheet> {
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MarkerKindFilterSheet extends StatelessWidget {
+  const _MarkerKindFilterSheet({required this.counts});
+
+  final Map<MarkerKind, int> counts;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    final kinds = [
+      for (final k in MarkerKind.values)
+        if ((counts[k] ?? 0) > 0) k,
+    ];
+    return ValueListenableBuilder<Set<MarkerKind>>(
+      valueListenable: MapLayerPrefs.markerKinds,
+      builder: (context, selected, _) => Container(
+        margin: EdgeInsets.fromLTRB(12, 0, 12, 12 + bottom),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppColors.lineSoft),
+          boxShadow: AppShadows.floating,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.line,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '标注点分类',
+                    style: AppText.headline.copyWith(color: AppColors.ink),
+                  ),
+                ),
+                if (selected.isNotEmpty)
+                  AppPressable(
+                    onTap: () {
+                      AppHaptics.selection();
+                      MapLayerPrefs.setMarkerKinds(const <MarkerKind>{});
+                    },
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    pressedScale: 0.95,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        '全部显示',
+                        style: AppText.label.copyWith(color: AppColors.forest),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '只在地图上显示选中的类别',
+              style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final k in kinds)
+                  _MarkerKindChip(
+                    kind: k,
+                    count: counts[k]!,
+                    selected: selected.contains(k),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkerKindChip extends StatelessWidget {
+  const _MarkerKindChip({
+    required this.kind,
+    required this.count,
+    required this.selected,
+  });
+
+  final MarkerKind kind;
+  final int count;
+  final bool selected;
+
+  void _toggle() {
+    AppHaptics.selection();
+    final next = Set<MarkerKind>.of(MapLayerPrefs.markerKinds.value);
+    if (!next.remove(kind)) next.add(kind);
+    MapLayerPrefs.setMarkerKinds(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _markerKindColor(kind);
+    return AppPressable(
+      onTap: _toggle,
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      pressedScale: 0.95,
+      haptic: false,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected
+              ? color.withValues(alpha: 0.12)
+              : AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(
+            color: selected
+                ? color.withValues(alpha: 0.55)
+                : AppColors.lineSoft,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              _markerKindIcon(kind),
+              size: 16,
+              color: selected ? color : AppColors.inkSub,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              markerKindLabel(kind),
+              style: AppText.label.copyWith(
+                color: AppColors.ink,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              '$count',
+              style: AppText.caption.copyWith(color: AppColors.inkSub),
+            ),
+          ],
+        ),
       ),
     );
   }

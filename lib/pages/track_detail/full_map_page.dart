@@ -251,6 +251,7 @@ class _FullMapPageState extends State<_FullMapPage>
     _hillshadeLayer = _buildHillshadeLayer();
     MapLayerPrefs.base.addListener(_syncMapLayers);
     MapLayerPrefs.hillshade.addListener(_syncMapLayers);
+    MapLayerPrefs.markerKinds.addListener(_syncMarkerFilter);
     _basePolylineLayer = PolylineLayer(
       simplificationTolerance: 0.45,
       polylines: widget.polylines,
@@ -750,7 +751,9 @@ class _FullMapPageState extends State<_FullMapPage>
           Polyline(
             points: line.points,
             strokeWidth: line.isIndex ? 1.5 : 0.9,
-            color: line.isIndex ? AppColors.contourIndex : AppColors.contourLine,
+            color: line.isIndex
+                ? AppColors.contourIndex
+                : AppColors.contourLine,
           ),
       ];
       setState(() {
@@ -866,10 +869,12 @@ class _FullMapPageState extends State<_FullMapPage>
       widget.bounds.center.latitude,
       zoom.clamp(3.0, 20.0),
     );
-    // 低倍只看轨迹与起终点，不铺标注点；放大后按屏幕间距抽稀
-    final shown = zoom < 14.5
-        ? const <TrackMarker>[]
-        : thinMarkers(widget.markers, 24 * mpp);
+    // 各缩放级别都展示标注点，只按屏幕间距抽稀，并遵守分类筛选
+    final filtered = filterMarkersByKinds(
+      widget.markers,
+      MapLayerPrefs.markerKinds.value,
+    );
+    final shown = thinMarkers(filtered, 28 * mpp);
     return <Marker>[
       for (final m in shown) _buildMarkerPin(m),
       if (points.length > 1 && start != null)
@@ -894,7 +899,7 @@ class _FullMapPageState extends State<_FullMapPage>
     return n.isEmpty ? '标注点' : n;
   }
 
-  /// 标注点图钉：未到为日出橙圆点，打卡后为森林绿圆底白勾。
+  /// 标注点图钉：未到为分类图标浅底徽标，打卡后为森林绿圆底白勾。
   Marker _buildMarkerPin(TrackMarker m) {
     final idx = widget.markers.indexWhere((x) => identical(x, m));
     final checked = idx >= 0 && _checkedMarkers.contains(idx);
@@ -906,24 +911,24 @@ class _FullMapPageState extends State<_FullMapPage>
         behavior: HitTestBehavior.opaque,
         onTap: () => _showMarkerDetailSheet(context, m),
         child: Center(
-          child: Container(
-            width: checked ? 18 : 12,
-            height: checked ? 18 : 12,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: checked ? AppColors.forest : AppColors.sunrise,
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 2),
-              boxShadow: AppShadows.tiny,
-            ),
-            child: checked
-                ? const Icon(
+          child: checked
+              ? Container(
+                  width: 18,
+                  height: 18,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors.forest,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                    boxShadow: AppShadows.tiny,
+                  ),
+                  child: const Icon(
                     AppIcons.checkMark,
                     size: 11,
                     color: Colors.white,
-                  )
-                : null,
-          ),
+                  ),
+                )
+              : _MarkerKindBadge(kind: markerKindOf(m)),
         ),
       ),
     );
@@ -968,7 +973,9 @@ class _FullMapPageState extends State<_FullMapPage>
           meters += _metersBetween(crumbs[i - 1], crumbs[i]);
         }
         final km = meters / 1000;
-        parts.add('脚印 ${km >= 10 ? km.toStringAsFixed(0) : km.toStringAsFixed(1)} km');
+        parts.add(
+          '脚印 ${km >= 10 ? km.toStringAsFixed(0) : km.toStringAsFixed(1)} km',
+        );
       }
       showIosToast(context, '已恢复上次进度：${parts.join(' · ')}');
     });
@@ -1257,10 +1264,7 @@ class _FullMapPageState extends State<_FullMapPage>
         if (!mounted) return;
         final gen = _locAttempt.generation;
         setState(() {
-          _locAttempt.watchFailed(
-            gen,
-            '定位中断：请检查 GPS 是否开启、定位权限是否被收回',
-          );
+          _locAttempt.watchFailed(gen, '定位中断：请检查 GPS 是否开启、定位权限是否被收回');
         });
         _cancelLocateTimers();
       },
@@ -1274,6 +1278,7 @@ class _FullMapPageState extends State<_FullMapPage>
     WidgetsBinding.instance.removeObserver(this);
     MapLayerPrefs.base.removeListener(_syncMapLayers);
     MapLayerPrefs.hillshade.removeListener(_syncMapLayers);
+    MapLayerPrefs.markerKinds.removeListener(_syncMarkerFilter);
     _contourDebounce?.cancel();
     _gestureTimer?.cancel();
     _clockTimer?.cancel();
@@ -1573,6 +1578,13 @@ class _FullMapPageState extends State<_FullMapPage>
     });
   }
 
+  void _syncMarkerFilter() {
+    if (!mounted) return;
+    setState(() {
+      _baseMarkerLayer = _buildBaseMarkerLayer(_markerZoomBucket / 2);
+    });
+  }
+
   /// 轻点地图：测距中选点（先 A 后 B，之后每次更新 B）。
   void _onMapTap(LatLng point) {
     if (!_measuring) return;
@@ -1677,6 +1689,23 @@ class _FullMapPageState extends State<_FullMapPage>
         },
         onMeasure: _beginMeasure,
         onReturnBack: _startBacktracking,
+        markerCounts: _markerKindCounts(widget.markers),
+        onTerrain3d: _openTerrain3d,
+      ),
+    );
+  }
+
+  void _openTerrain3d() {
+    AppHaptics.light();
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        opaque: true,
+        transitionDuration: const Duration(milliseconds: 260),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
+        pageBuilder: (_, __, ___) =>
+            _Terrain3DPage(title: widget.title, points: widget.points),
+        transitionsBuilder: (_, animation, __, child) =>
+            FadeTransition(opacity: animation, child: child),
       ),
     );
   }
@@ -2143,40 +2172,40 @@ class _FullMapPageState extends State<_FullMapPage>
                             ValueListenableBuilder<_LiveFix>(
                               valueListenable: _live,
                               builder: (_, fix, _) => GlassSurface(
-                            borderRadius: BorderRadius.circular(22),
-                            blur: moving ? 0 : 10,
-                            padding: EdgeInsets.zero,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _MapDockButton(
-                                  icon: AppIcons.layers,
-                                  tooltip: '图层与工具',
-                                  loading:
-                                      _contourLoading ||
-                                      (_radarOn &&
-                                          _radarLoading &&
-                                          _radar == null),
-                                  onTap: _openTools,
+                                borderRadius: BorderRadius.circular(22),
+                                blur: moving ? 0 : 10,
+                                padding: EdgeInsets.zero,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _MapDockButton(
+                                      icon: AppIcons.layers,
+                                      tooltip: '图层与工具',
+                                      loading:
+                                          _contourLoading ||
+                                          (_radarOn &&
+                                              _radarLoading &&
+                                              _radar == null),
+                                      onTap: _openTools,
+                                    ),
+                                    const _MapDockDivider(),
+                                    _MapDockButton(
+                                      icon: AppIcons.myLocation,
+                                      tooltip: fix.me == null ? '开始定位' : '我的位置',
+                                      onTap: _centerOnMe,
+                                    ),
+                                    if (points.length > 1) ...[
+                                      const _MapDockDivider(),
+                                      _MapDockButton(
+                                        icon: AppIcons.fitTrack,
+                                        tooltip: '适应轨迹',
+                                        onTap: _refit,
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                                const _MapDockDivider(),
-                                _MapDockButton(
-                                  icon: AppIcons.myLocation,
-                                  tooltip: fix.me == null ? '开始定位' : '我的位置',
-                                  onTap: _centerOnMe,
-                                ),
-                                if (points.length > 1) ...[
-                                  const _MapDockDivider(),
-                                  _MapDockButton(
-                                    icon: AppIcons.fitTrack,
-                                    tooltip: '适应轨迹',
-                                    onTap: _refit,
-                                  ),
-                                ],
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
                       ),
                     ),
                   ],
