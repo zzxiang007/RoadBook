@@ -141,6 +141,10 @@ double _haversine(double lat1, double lng1, double lat2, double lng2) {
   return 2 * _earthRadius * math.atan2(math.sqrt(h), math.sqrt(1 - h));
 }
 
+/// 两点间球面距离（米）。
+double distanceMetersBetween(LatLng a, LatLng b) =>
+    _haversine(a.latitude, a.longitude, b.latitude, b.longitude);
+
 /// 返回每个点的累计距离数组（首元素 0）。按 points 列表身份缓存。
 List<double> _cumulative(List<TrackPoint> points) {
   final cached = _cumulativeCache[points];

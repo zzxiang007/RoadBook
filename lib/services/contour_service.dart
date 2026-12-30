@@ -491,6 +491,17 @@ class ContourService {
     return out;
   }
 
+  /// 解码后的高程瓦片网格（256×256，米），山体阴影复用同一份内存 / 磁盘缓存。
+  static Future<Float32List?> elevationTile(
+    int z,
+    int x,
+    int y, {
+    bool allowNetwork = true,
+  }) => _loadTile(z, x, y, allowNetwork: allowNetwork);
+
+  /// 瓦片缓存根目录：山体阴影瓦片存放在其 `hillshade/` 子目录，随等高线缓存一起统计与清理。
+  static Future<String?> tileCacheRoot() => _ensureRoot();
+
   /// 等高线瓦片缓存统计（设置页展示）。
   static Future<({int files, int bytes})> stats() async {
     try {

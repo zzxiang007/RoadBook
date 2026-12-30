@@ -55,7 +55,8 @@ class _MapDockDivider extends StatelessWidget {
   }
 }
 
-/// 底部“图层与工具”面板：降水雷达（默认关，打开才运行）/ 海拔剖面 / 公里数 / 原路返回。
+/// 底部“图层与工具”面板：卫星影像 / 山体阴影 / 降水雷达（默认关，打开才运行）/
+/// 海拔剖面 / 公里数 / 语音播报 / 测距 / 原路返回。
 class _MapToolsSheet extends StatefulWidget {
   const _MapToolsSheet({
     required this.radarOn,
@@ -65,10 +66,15 @@ class _MapToolsSheet extends StatefulWidget {
     required this.kmOn,
     required this.kmAvailable,
     required this.voiceOn,
+    required this.satelliteOn,
+    required this.hillshadeOn,
     required this.onToggleRadar,
     required this.onToggleProfile,
     required this.onToggleKm,
     required this.onToggleVoice,
+    required this.onToggleSatellite,
+    required this.onToggleHillshade,
+    required this.onMeasure,
     required this.onReturnBack,
   });
 
@@ -79,10 +85,15 @@ class _MapToolsSheet extends StatefulWidget {
   final bool kmOn;
   final bool kmAvailable;
   final bool voiceOn;
+  final bool satelliteOn;
+  final bool hillshadeOn;
   final VoidCallback onToggleRadar;
   final VoidCallback onToggleProfile;
   final VoidCallback onToggleKm;
   final VoidCallback onToggleVoice;
+  final VoidCallback onToggleSatellite;
+  final VoidCallback onToggleHillshade;
+  final VoidCallback onMeasure;
   final VoidCallback onReturnBack;
 
   @override
@@ -94,6 +105,8 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
   late bool _profile = widget.profileOn;
   late bool _km = widget.kmOn;
   late bool _voice = widget.voiceOn;
+  late bool _satellite = widget.satelliteOn;
+  late bool _hillshade = widget.hillshadeOn;
 
   Widget _row({
     required IconData icon,
@@ -141,30 +154,73 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
   Widget build(BuildContext context) {
     return SafeArea(
       top: false,
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: AppColors.lineSoft),
-          boxShadow: AppShadows.floating,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppColors.line,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 8),
-            _row(
-              icon: AppIcons.rain,
-              title: '降水雷达',
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppColors.lineSoft),
+            boxShadow: AppShadows.floating,
+          ),
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.line,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _row(
+                  icon: AppIcons.satellite,
+                  title: '卫星影像',
+                  trailing: CupertinoSwitch(
+                    value: _satellite,
+                    activeTrackColor: AppColors.forest,
+                    onChanged: (_) {
+                      setState(() => _satellite = !_satellite);
+                      widget.onToggleSatellite();
+                    },
+                  ),
+                  onTap: () {
+                    setState(() => _satellite = !_satellite);
+                    widget.onToggleSatellite();
+                  },
+                ),
+                _row(
+                  icon: AppIcons.hillshade,
+                  title: '山体阴影',
+                  trailing: CupertinoSwitch(
+                    value: _hillshade,
+                    activeTrackColor: AppColors.forest,
+                    onChanged: (_) {
+                      setState(() => _hillshade = !_hillshade);
+                      widget.onToggleHillshade();
+                    },
+                  ),
+                  onTap: () {
+                    setState(() => _hillshade = !_hillshade);
+                    widget.onToggleHillshade();
+                  },
+                ),
+                Container(
+                  height: 0.5,
+                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  color: AppColors.lineSoft,
+                ),
+                _row(
+                  icon: AppIcons.rain,
+                  title: '降水雷达',
               loading: _radar && widget.radarLoading,
               trailing: CupertinoSwitch(
                 value: _radar,
@@ -229,6 +285,19 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                 widget.onToggleVoice();
               },
             ),
+            _row(
+              icon: AppIcons.ruler,
+              title: '测距',
+              trailing: const Icon(
+                AppIcons.chevronRight,
+                size: 18,
+                color: AppColors.moss,
+              ),
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onMeasure();
+              },
+            ),
             Container(
               height: 0.5,
               margin: const EdgeInsets.symmetric(vertical: 8),
@@ -263,6 +332,8 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
               ),
             ),
           ],
+        ),
+          ),
         ),
       ),
     );

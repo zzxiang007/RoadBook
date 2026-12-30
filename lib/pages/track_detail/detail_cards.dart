@@ -443,6 +443,389 @@ class _GalleryPageState extends State<_GalleryPage> {
 }
 
 /// 未来一周天气卡片：7 天等宽列，每行固定高度严格对齐。
+/// 沿线天气：按出发时刻推算各采样点到达时间，匹配逐时预报；无逐时数据时不展示。
+class _RouteWeatherCard extends StatefulWidget {
+  const _RouteWeatherCard({required this.points});
+
+  /// 当前方向（正向 / 反向）的点序。
+  final List<TrackPoint> points;
+
+  @override
+  State<_RouteWeatherCard> createState() => _RouteWeatherCardState();
+}
+
+class _RouteWeatherCardState extends State<_RouteWeatherCard> {
+  List<RouteWeatherSample> _samples = const [];
+  List<WeatherSnapshot?> _snapshots = const [];
+  List<TrackPoint>? _sampleSource;
+  double? _sampleSpeed;
+  int _seq = 0;
+
+  late DateTime _day;
+  late int _departMinutes;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _day = DateTime(now.year, now.month, now.day);
+    _departMinutes = _initialDepartMinutes(now);
+    _ensureSamples();
+    unawaited(_load());
+    PaceSettings.pace.addListener(_onPaceChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RouteWeatherCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.points, widget.points)) {
+      _ensureSamples();
+      unawaited(_load());
+    }
+  }
+
+  @override
+  void dispose() {
+    PaceSettings.pace.removeListener(_onPaceChanged);
+    super.dispose();
+  }
+
+  void _onPaceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  static int _initialDepartMinutes(DateTime now) {
+    const defaultDepart = 8 * 60;
+    final current = now.hour * 60 + now.minute;
+    if (current < defaultDepart) return defaultDepart;
+    final rounded = ((current + 15 + 4) ~/ 5) * 5;
+    return rounded > 23 * 60 + 55 ? 23 * 60 + 55 : rounded;
+  }
+
+  void _ensureSamples() {
+    final speed = PaceSettings.speedKmh;
+    if (identical(_sampleSource, widget.points) && _sampleSpeed == speed) {
+      return;
+    }
+    _sampleSource = widget.points;
+    _sampleSpeed = speed;
+    _samples = routeWeatherSamples(widget.points, speedKmh: speed);
+  }
+
+  Future<void> _load() async {
+    final seq = ++_seq;
+    final samples = _samples;
+    if (samples.length < 2) return;
+    final snaps = List<WeatherSnapshot?>.filled(samples.length, null);
+    for (var i = 0; i < samples.length; i++) {
+      final s = samples[i];
+      snaps[i] = await WeatherService.instance.peek(s.lat, s.lng);
+      if (seq != _seq || !mounted) return;
+    }
+    setState(() => _snapshots = List.unmodifiable(snaps));
+    bool online = false;
+    try {
+      online = await NativeBridge.isNetworkAvailable();
+    } catch (_) {}
+    if (!online || seq != _seq || !mounted) return;
+    for (var i = 0; i < samples.length; i++) {
+      if (seq != _seq || !mounted) return;
+      final s = samples[i];
+      final fresh = await WeatherService.instance.refresh(s.lat, s.lng);
+      if (seq != _seq || !mounted) return;
+      if (fresh != null) {
+        snaps[i] = fresh;
+        setState(() => _snapshots = List.unmodifiable(snaps));
+      }
+    }
+  }
+
+  Future<void> _pickTime() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    var day = _day.isBefore(today) ? today : _day;
+    var minutes = _departMinutes;
+    final picked = await showCupertinoModalPopup<({DateTime day, int minutes})>(
+      context: context,
+      builder: (ctx) => _PlanPickerSheet(
+        title: '选择出发时刻',
+        onCancel: () => Navigator.of(ctx).pop(),
+        onDone: () => Navigator.of(ctx).pop((day: day, minutes: minutes)),
+        child: _RouteWeatherTimePicker(
+          day: day,
+          minutes: minutes,
+          today: today,
+          onDayChanged: (d) => day = d,
+          onMinutesChanged: (m) => minutes = m,
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      AppHaptics.selection();
+      setState(() {
+        _day = picked.day;
+        _departMinutes = picked.minutes;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (_day.isBefore(today)) _day = today;
+    _ensureSamples();
+    if (_samples.length < 2 || !_snapshots.any((s) => s != null)) {
+      return const SizedBox.shrink();
+    }
+    final departure = _day.add(Duration(minutes: _departMinutes));
+    final entries = resolveRouteWeather(
+      samples: _samples,
+      snapshots: _snapshots,
+      departure: departure,
+    );
+    if (!entries.any((e) => e.hour != null)) return const SizedBox.shrink();
+    final advice = routeWeatherAdvice(entries);
+    final tomorrow = _day.difference(today).inDays >= 1;
+    final label =
+        '${tomorrow ? '明天 ' : ''}${two(_departMinutes ~/ 60)}:${two(_departMinutes % 60)} 出发';
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: SectionCard(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '沿线天气',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.headline,
+                ),
+              ),
+              const SizedBox(width: 8),
+              _PlanPickerPill(
+                label: label,
+                semanticLabel: '选择沿线天气出发时刻',
+                onTap: _pickTime,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Divider(height: 0.5, thickness: 0.5, color: AppColors.line),
+          const SizedBox(height: 10),
+          for (var i = 0; i < entries.length; i++) ...[
+            if (i > 0) const SizedBox(height: 8),
+            _RouteWeatherRow(entry: entries[i]),
+          ],
+          if (advice != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(
+                  advice.kind == RouteWeatherAdviceKind.rain
+                      ? AppIcons.rain
+                      : (advice.kind == RouteWeatherAdviceKind.wind
+                            ? AppIcons.wind
+                            : AppIcons.sunny),
+                  size: 15,
+                  color: advice.kind == RouteWeatherAdviceKind.rain
+                      ? AppColors.blue
+                      : (advice.kind == RouteWeatherAdviceKind.wind
+                            ? AppColors.inkSub
+                            : AppColors.sun),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    advice.text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RouteWeatherRow extends StatelessWidget {
+  const _RouteWeatherRow({required this.entry});
+
+  final RouteWeatherEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = entry.hour;
+    final g = h == null ? null : weatherGlyph(h.code);
+    final eta = '${two(entry.arrival.hour)}:${two(entry.arrival.minute)}';
+    final small = AppText.bodySmall.copyWith(color: AppColors.inkSub);
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            entry.sample.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppText.label.copyWith(color: AppColors.ink),
+          ),
+        ),
+        Text(eta, style: AppText.meta.copyWith(fontSize: 13, color: AppColors.inkSub)),
+        const SizedBox(width: 8),
+        if (h == null)
+          Text('暂无预报', style: small.copyWith(color: AppColors.inkTertiary))
+        else ...[
+          Icon(g!.icon, size: 18, color: g.color),
+          const SizedBox(width: 3),
+          Text(
+            '${h.temp.round()}°',
+            style: AppText.metricSmall.copyWith(color: AppColors.ink),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '${h.precipProb}%',
+            style: small.copyWith(
+              color: h.precipProb >= 30 ? AppColors.blue : AppColors.inkSub,
+              fontWeight: h.precipProb >= 30 ? FontWeight.w500 : FontWeight.w400,
+            ),
+          ),
+          if (h.wind >= 4) ...[
+            const SizedBox(width: 8),
+            Text('${h.wind.round()} m/s', style: small),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+class _RouteWeatherTimePicker extends StatefulWidget {
+  const _RouteWeatherTimePicker({
+    required this.day,
+    required this.minutes,
+    required this.today,
+    required this.onDayChanged,
+    required this.onMinutesChanged,
+  });
+
+  final DateTime day;
+  final int minutes;
+  final DateTime today;
+  final ValueChanged<DateTime> onDayChanged;
+  final ValueChanged<int> onMinutesChanged;
+
+  @override
+  State<_RouteWeatherTimePicker> createState() =>
+      _RouteWeatherTimePickerState();
+}
+
+class _RouteWeatherTimePickerState extends State<_RouteWeatherTimePicker> {
+  late DateTime _day = widget.day;
+
+  static bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  @override
+  Widget build(BuildContext context) {
+    final tomorrow = widget.today.add(const Duration(days: 1));
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: _DayOptionChip(
+                  label: '今天',
+                  selected: _sameDay(_day, widget.today),
+                  onTap: () {
+                    setState(() => _day = widget.today);
+                    widget.onDayChanged(widget.today);
+                  },
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _DayOptionChip(
+                  label: '明天',
+                  selected: _sameDay(_day, tomorrow),
+                  onTap: () {
+                    setState(() => _day = tomorrow);
+                    widget.onDayChanged(tomorrow);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: CupertinoDatePicker(
+            mode: CupertinoDatePickerMode.time,
+            use24hFormat: true,
+            minuteInterval: 5,
+            initialDateTime: DateTime(
+              2000,
+              1,
+              1,
+              widget.minutes ~/ 60,
+              widget.minutes % 60,
+            ),
+            onDateTimeChanged: (t) =>
+                widget.onMinutesChanged(t.hour * 60 + t.minute),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DayOptionChip extends StatelessWidget {
+  const _DayOptionChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      pressedScale: 0.97,
+      child: Container(
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? AppColors.forest : AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(
+            color: selected ? AppColors.forest : AppColors.lineSoft,
+          ),
+        ),
+        child: Text(
+          label,
+          style: AppText.label.copyWith(
+            color: selected ? Colors.white : AppColors.inkSub,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _WeatherCard extends StatelessWidget {
   const _WeatherCard({required this.days});
 

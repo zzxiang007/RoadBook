@@ -7,9 +7,18 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/track_models.dart';
+import 'map_layer_prefs.dart';
 
 const String kAmapTileUrl =
     'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
+
+/// 高德卫星影像（纯影像层，不透明）。
+const String kAmapSatelliteTileUrl =
+    'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}';
+
+/// 高德卫星影像配套的路网与地名注记（透明叠加层）。
+const String kAmapSatelliteLabelUrl =
+    'https://webst0{s}.is.autonavi.com/appmaptile?style=8&ltype=11&x={x}&y={y}&z={z}';
 const List<String> kAmapSubdomains = ['1', '2', '3', '4'];
 const String kTileUserAgent = 'com.roadbook.roadbook';
 
@@ -23,6 +32,28 @@ TileLayer buildAmapTileLayer({void Function()? onError}) => TileLayer(
       maxNativeZoom: 17,
       errorTileCallback: onError == null ? null : (_, __, ___) => onError(),
     );
+
+/// 新建卫星影像底图图层组：影像在下、路网注记在上，与标准底图同为高德 GCJ-02 瓦片。
+List<TileLayer> buildAmapSatelliteLayers({void Function()? onError}) {
+  TileLayer layer(String url) => TileLayer(
+        urlTemplate: url,
+        subdomains: kAmapSubdomains,
+        userAgentPackageName: kTileUserAgent,
+        maxNativeZoom: 18,
+        errorTileCallback: onError == null ? null : (_, __, ___) => onError(),
+      );
+  return [
+    layer(kAmapSatelliteTileUrl),
+    layer(kAmapSatelliteLabelUrl),
+  ];
+}
+
+/// 按当前底图偏好返回底图图层组（标准为单层，卫星为影像 + 注记两层）。
+List<TileLayer> buildBaseMapLayers(BaseMapLayer layer, {void Function()? onError}) =>
+    switch (layer) {
+      BaseMapLayer.standard => [buildAmapTileLayer(onError: onError)],
+      BaseMapLayer.satellite => buildAmapSatelliteLayers(onError: onError),
+    };
 
 /// 地图瓦片磁盘缓存与离线预下载。
 ///

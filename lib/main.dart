@@ -14,6 +14,7 @@ import 'services/engine_factory.dart';
 import 'services/engine_scope.dart';
 import 'services/favorites_store.dart';
 import 'services/local_track_import.dart';
+import 'services/map_layer_prefs.dart';
 import 'services/map_tile_cache.dart';
 import 'services/native_bridge.dart';
 import 'services/nearby_cache.dart';
@@ -46,6 +47,7 @@ Future<void> main() async {
   final launchFileFuture = NativeBridge.takeLaunchTrackFile();
   final favoritesFuture = FavoritesStore.load();
   final paceFuture = PaceSettings.load();
+  final mapLayerFuture = MapLayerPrefs.load();
   // 文件型缓存与索引不阻塞首帧：与首帧渲染并行加载，完成后通过 notifier 刷新界面，
   // 保证任何时候点开应用都能立刻看到首屏。
   unawaited(MapTileCache.init());
@@ -55,6 +57,7 @@ Future<void> main() async {
   final restoreDetail = await restoreFuture;
   await favoritesFuture;
   await paceFuture;
+  await mapLayerFuture;
   final launchLink = await launchLinkFuture;
   final launchFile = await launchFileFuture;
   final shared = launchLink == null || launchLink.isEmpty

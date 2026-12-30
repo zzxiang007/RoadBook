@@ -5,7 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, SystemUiOverlayStyle;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,7 +17,9 @@ import '../services/contour_service.dart';
 import '../services/engine_scope.dart';
 import '../services/favorites_store.dart';
 import '../services/hike_session.dart';
+import '../services/hillshade_service.dart';
 import '../services/location_service.dart';
+import '../services/map_layer_prefs.dart';
 import '../services/map_tile_cache.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_manager.dart';
@@ -32,6 +35,8 @@ import '../utils/gpx.dart';
 import '../utils/hike_cues.dart';
 import '../utils/hike_plan.dart';
 import '../utils/map_nav.dart';
+import '../utils/map_pick.dart';
+import '../utils/route_weather.dart';
 import '../utils/slope_stats.dart';
 import '../utils/sun_times.dart';
 import '../utils/track_season.dart';
@@ -48,6 +53,7 @@ part 'track_detail/detail_cards.dart';
 part 'track_detail/full_map_page.dart';
 part 'track_detail/map_layers.dart';
 part 'track_detail/map_panels.dart';
+part 'track_detail/pick_layers.dart';
 
 /// 轨迹详情：高德底图 + 轨迹线 + 关键数据 + 海拔剖面 + 照片 + 天气。
 class TrackDetailPage extends StatefulWidget {
@@ -346,18 +352,39 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   int _markerZoomBucket = 13 * 2;
   bool _markerRebuildPending = false;
 
-  // 底图图层实例固定复用：拖动剖面 / 定位更新重建页面时跳过瓦片层子树重建
-  final TileLayer _tileLayer = buildAmapTileLayer();
+  // 底图图层：随底图偏好（标准 / 卫星）与山体阴影开关即时重建
+  late List<TileLayer> _baseLayers = buildBaseMapLayers(MapLayerPrefs.base.value);
+  TileLayer? _hillshadeLayer;
+
+  // 长按取点与测距：_pickPoint 兼作取点标记与测距起点 A
+  LatLng? _pickPoint;
+  bool _measuring = false;
+  LatLng? _measureEnd;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _hillshadeLayer = _buildHillshadeLayer();
+    MapLayerPrefs.base.addListener(_syncMapLayers);
+    MapLayerPrefs.hillshade.addListener(_syncMapLayers);
     _initGeometry();
     _startLocation();
     _loadWeather();
     unawaited(_checkNetwork());
     unawaited(_maybeShowChartHint());
+  }
+
+  TileLayer? _buildHillshadeLayer() => MapLayerPrefs.hillshade.value
+      ? buildHillshadeTileLayer(allowNetwork: !_isOffline)
+      : null;
+
+  void _syncMapLayers() {
+    if (!mounted) return;
+    setState(() {
+      _baseLayers = buildBaseMapLayers(MapLayerPrefs.base.value);
+      _hillshadeLayer = _buildHillshadeLayer();
+    });
   }
 
   @override
@@ -371,7 +398,10 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     final online = await NativeBridge.isNetworkAvailable();
     if (!mounted) return;
     if (_isOffline == !online) return;
-    setState(() => _isOffline = !online);
+    setState(() {
+      _isOffline = !online;
+      _hillshadeLayer = _buildHillshadeLayer();
+    });
     if (online) {
       unawaited(_loadWeather());
     } else {
@@ -408,6 +438,8 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    MapLayerPrefs.base.removeListener(_syncMapLayers);
+    MapLayerPrefs.hillshade.removeListener(_syncMapLayers);
     _locatingTimeout?.cancel();
     _posSub?.cancel();
     unawaited(LocationService.clearSaved());
@@ -583,8 +615,9 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
             ),
-            // 轻点地图直接进入徒步详情页：不用刻意去找右上角的小按钮
-            onTap: (_, __) => _openFullMap(),
+            // 轻点地图直接进入徒步详情页；测距中改为选点，长按取点看坐标
+            onTap: (_, point) => _onMapTap(point),
+            onLongPress: (_, point) => _onMapLongPress(point),
             onMapReady: _onMapReady,
             onPositionChanged: _onMapMoved,
           )
@@ -599,7 +632,8 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
             ),
-            onTap: (_, __) => _openFullMap(),
+            onTap: (_, point) => _onMapTap(point),
+            onLongPress: (_, point) => _onMapLongPress(point),
             onMapReady: _onMapReady,
             onPositionChanged: _onMapMoved,
           );
@@ -904,6 +938,84 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     _showMarkerDetailSheet(context, m, distanceMeters: _distanceOfMarker(m));
   }
 
+  /// 轻点地图：测距中选点（先 A 后 B，之后每次更新 B），平时进入徒步详情页。
+  void _onMapTap(LatLng point) {
+    if (_measuring) {
+      AppHaptics.selection();
+      setState(() {
+        if (_pickPoint == null) {
+          _pickPoint = point;
+        } else {
+          _measureEnd = point;
+        }
+      });
+      return;
+    }
+    _openFullMap();
+  }
+
+  /// 长按地图：测距中重设起点 A；平时弹出取点信息（坐标 / 海拔 / 轨迹关系）。
+  Future<void> _onMapLongPress(LatLng point) async {
+    AppHaptics.medium();
+    if (_measuring) {
+      setState(() {
+        _pickPoint = point;
+        _measureEnd = null;
+      });
+      return;
+    }
+    setState(() {
+      _pickPoint = point;
+      _measureEnd = null;
+    });
+    final proj = _flat.length >= 2
+        ? projectToTrack(
+            points: _flat,
+            myLat: point.latitude,
+            myLng: point.longitude,
+          )
+        : null;
+    final action = await _showPickPointSheet(
+      context,
+      gcj: point,
+      projection: proj,
+      trackTitle: widget.summary.displayTitle,
+    );
+    if (!mounted) return;
+    if (action == _PickAction.measure) {
+      setState(() => _measuring = true);
+    } else {
+      setState(() => _pickPoint = null);
+    }
+  }
+
+  void _startMeasure() {
+    AppHaptics.selection();
+    setState(() {
+      _measuring = true;
+      _measureEnd = null;
+    });
+  }
+
+  void _endMeasure() {
+    AppHaptics.light();
+    setState(() {
+      _measuring = false;
+      _pickPoint = null;
+      _measureEnd = null;
+    });
+  }
+
+  Future<void> _showLayerSheet() {
+    AppHaptics.light();
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.18),
+      builder: (_) => _DetailLayerSheet(onMeasure: _startMeasure),
+    );
+  }
+
   void _showDetailActions() {
     showModalBottomSheet<void>(
       context: context,
@@ -1178,9 +1290,16 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                                   mapController: _map,
                                   options: _mapOptions,
                                   children: [
-                                    _tileLayer,
+                                    ..._baseLayers,
+                                    if (_hillshadeLayer != null)
+                                      _hillshadeLayer!,
                                     _basePolylineLayer,
                                     _baseMarkerLayer,
+                                    ..._pickMeasureLayers(
+                                      anchor: _pickPoint,
+                                      end: _measureEnd,
+                                      measuring: _measuring,
+                                    ),
                                     // 剖面游标标记：只监听选中距离，拖动时不重建底图与页面
                                     ValueListenableBuilder<double?>(
                                       valueListenable: _selectedDist,
@@ -1237,7 +1356,30 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                                   onTap: _showDetailActions,
                                 ),
                               ),
-                              if (_reversed)
+                              Positioned(
+                                top: 60,
+                                right: 10,
+                                child: GlassIconButton(
+                                  icon: AppIcons.layers,
+                                  iconSize: 19,
+                                  iconColor: AppColors.ink,
+                                  tooltip: '底图与图层',
+                                  size: 42,
+                                  onTap: _showLayerSheet,
+                                ),
+                              ),
+                              if (_measuring)
+                                Positioned(
+                                  left: 10,
+                                  top: 10,
+                                  right: 62,
+                                  child: _MeasureBar(
+                                    start: _pickPoint,
+                                    end: _measureEnd,
+                                    onClose: _endMeasure,
+                                  ),
+                                )
+                              else if (_reversed)
                                 Positioned(
                                   left: 10,
                                   top: 10,
@@ -1403,6 +1545,15 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                     child: _SunsetPlanCard(points: flat),
                   ),
                 ),
+                if (flat.length >= 2) ...[
+                  FadeSlideIn(
+                    delay: const Duration(milliseconds: 160),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: _RouteWeatherCard(points: flat),
+                    ),
+                  ),
+                ],
                 if (_weather.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   FadeSlideIn(

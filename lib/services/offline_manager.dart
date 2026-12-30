@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/track_models.dart';
 import '../utils/app_log.dart';
+import '../utils/route_weather.dart';
 import 'bulu_data_source.dart';
 import 'contour_service.dart';
 import 'detail_cache.dart';
@@ -477,11 +478,16 @@ class OfflineManager {
       }
     }
 
-    // 6) 天气快照（离线时也能显示已缓存天气；失败不影响离线包）
+    // 6) 天气快照：起点 + 沿线采样点（离线时也能显示已缓存天气；失败不影响离线包）
     if (points.isNotEmpty) {
       try {
         await WeatherService.instance.refresh(points.first.lat, points.first.lng);
       } catch (_) {}
+      for (final s in routeWeatherSamples(points)) {
+        try {
+          await WeatherService.instance.refresh(s.lat, s.lng);
+        } catch (_) {}
+      }
     }
 
     final detailBytes = await DetailCache.bytesOf(href);

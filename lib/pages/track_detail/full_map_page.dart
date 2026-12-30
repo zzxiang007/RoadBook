@@ -82,7 +82,15 @@ class _LiveFix {
 class _FullMapPageState extends State<_FullMapPage>
     with WidgetsBindingObserver {
   final MapController _map = MapController();
-  late final TileLayer _tileLayer = buildAmapTileLayer(onError: _onTileError);
+  late List<TileLayer> _baseLayers = buildBaseMapLayers(
+    MapLayerPrefs.base.value,
+    onError: _onTileError,
+  );
+  TileLayer? _hillshadeLayer;
+  // 长按取点与测距：_pickPoint 兼作取点标记与测距起点 A
+  LatLng? _pickPoint;
+  bool _measuring = false;
+  LatLng? _measureEnd;
   final LocationService _location = LocationService();
   StreamSubscription<MyLocation>? _posSub;
   StreamSubscription<double>? _compassSub;
@@ -219,6 +227,8 @@ class _FullMapPageState extends State<_FullMapPage>
       _updateScaleFromCamera();
       _refreshContours(showLoading: true);
     },
+    onTap: (_, point) => _onMapTap(point),
+    onLongPress: (_, point) => _onMapLongPress(point),
     onPositionChanged: (camera, hasGesture) {
       if (hasGesture) {
         _userInteracted = true;
@@ -238,6 +248,9 @@ class _FullMapPageState extends State<_FullMapPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _hillshadeLayer = _buildHillshadeLayer();
+    MapLayerPrefs.base.addListener(_syncMapLayers);
+    MapLayerPrefs.hillshade.addListener(_syncMapLayers);
     _basePolylineLayer = PolylineLayer(
       simplificationTolerance: 0.45,
       polylines: widget.polylines,
@@ -345,6 +358,7 @@ class _FullMapPageState extends State<_FullMapPage>
     if (_offline == !online) return;
     setState(() {
       _offline = !online;
+      _hillshadeLayer = _buildHillshadeLayer();
       if (online) {
         _tileErrorCount = 0;
         _tileError = false;
@@ -1258,6 +1272,8 @@ class _FullMapPageState extends State<_FullMapPage>
   void dispose() {
     _saveHikeSession();
     WidgetsBinding.instance.removeObserver(this);
+    MapLayerPrefs.base.removeListener(_syncMapLayers);
+    MapLayerPrefs.hillshade.removeListener(_syncMapLayers);
     _contourDebounce?.cancel();
     _gestureTimer?.cancel();
     _clockTimer?.cancel();
@@ -1542,9 +1558,95 @@ class _FullMapPageState extends State<_FullMapPage>
     _fitOverview();
   }
 
+  TileLayer? _buildHillshadeLayer() => MapLayerPrefs.hillshade.value
+      ? buildHillshadeTileLayer(allowNetwork: !_offline)
+      : null;
+
+  void _syncMapLayers() {
+    if (!mounted) return;
+    setState(() {
+      _baseLayers = buildBaseMapLayers(
+        MapLayerPrefs.base.value,
+        onError: _onTileError,
+      );
+      _hillshadeLayer = _buildHillshadeLayer();
+    });
+  }
+
+  /// 轻点地图：测距中选点（先 A 后 B，之后每次更新 B）。
+  void _onMapTap(LatLng point) {
+    if (!_measuring) return;
+    AppHaptics.selection();
+    setState(() {
+      if (_pickPoint == null) {
+        _pickPoint = point;
+      } else {
+        _measureEnd = point;
+      }
+    });
+  }
+
+  /// 长按地图：测距中重设起点 A；平时弹出取点信息（坐标 / 海拔 / 轨迹关系）。
+  Future<void> _onMapLongPress(LatLng point) async {
+    AppHaptics.medium();
+    if (_measuring) {
+      setState(() {
+        _pickPoint = point;
+        _measureEnd = null;
+      });
+      return;
+    }
+    setState(() {
+      _pickPoint = point;
+      _measureEnd = null;
+    });
+    final proj = widget.points.length >= 2
+        ? projectToTrack(
+            points: widget.points,
+            myLat: point.latitude,
+            myLng: point.longitude,
+          )
+        : null;
+    final action = await _showPickPointSheet(
+      context,
+      gcj: point,
+      projection: proj,
+      trackTitle: widget.title,
+    );
+    if (!mounted) return;
+    if (action == _PickAction.measure) {
+      setState(() {
+        _measuring = true;
+        _measureEnd = null;
+      });
+    } else {
+      setState(() => _pickPoint = null);
+    }
+  }
+
+  void _beginMeasure() {
+    AppHaptics.selection();
+    _userInteracted = true;
+    setState(() {
+      _measuring = true;
+      _pickPoint = null;
+      _measureEnd = null;
+    });
+  }
+
+  void _endMeasure() {
+    AppHaptics.light();
+    setState(() {
+      _measuring = false;
+      _pickPoint = null;
+      _measureEnd = null;
+    });
+  }
+
   Future<void> _openTools() async {
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.18),
       builder: (_) => _MapToolsSheet(
@@ -1555,10 +1657,25 @@ class _FullMapPageState extends State<_FullMapPage>
         kmOn: _kmOn,
         kmAvailable: _kmAvailable,
         voiceOn: _voiceOn,
+        satelliteOn: MapLayerPrefs.base.value == BaseMapLayer.satellite,
+        hillshadeOn: MapLayerPrefs.hillshade.value,
         onToggleRadar: _toggleRadar,
         onToggleProfile: _toggleProfile,
         onToggleKm: _toggleKm,
         onToggleVoice: _toggleVoice,
+        onToggleSatellite: () {
+          unawaited(
+            MapLayerPrefs.setBase(
+              MapLayerPrefs.base.value == BaseMapLayer.satellite
+                  ? BaseMapLayer.standard
+                  : BaseMapLayer.satellite,
+            ),
+          );
+        },
+        onToggleHillshade: () {
+          unawaited(MapLayerPrefs.setHillshade(!MapLayerPrefs.hillshade.value));
+        },
+        onMeasure: _beginMeasure,
         onReturnBack: _startBacktracking,
       ),
     );
@@ -1675,7 +1792,8 @@ class _FullMapPageState extends State<_FullMapPage>
                   mapController: _map,
                   options: _options,
                   children: [
-                    _tileLayer,
+                    ..._baseLayers,
+                    if (_hillshadeLayer != null) _hillshadeLayer!,
                     // 降水雷达覆盖层：铺在底图之上、轨迹之下，不遮挡轨迹线与标记
                     if (_radarOn && _radar != null)
                       ValueListenableBuilder<int>(
@@ -1786,6 +1904,11 @@ class _FullMapPageState extends State<_FullMapPage>
                     ),
                     _profileSelLayer,
                     _kmMarkerLayer,
+                    ..._pickMeasureLayers(
+                      anchor: _pickPoint,
+                      end: _measureEnd,
+                      measuring: _measuring,
+                    ),
                     // 我的位置最后绘制，确保压在轨迹线与其他标记之上，一眼可见
                     ValueListenableBuilder<_LiveFix>(
                       valueListenable: _live,
@@ -1886,6 +2009,14 @@ class _FullMapPageState extends State<_FullMapPage>
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              if (_measuring) ...[
+                                _MeasureBar(
+                                  start: _pickPoint,
+                                  end: _measureEnd,
+                                  onClose: _endMeasure,
+                                ),
+                                const SizedBox(height: 6),
+                              ],
                               if (_tileError || _contourFailed) ...[
                                 AppStateNotice(
                                   floating: true,

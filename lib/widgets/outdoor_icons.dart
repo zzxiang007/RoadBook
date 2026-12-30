@@ -52,6 +52,10 @@ class AppIcons {
   static const IconData delete = Icons.delete_outlined;
   static const IconData fullscreen = Icons.fullscreen_outlined;
   static const IconData layers = Icons.layers_outlined;
+  static const IconData satellite = Icons.satellite_alt_outlined;
+  static const IconData hillshade = Icons.landscape_outlined;
+  static const IconData ruler = Icons.straighten_outlined;
+  static const IconData copy = Icons.content_copy_outlined;
   static const IconData navigation = Icons.navigation_outlined;
   static const IconData reverse = Icons.swap_horiz_outlined;
   static const IconData location = Icons.location_on_outlined;

@@ -8,6 +8,7 @@ import '../services/contour_service.dart';
 import '../services/detail_cache.dart';
 import '../services/engine_scope.dart';
 import '../services/favorites_store.dart';
+import '../services/hillshade_service.dart';
 import '../services/map_tile_cache.dart';
 import '../services/native_bridge.dart';
 import '../services/offline_manager.dart';
@@ -223,6 +224,7 @@ class _CachePageState extends State<CachePage> {
       await PhotoCache.clear();
       await MapTileCache.clear();
       await ContourService.clear();
+      HillshadeService.clearMemory();
       await OfflineManager.markPhotosCleared();
       await OfflineManager.markTilesCleared();
       await OfflineManager.markContoursCleared();
@@ -261,6 +263,7 @@ class _CachePageState extends State<CachePage> {
       await PhotoCache.clear();
       await MapTileCache.clear();
       await ContourService.clear();
+      HillshadeService.clearMemory();
       await OfflineManager.clearIndex();
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
