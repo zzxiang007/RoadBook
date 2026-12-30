@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-2E8B57" alt="支持 ABI">
 </p>
 
-当前版本：**1.11.0**（Android 14+，arm64-v8a）。下载最新安装包：[GitHub Releases](https://github.com/zzxiang007/RoadBook/releases/latest)。
+当前版本：**1.12.0**（Android 14+，arm64-v8a）。下载最新安装包：[GitHub Releases](https://github.com/zzxiang007/RoadBook/releases/latest)。
 
 ## 目录
 
