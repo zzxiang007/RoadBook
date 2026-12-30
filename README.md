@@ -2,7 +2,7 @@
   <img src="assets/logo.png" alt="找轨迹 Logo" width="112">
 </p>
 
-<h1 align="center">找轨迹 · RoadBook</h1>
+<h1 align="center">找轨迹</h1>
 
 <p align="center">面向徒步与登山的 Android 轨迹工具：找路线 → 判断路线 → 离线带走 → 按轨迹走完。</p>
 
@@ -33,7 +33,7 @@
 
 ## 项目简介
 
-找轨迹（RoadBook）是一款只围绕「一条轨迹」设计的 Flutter Android 应用，专注于徒步、登山场景下的路线查找、判断与导航。
+找轨迹是一款只围绕「一条轨迹」设计的 Flutter Android 应用，专注于徒步、登山场景下的路线查找、判断与导航。
 
 它不生产攻略内容，不做分享社区，也不记录个人足迹；所有功能都直接服务于同一件事：**找到一条合适的轨迹，判断它是否适合自己，离线带走，并安全走完。**
 
@@ -94,7 +94,7 @@
 ## 项目结构
 
 ```text
-RoadBook/
+找轨迹/
 ├── lib/
 │   ├── main.dart                  应用入口与生命周期
 │   ├── theme.dart                 主题、色板与排版令牌
@@ -192,7 +192,7 @@ $env:FLUTTER_STORAGE_BASE_URL = 'https://storage.flutter-io.cn'
 4. 创建 `vX.Y.Z` tag 并推送，在 GitHub Releases 上传 APK 与发布说明。
 5. 应用内「检查更新」会读取最新 Release 的 APK 资产并提示升级。
 
-发布页：https://github.com/zzxiang007/RoadBook/releases
+发布页：[GitHub Releases](https://github.com/zzxiang007/RoadBook/releases)
 
 ## Web 预览（开发调试）
 
