@@ -32,6 +32,9 @@ class TrackPreviewCache {
 
   static TrackPreview? peek(String href) => _mem[href];
 
+  /// 路线预览缓存目录的绝对路径（设置页磁盘盘点用）。
+  static Future<String?> statsDirPath() => _store.statsDirPath();
+
   static Future<void> clear() async {
     _mem.clear();
     await _store.clear();
@@ -88,9 +91,7 @@ class TrackPreviewCache {
       _mem.remove(_mem.keys.first);
     }
     if (persist) {
-      unawaited(
-        _store.write(key, jsonEncode(trackPreviewToJson(preview))),
-      );
+      unawaited(_store.write(key, jsonEncode(trackPreviewToJson(preview))));
     }
   }
 

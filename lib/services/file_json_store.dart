@@ -31,7 +31,8 @@ class FileJsonStore {
   @visibleForTesting
   static String? debugRootPath;
 
-  final LinkedHashMap<String, _StoreEntry> _index = LinkedHashMap<String, _StoreEntry>();
+  final LinkedHashMap<String, _StoreEntry> _index =
+      LinkedHashMap<String, _StoreEntry>();
   final Map<String, Future<void>> _keyChains = <String, Future<void>>{};
   final Set<String> _pendingDeletes = <String>{};
   Directory? _dir;
@@ -68,7 +69,9 @@ class FileJsonStore {
     final entryAt = at ?? DateTime.now().millisecondsSinceEpoch;
     late final Future<void> chained;
     final prev = _keyChains[key] ?? Future<void>.value();
-    chained = prev.then((_) => _writeOne(key, value, entryAt)).catchError((Object e) {
+    chained = prev.then((_) => _writeOne(key, value, entryAt)).catchError((
+      Object e,
+    ) {
       AppLog.w('FileJsonStore', 'write $name/$key failed', e);
     });
     _keyChains[key] = chained;
@@ -114,6 +117,16 @@ class FileJsonStore {
     return _index.keys.toList();
   }
 
+  /// 存储目录的绝对路径（设置页磁盘盘点用）。
+  Future<String?> statsDirPath() async {
+    try {
+      final dir = await _resolveDir();
+      return dir.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 清空进程内状态（测试模拟重启用）。
   void resetForTest() {
     _index.clear();
@@ -132,7 +145,10 @@ class FileJsonStore {
     await _ensureLoaded();
     final dir = await _resolveDir();
     final file = _fileFor(key);
-    await _atomicWrite(File('${dir.path}${Platform.pathSeparator}$file'), value);
+    await _atomicWrite(
+      File('${dir.path}${Platform.pathSeparator}$file'),
+      value,
+    );
     _index.remove(key);
     _index[key] = _StoreEntry(file: file, at: at);
     while (_index.length > maxEntries) {
@@ -196,7 +212,8 @@ class FileJsonStore {
   Future<void> _flushIndex() async {
     final dir = await _resolveDir();
     final snapshot = [
-      for (final e in _index.entries) {'k': e.key, 'f': e.value.file, 'at': e.value.at},
+      for (final e in _index.entries)
+        {'k': e.key, 'f': e.value.file, 'at': e.value.at},
     ];
     final indexFile = File('${dir.path}${Platform.pathSeparator}index.json');
     await _atomicWrite(indexFile, jsonEncode(snapshot));
@@ -222,7 +239,9 @@ class FileJsonStore {
     final cached = _dir;
     if (cached != null) return cached;
     final root = debugRootPath;
-    final Directory base = root != null ? Directory(root) : await getApplicationSupportDirectory();
+    final Directory base = root != null
+        ? Directory(root)
+        : await getApplicationSupportDirectory();
     final dir = Directory('${base.path}${Platform.pathSeparator}$name');
     if (!await dir.exists()) await dir.create(recursive: true);
     return _dir = dir;

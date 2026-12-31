@@ -11,18 +11,20 @@ import '../services/favorites_store.dart';
 import '../services/hillshade_service.dart';
 import '../services/map_tile_cache.dart';
 import '../services/native_bridge.dart';
+import '../services/nearby_cache.dart';
 import '../services/offline_manager.dart';
 import '../services/pace_settings.dart';
 import '../services/photo_cache.dart';
+import '../services/search_cache.dart';
 import '../services/thumb_cache.dart';
 import '../services/track_preview_cache.dart';
 import '../services/update_service.dart';
+import '../services/weather_service.dart';
 import '../theme.dart';
 import '../widgets/outdoor_icons.dart';
 import '../widgets/outdoor_states.dart';
 import '../widgets/ui_kit.dart';
 
-/// 设置页：缓存占用统计、缓存清理与版本更新。
 class CachePage extends StatefulWidget {
   const CachePage({super.key});
 
@@ -32,28 +34,24 @@ class CachePage extends StatefulWidget {
 
 class _CacheSnapshot {
   const _CacheSnapshot({
-    required this.trackCount,
-    required this.trackBytes,
-    required this.tileFiles,
-    required this.tileBytes,
-    required this.thumbFiles,
-    required this.thumbBytes,
-    required this.photoFiles,
-    required this.photoBytes,
+    required this.usage,
+    required this.weatherBytes,
+    required this.packCount,
+    required this.packPending,
+    required this.packIncomplete,
   });
 
-  final int trackCount;
-  final int trackBytes;
-  final int tileFiles;
-  final int tileBytes;
-  final int thumbFiles;
-  final int thumbBytes;
-  final int photoFiles;
-  final int photoBytes;
+  final CacheUsage usage;
+  final int weatherBytes;
+  final int packCount;
+  final int packPending;
+  final int packIncomplete;
+
+  int get totalBytes => usage.totalBytes + weatherBytes;
 }
 
 class _CachePageState extends State<CachePage> {
-  // 上次统计结果：再次进入设置页时先直接展示，不再每次都闪「统计中…」
+  // 保留上次统计，进入页面立即展示并后台刷新。
   static _CacheSnapshot? _lastSnapshot;
 
   bool _loading = true;
@@ -61,36 +59,23 @@ class _CachePageState extends State<CachePage> {
   bool _busy = false;
   bool _autoRetryStarted = false;
   String _busyLabel = '';
-  int _trackCount = 0, _trackBytes = 0;
-  int _tileFiles = 0, _tileBytes = 0;
-  int _thumbFiles = 0, _thumbBytes = 0;
-  int _photoFiles = 0, _photoBytes = 0;
+  _CacheSnapshot? _snap;
   bool _checkingUpdate = false;
   String _version = '';
 
   @override
   void initState() {
     super.initState();
-    final snap = _lastSnapshot;
-    if (snap != null) _apply(snap);
+    final last = _lastSnapshot;
+    if (last != null) {
+      _snap = last;
+      _loading = false;
+    }
     OfflineManager.packs.addListener(_onPacksChanged);
     _load();
     NativeBridge.appVersion().then((v) {
       if (mounted && v != null) setState(() => _version = v);
     });
-  }
-
-  void _apply(_CacheSnapshot s) {
-    _trackCount = s.trackCount;
-    _trackBytes = s.trackBytes;
-    _tileFiles = s.tileFiles;
-    _tileBytes = s.tileBytes;
-    _thumbFiles = s.thumbFiles;
-    _thumbBytes = s.thumbBytes;
-    _photoFiles = s.photoFiles;
-    _photoBytes = s.photoBytes;
-    _loading = false;
-    _statsFailed = false;
   }
 
   Future<void> _checkUpdate() async {
@@ -113,36 +98,50 @@ class _CachePageState extends State<CachePage> {
 
   Future<void> _load() async {
     try {
-      // 大目录在后台 Isolate 一次扫完；缩略图/照片读维护中的计数，秒出结果
       final dirs = CacheDirs(
         detail: await DetailCache.statsDirPath(),
+        photos: await PhotoCache.statsDirPath(),
+        thumbs: await ThumbCache.statsDirPath(),
+        previews: await TrackPreviewCache.statsDirPath(),
         tiles: await MapTileCache.statsDirPath(),
         contours: await ContourService.statsDirPath(),
+        search: await SearchCache.statsDirPath(),
+        nearby: await NearbyCache.statsDirPath(),
       );
       final usageF = measureCacheUsage(dirs);
-      final tf = ThumbCache.stats();
-      final pf = PhotoCache.stats();
+      final weatherF = WeatherService.cacheBytes();
       final usage = await usageF;
-      final t = await tf;
-      final p = await pf;
+      final weatherBytes = await weatherF;
       if (!mounted) return;
+      final packs = OfflineManager.packs.value;
+      var pending = 0;
+      var incomplete = 0;
+      for (final p in packs) {
+        if (OfflineManager.isBusy(p.href)) {
+          pending++;
+        } else if (!p.complete) {
+          incomplete++;
+        }
+      }
       final snap = _CacheSnapshot(
-        trackCount: OfflineManager.packs.value.length,
-        trackBytes: usage.trackBytes,
-        tileFiles: usage.tileFiles,
-        tileBytes: usage.tileBytes,
-        thumbFiles: t.files,
-        thumbBytes: t.bytes,
-        photoFiles: p.files,
-        photoBytes: p.bytes,
+        usage: usage,
+        weatherBytes: weatherBytes,
+        packCount: packs.length,
+        packPending: pending,
+        packIncomplete: incomplete,
       );
       _lastSnapshot = snap;
-      setState(() => _apply(snap));
+      if (!mounted) return;
+      setState(() {
+        _snap = snap;
+        _loading = false;
+        _statsFailed = false;
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _statsFailed = _lastSnapshot == null;
+        _statsFailed = _snap == null;
       });
     }
   }
@@ -162,7 +161,12 @@ class _CachePageState extends State<CachePage> {
     return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
   }
 
-  Future<bool> _confirm(String title, String message) async {
+  Future<bool> _confirm(
+    String title,
+    String message, {
+    required String actionLabel,
+    bool destructive = true,
+  }) async {
     final ok = await showCupertinoDialog<bool>(
       context: context,
       builder: (ctx) => CupertinoAlertDialog(
@@ -180,9 +184,9 @@ class _CachePageState extends State<CachePage> {
             child: const Text('取消'),
           ),
           CupertinoDialogAction(
-            isDestructiveAction: true,
+            isDestructiveAction: destructive,
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('删除'),
+            child: Text(actionLabel),
           ),
         ],
       ),
@@ -201,21 +205,34 @@ class _CachePageState extends State<CachePage> {
   /// 进入设置页时，自动补齐未完成的收藏离线包（失败的有冷却时间，避免反复请求）。
   Future<void> _autoRetryFavorites() async {
     if (!await NativeBridge.isNetworkAvailable() || !mounted) return;
-    await OfflineManager.autoCacheFavorites(FavoritesStore.items, EngineScope.of(context));
+    await OfflineManager.autoCacheFavorites(
+      FavoritesStore.items,
+      EngineScope.of(context),
+    );
   }
 
-  Future<void> _clearMapsAndThumbs() async {
+  int get _imageBytes {
+    final u = _snap?.usage;
+    if (u == null) return 0;
+    return u.tileBytes + u.photoBytes + u.thumbBytes + u.previewBytes;
+  }
+
+  int get _totalBytes => _snap?.totalBytes ?? 0;
+
+  Future<void> _clearImagesAndMaps() async {
     if (_busy) return;
-    final freeBytes = _tileBytes + _photoBytes + _thumbBytes;
+    final freeBytes = _imageBytes;
     final ok = await _confirm(
-      '清理底图、等高线与照片',
-      '将释放约 ${_fmt(freeBytes)}，收藏与本地导入轨迹保留；收藏路线的离线包需联网后补齐。',
+      '清理图片与底图',
+      '将释放约 ${_fmt(freeBytes)}，保留轨迹详情与收藏。',
+      actionLabel: '清理',
+      destructive: false,
     );
     if (ok != true || !mounted) return;
     AppHaptics.light();
     setState(() {
       _busy = true;
-      _busyLabel = '清理中…';
+      _busyLabel = 'clean';
     });
     var okDone = false;
     try {
@@ -238,7 +255,7 @@ class _CachePageState extends State<CachePage> {
       if (mounted) setState(() => _busy = false);
     }
     if (okDone && mounted) {
-      showIosToast(context, '已清理底图、等高线、照片与缩略图');
+      showIosToast(context, '已清理图片与底图');
     }
   }
 
@@ -247,13 +264,14 @@ class _CachePageState extends State<CachePage> {
     final freeBytes = _totalBytes;
     final ok = await _confirm(
       '清空全部缓存',
-      '将释放约 ${_fmt(freeBytes)}，删除在线轨迹、照片、底图与等高线；收藏和本地导入轨迹保留。',
+      '将释放约 ${_fmt(freeBytes)}，保留收藏与本地导入轨迹。',
+      actionLabel: '清空',
     );
     if (ok != true || !mounted) return;
     AppHaptics.medium();
     setState(() {
       _busy = true;
-      _busyLabel = '正在清空…';
+      _busyLabel = 'clearAll';
     });
     var cleared = false;
     try {
@@ -263,6 +281,9 @@ class _CachePageState extends State<CachePage> {
       await PhotoCache.clear();
       await MapTileCache.clear();
       await ContourService.clear();
+      await SearchCache.clear();
+      await NearbyCache.clear();
+      await WeatherService.clearCache();
       HillshadeService.clearMemory();
       await OfflineManager.clearIndex();
       PaintingBinding.instance.imageCache.clear();
@@ -277,21 +298,16 @@ class _CachePageState extends State<CachePage> {
     if (cleared && mounted) showIosToast(context, '已清空全部缓存');
   }
 
-  int get _totalBytes => _trackBytes + _tileBytes + _thumbBytes + _photoBytes;
-
-  String _countValue(int n, String unit) => _loading ? '…' : '$n $unit';
-
-  String _bytesValue(int bytes) => _loading ? '统计中' : _fmt(bytes);
-
   @override
   Widget build(BuildContext context) {
-    final totalText = _loading ? '统计中…' : _fmt(_totalBytes);
+    final snap = _snap;
+    final loadingFirst = _loading && snap == null;
+    final totalText = loadingFirst ? '统计中…' : _fmt(_totalBytes);
+    final clearBusy = _busy && _busyLabel == 'clean';
+    final clearAllBusy = _busy && _busyLabel == 'clearAll';
     return Scaffold(
       backgroundColor: AppColors.paper,
-      appBar: AppBar(
-        leading: const IosBackButton(),
-        title: const Text('设置'),
-      ),
+      appBar: AppBar(leading: const IosBackButton(), title: const Text('设置')),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           16,
@@ -303,47 +319,47 @@ class _CachePageState extends State<CachePage> {
         children: [
           const SectionHeader(title: '出行偏好'),
           _buildPaceCard(),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
+          const SectionHeader(title: '存储与缓存'),
           if (_statsFailed)
             _buildStatsErrorCard()
-          else
-            _buildSummaryCard(totalText),
-          const SizedBox(height: 24),
-          const SectionHeader(title: '缓存管理'),
-          SectionCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                _SettingActionRow(
-                  icon: AppIcons.refresh,
-                  color: AppColors.forest,
-                  title: _busy && _busyLabel == '清理中…'
-                      ? '正在清理…'
-                      : '清理底图、等高线与照片',
-                  busy: _busy && _busyLabel == '清理中…',
-                  onTap: _busy ? null : _clearMapsAndThumbs,
-                ),
-                const _RowDivider(),
-                _SettingActionRow(
-                  icon: AppIcons.delete,
-                  color: AppColors.danger,
-                  title: _busy && _busyLabel == '正在清空…'
-                      ? '正在清空…'
-                      : '清空全部缓存',
-                  busy: _busy && _busyLabel == '正在清空…',
-                  danger: true,
-                  onTap: _busy ? null : _clearAll,
-                ),
-              ],
+          else ...[
+            _buildSummaryCard(totalText, loadingFirst),
+            const SizedBox(height: 12),
+            SectionCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  _SettingActionRow(
+                    title: clearBusy ? '正在清理…' : '清理图片与底图',
+                    trailingText: loadingFirst || _imageBytes == 0
+                        ? null
+                        : '约 ${_fmt(_imageBytes)}',
+                    busy: clearBusy,
+                    showChevron: !clearBusy,
+                    onTap: _busy || loadingFirst || _imageBytes == 0
+                        ? null
+                        : _clearImagesAndMaps,
+                  ),
+                  const _RowDivider(),
+                  _SettingActionRow(
+                    title: clearAllBusy ? '正在清空…' : '清空全部缓存',
+                    busy: clearAllBusy,
+                    danger: true,
+                    showChevron: !clearAllBusy,
+                    onTap: _busy || loadingFirst || _totalBytes == 0
+                        ? null
+                        : _clearAll,
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 24),
+          ],
+          const SizedBox(height: 20),
           const SectionHeader(title: '关于应用'),
           SectionCard(
             padding: EdgeInsets.zero,
             child: _SettingActionRow(
-              icon: AppIcons.download,
-              color: AppColors.forest,
               title: _checkingUpdate ? '正在检查更新…' : '检查更新',
               trailingText: _version.isNotEmpty ? 'v$_version' : null,
               showChevron: !_checkingUpdate,
@@ -408,113 +424,150 @@ class _CachePageState extends State<CachePage> {
         icon: AppIcons.warning,
         iconColor: AppColors.offRoute,
         title: '缓存统计失败',
-        message: '暂时无法读取缓存占用，清理与更新仍可使用',
+        message: '暂时无法读取，清理与更新仍可使用',
         actions: [
-          AppStateButton(
-            label: '重试',
-            primary: true,
-            onPressed: _retryStats,
-          ),
+          AppStateButton(label: '重试', primary: true, onPressed: _retryStats),
         ],
       ),
     );
   }
 
-  Widget _buildSummaryCard(String totalText) {
+  Widget _buildSummaryCard(String totalText, bool loadingFirst) {
+    final snap = _snap;
+    final usage = snap?.usage;
+    final rows = <({String label, String value})>[];
+    if (usage != null) {
+      if (usage.trackBytes > 0) {
+        rows.add((label: '轨迹详情', value: _fmt(usage.trackBytes)));
+      }
+      if (usage.photoBytes > 0) {
+        rows.add((label: '照片', value: _fmt(usage.photoBytes)));
+      }
+      if (usage.tileBytes > 0) {
+        rows.add((label: '底图与等高线', value: _fmt(usage.tileBytes)));
+      }
+      final otherBytes =
+          usage.thumbBytes +
+          usage.previewBytes +
+          usage.searchBytes +
+          usage.nearbyBytes +
+          (snap?.weatherBytes ?? 0);
+      if (otherBytes > 0) {
+        rows.add((label: '其他缓存', value: _fmt(otherBytes)));
+      }
+    }
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            children: [
-              const Icon(
-                AppIcons.offlineDone,
-                size: 18,
-                color: AppColors.forest,
-              ),
-              const SizedBox(width: 8),
-              Text('离线缓存', style: AppText.headline),
-              const Spacer(),
-              Text(
-                _countValue(_trackCount, '条'),
-                style: AppText.bodySmall.copyWith(
-                  color: AppColors.inkSub,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
               Text(
                 totalText,
-                style: _loading
-                    ? AppText.metric.copyWith(color: AppColors.forestDeep)
-                    : AppText.metric.copyWith(
-                        color: AppColors.forestDeep,
-                        letterSpacing: -0.3,
-                      ),
+                style: AppText.metric.copyWith(color: AppColors.ink),
               ),
               const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '已占用 · 收藏自动缓存，最多 300 条',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-                ),
+              Text(
+                '缓存占用',
+                style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          _CacheBreakdown(
-            items: [
-              if (_trackBytes > 0 || _trackCount > 0)
-                ('轨迹与海拔', '${_countValue(_trackCount, '条')} · ${_bytesValue(_trackBytes)}'),
-              if (_photoBytes > 0 || _photoFiles > 0)
-                ('相册照片', '${_countValue(_photoFiles, '张')} · ${_bytesValue(_photoBytes)}'),
-              if (_tileBytes > 0 || _tileFiles > 0)
-                ('底图与等高线', '${_countValue(_tileFiles, '张')} · ${_bytesValue(_tileBytes)}'),
-              if (_thumbBytes > 0 || _thumbFiles > 0)
-                ('列表缩略图', '${_countValue(_thumbFiles, '张')} · ${_bytesValue(_thumbBytes)}'),
-            ],
-          ),
+          const SizedBox(height: 12),
+          _buildOfflineRow(snap, loadingFirst),
+          if (rows.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Divider(height: 1, thickness: 1, color: AppColors.lineSoft),
+            const SizedBox(height: 8),
+            for (final row in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: _CacheDetailRow(label: row.label, value: row.value),
+              ),
+          ] else if (!loadingFirst) ...[
+            const SizedBox(height: 8),
+            Text(
+              '暂无缓存',
+              style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
+            ),
+          ],
         ],
       ),
     );
   }
+
+  Widget _buildOfflineRow(_CacheSnapshot? snap, bool loadingFirst) {
+    if (snap == null || snap.packCount == 0) {
+      return Row(
+        children: [
+          Text(
+            '离线收藏',
+            style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+          ),
+          const Spacer(),
+          Text(
+            loadingFirst ? '统计中…' : '暂无',
+            style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
+          ),
+        ],
+      );
+    }
+    final String stateText;
+    final pending = snap.packPending > 0 || snap.packIncomplete > 0;
+    if (snap.packPending > 0) {
+      stateText = '${snap.packCount} 条 · ${snap.packPending} 条缓存中';
+    } else if (snap.packIncomplete > 0) {
+      stateText = '${snap.packCount} 条 · ${snap.packIncomplete} 条待补齐';
+    } else {
+      stateText = '${snap.packCount} 条 · 已缓存';
+    }
+    return Row(
+      children: [
+        Text(
+          '离线收藏',
+          style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+        ),
+        const Spacer(),
+        Text(
+          stateText,
+          style: AppText.bodySmall.copyWith(
+            color: pending ? AppColors.offRoute : AppColors.inkTertiary,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
-/// 缓存明细一行展示：各分项体积用「 · 」分隔。
-class _CacheBreakdown extends StatelessWidget {
-  const _CacheBreakdown({required this.items});
+class _CacheDetailRow extends StatelessWidget {
+  const _CacheDetailRow({required this.label, required this.value});
 
-  final List<(String, String)> items;
+  final String label;
+  final String value;
 
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) {
-      return Text(
-        '暂无离线内容',
-        style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
-      );
-    }
-    return Wrap(
-      spacing: 12,
-      runSpacing: 4,
+    return Row(
       children: [
-        for (final item in items)
-          Text(
-            '${item.$1} ${item.$2}',
-            style: AppText.bodySmall.copyWith(
-              color: AppColors.inkSub,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+        Expanded(
+          child: Text(
+            label,
+            style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
           ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          value,
+          style: AppText.bodySmall.copyWith(
+            color: AppColors.ink,
+            fontWeight: FontWeight.w500,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
       ],
     );
   }
@@ -522,8 +575,6 @@ class _CacheBreakdown extends StatelessWidget {
 
 class _SettingActionRow extends StatelessWidget {
   const _SettingActionRow({
-    required this.icon,
-    required this.color,
     required this.title,
     required this.onTap,
     this.trailingText,
@@ -532,8 +583,6 @@ class _SettingActionRow extends StatelessWidget {
     this.showChevron = true,
   });
 
-  final IconData icon;
-  final Color color;
   final String title;
   final VoidCallback? onTap;
   final String? trailingText;
@@ -549,49 +598,41 @@ class _SettingActionRow extends StatelessWidget {
       pressedScale: 0.99,
       semanticLabel: title,
       child: Opacity(
-        opacity: onTap == null && !busy ? 0.6 : 1,
+        opacity: onTap == null && !busy ? 0.45 : 1,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Center(
-                  child: busy
-                      ? AlpineLoader(size: 18)
-                      : Icon(icon, size: 19, color: color),
-                ),
-              ),
-              const SizedBox(width: 12),
+              if (busy) ...[
+                const AlpineLoader(size: 16),
+                const SizedBox(width: 8),
+              ],
               Expanded(
                 child: Text(
                   title,
-                  style: AppText.headline.copyWith(color: danger ? AppColors.danger : AppColors.ink),
+                  style: AppText.label.copyWith(
+                    color: danger ? AppColors.danger : AppColors.ink,
+                    fontWeight: danger ? FontWeight.w700 : FontWeight.w500,
+                  ),
                 ),
               ),
               if (trailingText != null) ...[
                 const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceAlt,
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                    border: Border.all(color: AppColors.line, width: 1),
-                  ),
-                  child: Text(
-                    trailingText!,
-                    style: AppText.label.copyWith(color: AppColors.inkSub, fontFeatures: [FontFeature.tabularFigures()]),
+                Text(
+                  trailingText!,
+                  style: AppText.bodySmall.copyWith(
+                    color: AppColors.inkSub,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
               if (showChevron) ...[
-                const SizedBox(width: 4),
-                const Icon(AppIcons.chevronRight, size: 22, color: AppColors.inkTertiary),
+                const SizedBox(width: 2),
+                const Icon(
+                  AppIcons.chevronRight,
+                  size: 20,
+                  color: AppColors.inkTertiary,
+                ),
               ],
             ],
           ),
@@ -623,17 +664,15 @@ class _PaceOption extends StatelessWidget {
         height: 40,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: active ? AppColors.forest : AppColors.surface,
+          color: active
+              ? AppColors.forest.withValues(alpha: 0.10)
+              : AppColors.surfaceAlt,
           borderRadius: BorderRadius.circular(AppRadius.pill),
-          border: Border.all(
-            color: active ? AppColors.forest : AppColors.lineSoft,
-            width: 1,
-          ),
         ),
         child: Text(
           pace.label,
           style: AppText.label.copyWith(
-            color: active ? AppColors.snow : AppColors.inkSub,
+            color: active ? AppColors.forest : AppColors.inkSub,
             height: 1.2,
           ),
         ),
@@ -648,8 +687,8 @@ class _RowDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const Padding(
-      padding: EdgeInsets.only(left: 62),
-      child: Divider(height: 0.5, thickness: 0.5, color: AppColors.line),
+      padding: EdgeInsets.symmetric(horizontal: 16),
+      child: Divider(height: 1, thickness: 1, color: AppColors.lineSoft),
     );
   }
 }

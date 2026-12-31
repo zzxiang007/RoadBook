@@ -41,7 +41,10 @@ class SearchCache {
   /// 城市定位结果的有效时长；有效期内启动不再联网定位。
   static const Duration cityFreshAge = Duration(hours: 12);
 
-  static final FileJsonStore _store = FileJsonStore('search_cache', maxEntries: _maxEntries);
+  static final FileJsonStore _store = FileJsonStore(
+    'search_cache',
+    maxEntries: _maxEntries,
+  );
   static final Map<String, CachedSearch> _mem = {};
 
   static String _cacheKey(String keyword, int page) =>
@@ -56,6 +59,15 @@ class SearchCache {
   /// 清空内存层（测试模拟冷启动用；不影响持久化缓存）。
   static void clearMemory() => _mem.clear();
 
+  /// 清空搜索结果缓存（内存与磁盘）。
+  static Future<void> clear() async {
+    _mem.clear();
+    await _store.clear();
+  }
+
+  /// 搜索缓存目录的绝对路径（设置页磁盘盘点用）。
+  static Future<String?> statsDirPath() => _store.statsDirPath();
+
   @visibleForTesting
   static void resetForTest() {
     _mem.clear();
@@ -66,7 +78,9 @@ class SearchCache {
     _mem[_cacheKey(keyword, page)] = entry;
     // 控制内存占用：只保留最近 24 页结果
     if (_mem.length > _maxEntries) {
-      final oldest = _mem.entries.reduce((a, b) => a.value.savedAt.isBefore(b.value.savedAt) ? a : b);
+      final oldest = _mem.entries.reduce(
+        (a, b) => a.value.savedAt.isBefore(b.value.savedAt) ? a : b,
+      );
       _mem.remove(oldest.key);
     }
   }
@@ -99,7 +113,9 @@ class SearchCache {
         }
       }
       if (raw == null) return null;
-      final savedAt = DateTime.fromMillisecondsSinceEpoch(savedMs ?? DateTime.now().millisecondsSinceEpoch);
+      final savedAt = DateTime.fromMillisecondsSinceEpoch(
+        savedMs ?? DateTime.now().millisecondsSinceEpoch,
+      );
       final age = DateTime.now().difference(savedAt);
       if (!allowExpired && (age > _maxAge || age.inSeconds < -60)) return null;
 
@@ -146,14 +162,22 @@ class SearchCache {
     _putMem(
       keyword,
       page,
-      CachedSearch(items: List.unmodifiable(items), hasMore: hasMore, savedAt: now),
+      CachedSearch(
+        items: List.unmodifiable(items),
+        hasMore: hasMore,
+        savedAt: now,
+      ),
     );
     try {
       final raw = jsonEncode({
         'hasMore': hasMore,
         'items': [for (final e in items) e.toJson()],
       });
-      await _store.write(_cacheKey(keyword, page), raw, at: now.millisecondsSinceEpoch);
+      await _store.write(
+        _cacheKey(keyword, page),
+        raw,
+        at: now.millisecondsSinceEpoch,
+      );
     } catch (_) {}
   }
 
@@ -167,7 +191,9 @@ class SearchCache {
           .toList();
       for (final shareKey in legacyKeys) {
         final raw = prefs.getString(shareKey);
-        final ts = prefs.getInt('$shareKey.time') ?? DateTime.now().millisecondsSinceEpoch;
+        final ts =
+            prefs.getInt('$shareKey.time') ??
+            DateTime.now().millisecondsSinceEpoch;
         final key = shareKey.substring(_prefix.length);
         if (raw != null && key.isNotEmpty) {
           await _store.write(key, raw, at: ts);
@@ -185,7 +211,9 @@ class SearchCache {
       final shareKey = '$_prefix$key';
       final raw = prefs.getString(shareKey);
       if (raw == null) return null;
-      final ts = prefs.getInt('$shareKey.time') ?? DateTime.now().millisecondsSinceEpoch;
+      final ts =
+          prefs.getInt('$shareKey.time') ??
+          DateTime.now().millisecondsSinceEpoch;
       await prefs.remove(shareKey);
       await prefs.remove('$shareKey.time');
       return (raw, ts);
@@ -197,7 +225,10 @@ class SearchCache {
   // ---------------------------------------------------------------- 兼容旧 API
 
   /// 读取缓存（旧接口，返回 items）。
-  static Future<List<TrackSummary>?> read(String keyword, {int page = 1}) async {
+  static Future<List<TrackSummary>?> read(
+    String keyword, {
+    int page = 1,
+  }) async {
     final entry = await get(keyword, page: page);
     return entry?.items;
   }
@@ -208,8 +239,7 @@ class SearchCache {
     List<TrackSummary> items, {
     int page = 1,
     bool hasMore = false,
-  }) =>
-      put(keyword, items, page: page, hasMore: hasMore);
+  }) => put(keyword, items, page: page, hasMore: hasMore);
 
   // ---------------------------------------------------------------- 城市
 

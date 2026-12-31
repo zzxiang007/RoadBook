@@ -236,9 +236,7 @@ class _PickPointSheetState extends State<_PickPointSheet> {
                     label: '位置',
                     child: Text(
                       relation,
-                      style: AppText.bodySmall.copyWith(
-                        color: AppColors.ink,
-                      ),
+                      style: AppText.bodySmall.copyWith(color: AppColors.ink),
                     ),
                   ),
                 ],
@@ -596,22 +594,20 @@ class _DetailLayerSheetState extends State<_DetailLayerSheet> {
         padding: const EdgeInsets.symmetric(vertical: 9),
         child: Row(
           children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: AppColors.surfaceAlt,
-                borderRadius: BorderRadius.circular(10),
-              ),
+            SizedBox(
+              width: 22,
               child: Center(
-                child: Icon(icon, size: 18, color: AppColors.ink),
+                child: Icon(icon, size: 19, color: AppColors.inkSub),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 title,
-                style: AppText.headline.copyWith(color: AppColors.ink),
+                style: AppText.label.copyWith(
+                  color: AppColors.ink,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
             ?trailing,
@@ -626,15 +622,17 @@ class _DetailLayerSheetState extends State<_DetailLayerSheet> {
     final bottom = MediaQuery.paddingOf(context).bottom;
     final kinds = [
       for (final k in MarkerKind.values)
-        if ((widget.markerCounts[k] ?? 0) > 0) k,
+        if (k != MarkerKind.other && (widget.markerCounts[k] ?? 0) > 0) k,
     ];
+    final hasMarkers =
+        kinds.isNotEmpty || (widget.markerCounts[MarkerKind.other] ?? 0) > 0;
     return Container(
       margin: EdgeInsets.fromLTRB(12, 0, 12, 12 + bottom),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppColors.lineSoft),
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: AppColors.lineSoft, width: 1),
         boxShadow: AppShadows.floating,
       ),
       child: Column(
@@ -669,7 +667,7 @@ class _DetailLayerSheetState extends State<_DetailLayerSheet> {
             ),
             onTap: () => _setHillshade(!_hillshade),
           ),
-          if (kinds.isNotEmpty)
+          if (hasMarkers)
             _row(
               icon: AppIcons.marker,
               title: '标注点分类',
@@ -688,7 +686,7 @@ class _DetailLayerSheetState extends State<_DetailLayerSheet> {
                     const Icon(
                       AppIcons.chevronRight,
                       size: 18,
-                      color: AppColors.moss,
+                      color: AppColors.inkTertiary,
                     ),
                   ],
                 ),
@@ -745,8 +743,9 @@ class _MarkerKindFilterSheet extends StatelessWidget {
     final bottom = MediaQuery.paddingOf(context).bottom;
     final kinds = [
       for (final k in MarkerKind.values)
-        if ((counts[k] ?? 0) > 0) k,
+        if (k != MarkerKind.other && (counts[k] ?? 0) > 0) k,
     ];
+    final notes = counts[MarkerKind.other] ?? 0;
     return ValueListenableBuilder<Set<MarkerKind>>(
       valueListenable: MapLayerPrefs.markerKinds,
       builder: (context, selected, _) => Container(
@@ -754,8 +753,7 @@ class _MarkerKindFilterSheet extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: AppColors.lineSoft),
+          borderRadius: BorderRadius.circular(20),
           boxShadow: AppShadows.floating,
         ),
         child: Column(
@@ -802,24 +800,46 @@ class _MarkerKindFilterSheet extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              '只在地图上显示选中的类别',
-              style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-            ),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final k in kinds)
-                  _MarkerKindChip(
-                    kind: k,
-                    count: counts[k]!,
-                    selected: selected.contains(k),
+            if (kinds.isNotEmpty)
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final k in kinds)
+                    _MarkerKindChip(
+                      kind: k,
+                      count: counts[k]!,
+                      selected: selected.contains(k),
+                    ),
+                ],
+              ),
+            if (notes > 0) ...[
+              if (kinds.isNotEmpty) const SizedBox(height: 12),
+              Row(
+                children: [
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: AppColors.inkTertiary.withValues(alpha: 0.85),
+                        width: 2,
+                      ),
+                    ),
                   ),
-              ],
-            ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '其他记录 $notes',
+                    style: AppText.bodySmall.copyWith(
+                      color: AppColors.inkTertiary,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -950,12 +970,7 @@ List<Widget> _pickMeasureLayers({
     }
   } else if (anchor != null) {
     markers.add(
-      Marker(
-        point: anchor,
-        width: 30,
-        height: 30,
-        child: const _PickPin(),
-      ),
+      Marker(point: anchor, width: 30, height: 30, child: const _PickPin()),
     );
   }
   return [

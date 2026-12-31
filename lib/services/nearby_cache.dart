@@ -12,7 +12,9 @@ import 'file_json_store.dart';
 const int _isolateThreshold = 65536;
 
 /// 解析一条附近缓存载荷（纯函数，可跨 Isolate 调用）。
-({List<NearbyTrack> items, bool hasMore})? decodeNearbyCachePayload(String raw) {
+({List<NearbyTrack> items, bool hasMore})? decodeNearbyCachePayload(
+  String raw,
+) {
   try {
     final map = jsonDecode(raw);
     if (map is! Map) return null;
@@ -43,7 +45,10 @@ class NearbyCache {
   static const String _lastKey = 'rb.nearby.v1.last';
   static const int _maxEntries = 8;
 
-  static final FileJsonStore _store = FileJsonStore('nearby_cache', maxEntries: _maxEntries);
+  static final FileJsonStore _store = FileJsonStore(
+    'nearby_cache',
+    maxEntries: _maxEntries,
+  );
 
   static String _key(double lat, double lng) =>
       '${lat.toStringAsFixed(2)}_${lng.toStringAsFixed(2)}';
@@ -51,9 +56,24 @@ class NearbyCache {
   @visibleForTesting
   static void resetForTest() => _store.resetForTest();
 
+  /// 清空附近轨迹缓存（内存索引、磁盘载荷与最近点位元数据）。
+  static Future<void> clear() async {
+    await _store.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_keysKey);
+      await prefs.remove(_lastKey);
+    } catch (_) {}
+  }
+
+  /// 附近缓存目录的绝对路径（设置页磁盘盘点用）。
+  static Future<String?> statsDirPath() => _store.statsDirPath();
+
   /// 最近一次成功加载的附近轨迹（含查询点）：进入路网页先秒开，再等定位/网络刷新。
-  static Future<({double lat, double lng, List<NearbyTrack> items, bool hasMore})?>
-      readLast() async {
+  static Future<
+    ({double lat, double lng, List<NearbyTrack> items, bool hasMore})?
+  >
+  readLast() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_lastKey);
@@ -66,7 +86,12 @@ class NearbyCache {
       if (lat == null || lng == null || key == null) return null;
       final payload = await _readPayload(key);
       if (payload == null) return null;
-      return (lat: lat, lng: lng, items: payload.items, hasMore: payload.hasMore);
+      return (
+        lat: lat,
+        lng: lng,
+        items: payload.items,
+        hasMore: payload.hasMore,
+      );
     } catch (_) {
       return null;
     }
@@ -75,8 +100,7 @@ class NearbyCache {
   static Future<({List<NearbyTrack> items, bool hasMore})?> read(
     double lat,
     double lng,
-  ) =>
-      _readPayload(_key(lat, lng));
+  ) => _readPayload(_key(lat, lng));
 
   static Future<void> _saveChain = Future<void>.value();
 
@@ -134,7 +158,9 @@ class NearbyCache {
     } catch (_) {}
   }
 
-  static Future<({List<NearbyTrack> items, bool hasMore})?> _readPayload(String key) async {
+  static Future<({List<NearbyTrack> items, bool hasMore})?> _readPayload(
+    String key,
+  ) async {
     try {
       String? raw;
       final hit = await _store.read(key);
@@ -164,7 +190,8 @@ class NearbyCache {
       await _store.write(key, raw, at: _atOf(raw));
       await prefs.remove(legacyKey);
       final keys = prefs.getStringList(_keysKey);
-      if (keys != null && keys.remove(key)) await prefs.setStringList(_keysKey, keys);
+      if (keys != null && keys.remove(key))
+        await prefs.setStringList(_keysKey, keys);
       return raw;
     } catch (_) {
       return null;
@@ -198,10 +225,7 @@ Future<String> encodeNearbyCachePayload({
   return b.toString();
 }
 
-Future<void> _writeNearbyTrackJson(
-  StringBuffer b,
-  NearbyTrack t,
-) async {
+Future<void> _writeNearbyTrackJson(StringBuffer b, NearbyTrack t) async {
   final head = jsonEncode(_trackHeaderJson(t));
   b.write(head.substring(0, head.length - 1));
   b.write(',"paths":[');
@@ -228,17 +252,17 @@ Future<void> _writeNearbyTrackJson(
 }
 
 Map<String, dynamic> _trackHeaderJson(NearbyTrack t) => {
-      'id': t.id,
-      'title': t.title,
-      if (t.distanceKm != null) 'distanceKm': t.distanceKm,
-      if (t.distanceFromPointKm != null)
-        'distanceFromPointKm': t.distanceFromPointKm,
-      if (t.ascentMeters != null) 'ascentMeters': t.ascentMeters,
-      if (t.maxEle != null) 'maxEle': t.maxEle,
-      if (t.publishDate != null) 'publishDate': t.publishDate,
-      if (t.downloads != null) 'downloads': t.downloads,
-      if (t.summary != null) 'summary': t.summary!.toJson(),
-    };
+  'id': t.id,
+  'title': t.title,
+  if (t.distanceKm != null) 'distanceKm': t.distanceKm,
+  if (t.distanceFromPointKm != null)
+    'distanceFromPointKm': t.distanceFromPointKm,
+  if (t.ascentMeters != null) 'ascentMeters': t.ascentMeters,
+  if (t.maxEle != null) 'maxEle': t.maxEle,
+  if (t.publishDate != null) 'publishDate': t.publishDate,
+  if (t.downloads != null) 'downloads': t.downloads,
+  if (t.summary != null) 'summary': t.summary!.toJson(),
+};
 
 /// 旧版附近缓存（v1）的轨迹线是两步路 WGS-84，转 GCJ-02 并丢弃按旧坐标算的距离。
 NearbyTrack _migrateLegacyTrack(NearbyTrack t) => NearbyTrack(
@@ -278,13 +302,15 @@ NearbyTrack? _nearbyTrackFromJson(dynamic raw) {
         final lat = (rawPt[0] as num?)?.toDouble();
         final lng = (rawPt[1] as num?)?.toDouble();
         if (lat == null || lng == null) continue;
-        seg.add(TrackPoint(
-          lat: lat,
-          lng: lng,
-          ele: rawPt.length > 2 ? (rawPt[2] as num?)?.toDouble() : null,
-          timeMs: rawPt.length > 3 ? (rawPt[3] as num?)?.toInt() : null,
-          speed: rawPt.length > 4 ? (rawPt[4] as num?)?.toDouble() : null,
-        ));
+        seg.add(
+          TrackPoint(
+            lat: lat,
+            lng: lng,
+            ele: rawPt.length > 2 ? (rawPt[2] as num?)?.toDouble() : null,
+            timeMs: rawPt.length > 3 ? (rawPt[3] as num?)?.toInt() : null,
+            speed: rawPt.length > 4 ? (rawPt[4] as num?)?.toDouble() : null,
+          ),
+        );
       }
       if (seg.isNotEmpty) paths.add(seg);
     }

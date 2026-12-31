@@ -175,8 +175,10 @@ class _ElevationChartState extends State<ElevationChart>
   /// 屏幕横坐标 → 轨迹累计距离（米），已考虑当前缩放与视野起点。
   double _distAtX(double x, double width) {
     final frac = _fracAtX(x, width);
-    return ((_viewStart + frac / _zoom) * _totalDistMeters)
-        .clamp(0.0, _totalDistMeters);
+    return ((_viewStart + frac / _zoom) * _totalDistMeters).clamp(
+      0.0,
+      _totalDistMeters,
+    );
   }
 
   void _selectAtX(double x) {
@@ -223,10 +225,7 @@ class _ElevationChartState extends State<ElevationChart>
     _notifyZoomChanged();
   }
 
-  Widget _zoomChip({
-    required String label,
-    required VoidCallback onTap,
-  }) {
+  Widget _zoomChip({required String label, required VoidCallback onTap}) {
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
@@ -257,13 +256,15 @@ class _ElevationChartState extends State<ElevationChart>
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: active ? AppColors.forest : AppColors.surfaceAlt,
-          borderRadius: BorderRadius.circular(8),
+          color: active
+              ? AppColors.forest.withValues(alpha: 0.10)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.control),
         ),
         child: Text(
           label,
           style: AppText.captionStrong.copyWith(
-            color: active ? AppColors.snow : AppColors.inkSub,
+            color: active ? AppColors.forest : AppColors.inkTertiary,
           ),
         ),
       ),
@@ -364,8 +365,12 @@ class _ElevationChartState extends State<ElevationChart>
       final b = withEle[i];
       final dLat = rad(b.lat - a.lat);
       final dLng = rad(b.lng - a.lng);
-      final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
-          math.cos(rad(a.lat)) * math.cos(rad(b.lat)) * math.sin(dLng / 2) * math.sin(dLng / 2);
+      final h =
+          math.sin(dLat / 2) * math.sin(dLat / 2) +
+          math.cos(rad(a.lat)) *
+              math.cos(rad(b.lat)) *
+              math.sin(dLng / 2) *
+              math.sin(dLng / 2);
       dist += 2 * earthRadius * math.atan2(math.sqrt(h), math.sqrt(1 - h));
       final diff = b.ele! - a.ele!;
       if (diff >= 0.5) cumAsc += diff;
@@ -392,13 +397,15 @@ class _ElevationChartState extends State<ElevationChart>
       final s = samples[i];
       final seg = s.dist - prevDist;
       final grade = i == 0 || seg <= 0.5 ? 0.0 : (s.ele - prevEle) / seg * 100;
-      out.add(_Sample(
-        s.dist,
-        s.ele,
-        s.cumAsc,
-        math.max(0.0, totalAsc - s.cumAsc),
-        grade,
-      ));
+      out.add(
+        _Sample(
+          s.dist,
+          s.ele,
+          s.cumAsc,
+          math.max(0.0, totalAsc - s.cumAsc),
+          grade,
+        ),
+      );
       prevDist = s.dist;
       prevEle = s.ele;
     }
@@ -472,32 +479,38 @@ class _ElevationChartState extends State<ElevationChart>
             gestures: <Type, GestureRecognizerFactory>{
               TapGestureRecognizer:
                   GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                () => TapGestureRecognizer(),
-                (instance) {
-                  if (widget.onSelect != null) instance.onTapUp = _onTapUp;
-                },
-              ),
+                    () => TapGestureRecognizer(),
+                    (instance) {
+                      if (widget.onSelect != null) instance.onTapUp = _onTapUp;
+                    },
+                  ),
               DoubleTapGestureRecognizer:
-                  GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
-                () => DoubleTapGestureRecognizer(),
-                (instance) => instance
-                  ..onDoubleTapDown = _onDoubleTapDown
-                  ..onDoubleTap = _onDoubleTap,
-              ),
-              HorizontalDragGestureRecognizer: GestureRecognizerFactoryWithHandlers<
-                  HorizontalDragGestureRecognizer>(
-                () => HorizontalDragGestureRecognizer(),
-                (instance) => instance
-                  ..onStart = _onHorizontalDragStart
-                  ..onUpdate = _onHorizontalDragUpdate,
-              ),
-              _TwoFingerScaleGestureRecognizer: GestureRecognizerFactoryWithHandlers<
-                  _TwoFingerScaleGestureRecognizer>(
-                () => _TwoFingerScaleGestureRecognizer(debugOwner: this),
-                (instance) => instance
-                  ..onStart = _onScaleStart
-                  ..onUpdate = _onScaleUpdate,
-              ),
+                  GestureRecognizerFactoryWithHandlers<
+                    DoubleTapGestureRecognizer
+                  >(
+                    () => DoubleTapGestureRecognizer(),
+                    (instance) => instance
+                      ..onDoubleTapDown = _onDoubleTapDown
+                      ..onDoubleTap = _onDoubleTap,
+                  ),
+              HorizontalDragGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    HorizontalDragGestureRecognizer
+                  >(
+                    () => HorizontalDragGestureRecognizer(),
+                    (instance) => instance
+                      ..onStart = _onHorizontalDragStart
+                      ..onUpdate = _onHorizontalDragUpdate,
+                  ),
+              _TwoFingerScaleGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    _TwoFingerScaleGestureRecognizer
+                  >(
+                    () => _TwoFingerScaleGestureRecognizer(debugOwner: this),
+                    (instance) => instance
+                      ..onStart = _onScaleStart
+                      ..onUpdate = _onScaleUpdate,
+                  ),
             },
             child: SizedBox(
               key: _key,
@@ -589,7 +602,13 @@ class _TwoFingerScaleGestureRecognizer extends ScaleGestureRecognizer {
 }
 
 class _Sample {
-  const _Sample(this.dist, this.ele, this.cumAsc, this.remainAsc, [this.grade = 0]);
+  const _Sample(
+    this.dist,
+    this.ele,
+    this.cumAsc,
+    this.remainAsc, [
+    this.grade = 0,
+  ]);
   final double dist;
   final double ele;
 
@@ -690,7 +709,10 @@ class _ElevationPainter extends CustomPainter {
   }
 
   double _yOf(double ele) =>
-      topPad + _cacheChartH - (ele - minEle) / _cacheRange * _cacheChartH * 0.9 - 2;
+      topPad +
+      _cacheChartH -
+      (ele - minEle) / _cacheRange * _cacheChartH * 0.9 -
+      2;
 
   /// 找到累计距离所在的采样段下标（samples 距离单调不减，二分 O(log n)）。
   int _segmentIndex(double d) {
@@ -795,7 +817,9 @@ class _ElevationPainter extends CustomPainter {
     final endLabel = '${endKm.toStringAsFixed(endKm >= 10 ? 1 : 2)} km';
     final endTp = label(endLabel, style: endStyle);
     _staticLabels.add(endTp);
-    _staticLabelPositions.add(Offset(size.width - endTp.width, size.height - 15));
+    _staticLabelPositions.add(
+      Offset(size.width - endTp.width, size.height - 15),
+    );
 
     // 剖面路径只构建一次（含可见窗口外的点，绘制时裁剪）
     final line = Path();
@@ -846,7 +870,12 @@ class _ElevationPainter extends CustomPainter {
       if (i == 3) {
         canvas.drawLine(Offset(leftPad, y), Offset(size.width, y), basePaint);
       } else {
-        _drawDashedLine(canvas, Offset(leftPad, y), Offset(size.width, y), gridPaint);
+        _drawDashedLine(
+          canvas,
+          Offset(leftPad, y),
+          Offset(size.width, y),
+          gridPaint,
+        );
       }
     }
     // 垂直参考线：对应距离刻度
@@ -886,7 +915,12 @@ class _ElevationPainter extends CustomPainter {
     );
     if (sweeping) {
       canvas.clipRect(
-        Rect.fromLTWH(leftPad, 0, _cacheChartW * sweepT, topPad + _cacheChartH + 6),
+        Rect.fromLTWH(
+          leftPad,
+          0,
+          _cacheChartW * sweepT,
+          topPad + _cacheChartH + 6,
+        ),
       );
     }
     if (slopeMode) {
@@ -922,7 +956,11 @@ class _ElevationPainter extends CustomPainter {
         leftPad + _cacheChartW * sweepT,
         _yOf(_eleAt(frac * _cacheTotalDist)),
       );
-      canvas.drawCircle(tip, 7.5, Paint()..color = AppColors.sunrise.withValues(alpha: 0.22));
+      canvas.drawCircle(
+        tip,
+        7.5,
+        Paint()..color = AppColors.sunrise.withValues(alpha: 0.22),
+      );
       canvas.drawCircle(tip, 3.4, Paint()..color = AppColors.sunrise);
     }
 
@@ -994,7 +1032,11 @@ class _ElevationPainter extends CustomPainter {
           10,
           Paint()..color = AppColors.sunrise.withValues(alpha: 0.22),
         );
-        canvas.drawCircle(Offset(sx, sy), 5.5, Paint()..color = AppColors.sunrise);
+        canvas.drawCircle(
+          Offset(sx, sy),
+          5.5,
+          Paint()..color = AppColors.sunrise,
+        );
         canvas.drawCircle(
           Offset(sx, sy),
           5.5,
@@ -1141,7 +1183,10 @@ class _ElevationPainter extends CustomPainter {
       ..lineTo(x, top + bubbleH + 5)
       ..lineTo(x + 4, top + bubbleH)
       ..close();
-    canvas.drawPath(tri, Paint()..color = AppColors.forestDeep.withValues(alpha: 0.94));
+    canvas.drawPath(
+      tri,
+      Paint()..color = AppColors.forestDeep.withValues(alpha: 0.94),
+    );
     tp1.paint(canvas, Offset(left + 8, top + padV));
     tp2.paint(canvas, Offset(left + 8, top + padV + tp1.height + lineGap));
   }

@@ -44,7 +44,6 @@ import '../utils/slope_stats.dart';
 import '../utils/sun_times.dart';
 import '../utils/terrain_mesh.dart';
 import '../utils/track_season.dart';
-import '../widgets/alpine_decor.dart';
 import '../widgets/alpine_motion.dart';
 import '../widgets/api_error_view.dart';
 import '../widgets/elevation_chart.dart';
@@ -334,6 +333,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
   // 未来一周天气（按当前起点坐标）
   int _weatherSeq = 0;
   List<DayWeather> _weather = const [];
+  DateTime? _weatherAt;
 
   // 几何数据只算一次：剖面拖动 / 定位更新时不再重建几千个对象
   bool _reversed = false;
@@ -842,6 +842,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
     if (cached != null && cached.days.isNotEmpty) {
       setState(() {
         _weather = cached.days;
+        _weatherAt = cached.at;
       });
     }
     final online = await NativeBridge.isNetworkAvailable();
@@ -851,6 +852,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
       return;
     setState(() {
       _weather = snap.days;
+      _weatherAt = snap.at;
     });
   }
 
@@ -1055,6 +1057,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
       _applyDirectionGeometry();
       _selectedDist.value = null;
       _weather = const [];
+      _weatherAt = null;
     });
     showIosToast(context, _reversed ? '已反向，从终点出发' : '已恢复正向轨迹', bottom: 78);
     unawaited(_loadWeather());
@@ -1572,7 +1575,7 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
                 delay: const Duration(milliseconds: 185),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _WeatherCard(days: _weather),
+                  child: _WeatherCard(days: _weather, fetchedAt: _weatherAt),
                 ),
               ),
             ],

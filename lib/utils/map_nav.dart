@@ -17,8 +17,7 @@ bool shouldShowLocationRetry({
   required bool hasLocation,
   required bool stale,
   required bool hasError,
-}) =>
-    !hasLocation || stale || hasError;
+}) => !hasLocation || stale || hasError;
 
 String locationRetryLabel(bool locating) => locating ? '定位中…' : '重新定位';
 
@@ -35,11 +34,7 @@ enum TrackStatusKind {
 
 /// 顶部状态条的主状态标签与说明，保证每个状态都有明确名称和下一步含义。
 class TrackStatusInfo {
-  const TrackStatusInfo({
-    required this.kind,
-    required this.label,
-    this.detail,
-  });
+  const TrackStatusInfo({required this.kind, required this.label, this.detail});
 
   final TrackStatusKind kind;
   final String label;
@@ -77,9 +72,7 @@ TrackStatusInfo trackStatusInfo({
     return TrackStatusInfo(
       kind: TrackStatusKind.stale,
       label: '定位已过期',
-      detail: rawErr != null && rawErr.isNotEmpty
-          ? rawErr
-          : '位置可能已变化，请重新定位',
+      detail: rawErr != null && rawErr.isNotEmpty ? rawErr : '位置可能已变化，请重新定位',
     );
   }
   final offset = offsetMeters;
@@ -108,20 +101,10 @@ TrackStatusInfo trackStatusInfo({
     return TrackStatusInfo(
       kind: TrackStatusKind.nearTrack,
       label: '轨迹附近',
-      detail: offset == null
-          ? null
-          : '距轨迹 ${_fmtStatusDistance(offset)}',
+      detail: offset == null ? null : '距轨迹 ${_fmtStatusDistance(offset)}',
     );
   }
-  return TrackStatusInfo(
-    kind: TrackStatusKind.away,
-    label: '不在轨迹附近',
-    detail: offset == null
-        ? null
-        : (offset > 100000
-            ? '距轨迹 100 km 外'
-            : '距轨迹 ${_fmtStatusDistance(offset)}'),
-  );
+  return const TrackStatusInfo(kind: TrackStatusKind.away, label: '不在轨迹附近');
 }
 
 String _fmtStatusDistance(double meters) {
@@ -177,11 +160,7 @@ class LocationAttempt {
 
   /// 持续定位回调到达：只有新鲜定位才结束本次定位尝试并清错；
   /// 缓存旧点允许先上图，但继续等待新点（返回 false）。
-  bool settleOnFix(
-    int gen, {
-    required DateTime? fixAt,
-    required DateTime now,
-  }) {
+  bool settleOnFix(int gen, {required DateTime? fixAt, required DateTime now}) {
     if (!isCurrent(gen)) return false;
     if (isFixStale(fixAt ?? now, now)) return false;
     fixArrived(gen);
@@ -202,9 +181,7 @@ class LocationAttempt {
   void oneShotFailed(int gen, String? message, {required bool currentFresh}) {
     if (!isCurrent(gen)) return;
     locating = false;
-    error = currentFresh
-        ? null
-        : (message ?? error ?? '无法获取当前位置，请检查系统定位设置');
+    error = currentFresh ? null : (message ?? error ?? '无法获取当前位置，请检查系统定位设置');
   }
 
   void timedOut(int gen, String message, {required bool currentFresh}) {
@@ -249,12 +226,16 @@ int _lowerBound(List<double> cum, double dist) {
 }
 
 LatLng _interp(LatLng a, LatLng b, double t) => LatLng(
-      a.latitude + (b.latitude - a.latitude) * t,
-      a.longitude + (b.longitude - a.longitude) * t,
-    );
+  a.latitude + (b.latitude - a.latitude) * t,
+  a.longitude + (b.longitude - a.longitude) * t,
+);
 
 /// 起点到 [dist] 的已走折线（含插值终点）；无有效长度返回 null。
-List<LatLng>? buildWalkedPath(List<LatLng> latLngs, List<double> cum, double dist) {
+List<LatLng>? buildWalkedPath(
+  List<LatLng> latLngs,
+  List<double> cum,
+  double dist,
+) {
   if (latLngs.length < 2 || cum.length != latLngs.length) return null;
   final total = cum.last;
   if (total <= 0 || dist <= 0) return null;
@@ -262,14 +243,15 @@ List<LatLng>? buildWalkedPath(List<LatLng> latLngs, List<double> cum, double dis
   final i = _lowerBound(cum, dist);
   final seg = cum[i] - cum[i - 1];
   final t = seg > 0 ? ((dist - cum[i - 1]) / seg).clamp(0.0, 1.0) : 0.0;
-  return [
-    ...latLngs.sublist(0, i),
-    _interp(latLngs[i - 1], latLngs[i], t),
-  ];
+  return [...latLngs.sublist(0, i), _interp(latLngs[i - 1], latLngs[i], t)];
 }
 
 /// [dist] 到终点的未走折线（含插值起点）；无有效长度返回 null。
-List<LatLng>? buildRemainingPath(List<LatLng> latLngs, List<double> cum, double dist) {
+List<LatLng>? buildRemainingPath(
+  List<LatLng> latLngs,
+  List<double> cum,
+  double dist,
+) {
   if (latLngs.length < 2 || cum.length != latLngs.length) return null;
   final total = cum.last;
   if (total <= 0 || dist >= total) return null;
@@ -277,10 +259,7 @@ List<LatLng>? buildRemainingPath(List<LatLng> latLngs, List<double> cum, double 
   final i = _lowerBound(cum, dist);
   final seg = cum[i] - cum[i - 1];
   final t = seg > 0 ? ((dist - cum[i - 1]) / seg).clamp(0.0, 1.0) : 0.0;
-  return [
-    _interp(latLngs[i - 1], latLngs[i], t),
-    ...latLngs.sublist(i),
-  ];
+  return [_interp(latLngs[i - 1], latLngs[i], t), ...latLngs.sublist(i)];
 }
 
 /// 每像素对应的地面距离（米，256 瓦片、Web 墨卡托）。
@@ -306,7 +285,9 @@ String _trimNum(double v) =>
     }
   }
   if (best <= 0) return null;
-  final label = best >= 1000 ? '${_trimNum(best / 1000)} km' : '${_trimNum(best)} m';
+  final label = best >= 1000
+      ? '${_trimNum(best / 1000)} km'
+      : '${_trimNum(best)} m';
   return (meters: best, label: label, widthPx: best / mpp);
 }
 
@@ -363,12 +344,14 @@ TurnHint? nextTurnHint(
 
   final bearings = <double>[];
   for (var i = 1; i < pts.length; i++) {
-    bearings.add(bearingDegrees(
-      pts[i - 1].latitude,
-      pts[i - 1].longitude,
-      pts[i].latitude,
-      pts[i].longitude,
-    ));
+    bearings.add(
+      bearingDegrees(
+        pts[i - 1].latitude,
+        pts[i - 1].longitude,
+        pts[i].latitude,
+        pts[i].longitude,
+      ),
+    );
   }
 
   double delta(double a, double b) {
@@ -390,7 +373,10 @@ TurnHint? nextTurnHint(
       final follow = delta(bearings[i + 1], bearings[i]);
       if (follow.abs() > 45 && (follow > 0) != (turn > 0)) continue;
     }
-    return TurnHint(distanceMeters: math.max(0, dists[i] - from), left: turn < 0);
+    return TurnHint(
+      distanceMeters: math.max(0, dists[i] - from),
+      left: turn < 0,
+    );
   }
   return null;
 }

@@ -25,10 +25,22 @@ void main() {
   });
 
   test('跟随状态：进入轨迹放大，离开轨迹保持近景跟走', () {
-    expect(nextFollowAction(wasInTrack: false, nowOnTrack: true), FollowAction.zoomToMe);
-    expect(nextFollowAction(wasInTrack: true, nowOnTrack: false), FollowAction.keep);
-    expect(nextFollowAction(wasInTrack: true, nowOnTrack: true), FollowAction.keep);
-    expect(nextFollowAction(wasInTrack: false, nowOnTrack: false), FollowAction.keep);
+    expect(
+      nextFollowAction(wasInTrack: false, nowOnTrack: true),
+      FollowAction.zoomToMe,
+    );
+    expect(
+      nextFollowAction(wasInTrack: true, nowOnTrack: false),
+      FollowAction.keep,
+    );
+    expect(
+      nextFollowAction(wasInTrack: true, nowOnTrack: true),
+      FollowAction.keep,
+    );
+    expect(
+      nextFollowAction(wasInTrack: false, nowOnTrack: false),
+      FollowAction.keep,
+    );
   });
 
   test('已走/剩余路径在起点、中点、终点都正确', () {
@@ -97,7 +109,11 @@ void main() {
   test('投影 hintAlong 局部窗口结果与全量一致', () {
     final pts = <TrackPoint>[
       for (var i = 0; i < 400; i++)
-        TrackPoint(lat: 30.5 + i * 0.00005, lng: 114.4 + (i % 7) * 0.00002, ele: 100 + i * 0.5),
+        TrackPoint(
+          lat: 30.5 + i * 0.00005,
+          lng: 114.4 + (i % 7) * 0.00002,
+          ele: 100 + i * 0.5,
+        ),
     ];
     final full = projectToTrack(points: pts, myLat: 30.5090, myLng: 114.4001)!;
     final hinted = projectToTrack(
@@ -134,14 +150,17 @@ void main() {
     }
     final lngStep = left ? -0.000104 : 0.000104;
     for (var i = 1; i <= 10; i++) {
-      pts.add(TrackPoint(lat: 30.5009, lng: 114.4 + i * lngStep)); // 向东/西约 100 m
+      pts.add(
+        TrackPoint(lat: 30.5009, lng: 114.4 + i * lngStep),
+      ); // 向东/西约 100 m
     }
     return pts;
   }
 
   test('拐点预告：直行不提示，前方直角转弯按左右给出距离', () {
     final straight = <TrackPoint>[
-      for (var i = 0; i <= 20; i++) TrackPoint(lat: 30.5 + i * 0.00009, lng: 114.4),
+      for (var i = 0; i <= 20; i++)
+        TrackPoint(lat: 30.5 + i * 0.00009, lng: 114.4),
     ];
     expect(nextTurnHint(straight, 0), isNull);
 
@@ -604,7 +623,7 @@ void main() {
       );
       expect(away.kind, TrackStatusKind.away);
       expect(away.label, '不在轨迹附近');
-      expect(away.detail, '距轨迹 2.30 km');
+      expect(away.detail, isNull);
 
       final far = trackStatusInfo(
         hasLocation: true,
@@ -616,7 +635,8 @@ void main() {
         onTrack: false,
         offsetMeters: 230000,
       );
-      expect(far.detail, '距轨迹 100 km 外');
+      expect(far.label, '不在轨迹附近');
+      expect(far.detail, isNull);
     });
   });
 }

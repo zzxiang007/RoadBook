@@ -39,17 +39,12 @@ void main() {
       expect(markerKindOfText('   '), MarkerKind.other);
       expect(markerKindOf(_m('WC')), MarkerKind.toilet);
       expect(markerKindOf(_m('神秘地点')), MarkerKind.other);
+      expect(markerKindLabel(MarkerKind.other), '记录');
     });
   });
 
   group('markerKindsPresent / filterMarkersByKinds', () {
-    final markers = [
-      _m('山泉'),
-      _m('1号营地'),
-      _m('西峰'),
-      _m('休息平台'),
-      _m('', '   '),
-    ];
+    final markers = [_m('山泉'), _m('1号营地'), _m('西峰'), _m('休息平台'), _m('', '   ')];
 
     test('按枚举顺序去重并跳过空标注点', () {
       expect(markerKindsPresent(markers), [
@@ -61,7 +56,10 @@ void main() {
     });
 
     test('空筛选原样返回，否则只保留命中类别', () {
-      expect(identical(filterMarkersByKinds(markers, const {}), markers), isTrue);
+      expect(
+        identical(filterMarkersByKinds(markers, const {}), markers),
+        isTrue,
+      );
       final onlyWater = filterMarkersByKinds(markers, {MarkerKind.water});
       expect(onlyWater.map((m) => m.name), ['山泉']);
       final two = filterMarkersByKinds(markers, {

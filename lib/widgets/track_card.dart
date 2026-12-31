@@ -9,14 +9,12 @@ import '../services/track_preview_cache.dart';
 import '../theme.dart';
 import '../utils/formatters.dart';
 import '../utils/track_preview.dart';
-import 'alpine_decor.dart';
 import 'alpine_motion.dart';
 import 'outdoor_icons.dart';
 import 'track_grade_badge.dart';
 import 'track_route_preview.dart';
 import 'ui_kit.dart';
 
-/// 轨迹卡片：纸张卡片样式，标题 / 距离 / 地区 / 概览数据。
 class TrackCard extends StatelessWidget {
   const TrackCard({super.key, required this.item, required this.onTap});
 
@@ -25,7 +23,6 @@ class TrackCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 标题固定两行高度：单行标题也占满两行，列表卡片高度保持一致
     final titleHeight =
         MediaQuery.textScalerOf(context).scale(AppText.headline.fontSize!) *
             AppText.headline.height! *
@@ -50,19 +47,17 @@ class TrackCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.surface,
           borderRadius: BorderRadius.circular(AppRadius.card),
-          border: Border.all(color: AppColors.lineSoft, width: 0.5),
         ),
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.fromLTRB(10, 10, 8, 10),
         child: Row(
           children: [
             _ThumbWithBadges(item: item),
-            const SizedBox(width: 13),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // 固定两行高度：单行标题也占满两行，列表卡片高度保持一致；强度徽标固定在右上角
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -92,7 +87,7 @@ class TrackCard extends StatelessWidget {
                       ],
                     ],
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: 4),
                   Row(
                     children: [
                       if (item.distanceKm != null) ...[
@@ -120,7 +115,7 @@ class TrackCard extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppText.bodySmall.copyWith(
-                              color: AppColors.inkSub,
+                              color: AppColors.inkTertiary,
                             ),
                           ),
                         ),
@@ -129,7 +124,7 @@ class TrackCard extends StatelessWidget {
                   if (item.ascentMeters != null ||
                       item.maxEle != null ||
                       item.downloads != null) ...[
-                    const SizedBox(height: 7),
+                    const SizedBox(height: 6),
                     TrackStatsRow(
                       ascentMeters: item.ascentMeters,
                       maxEle: item.maxEle,
@@ -190,9 +185,8 @@ class _TrackStatusOverlay extends StatelessWidget {
             margin: const EdgeInsets.all(4),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: AppColors.surface.withValues(alpha: 0.94),
+              color: AppColors.surface.withValues(alpha: 0.92),
               shape: BoxShape.circle,
-              border: Border.all(color: AppColors.lineSoft, width: 0.6),
             ),
             child: const Icon(
               AppIcons.favorite,
@@ -264,7 +258,7 @@ class _ThumbState extends State<_Thumb> {
   Widget build(BuildContext context) {
     const fallback = ClipRRect(
       borderRadius: BorderRadius.all(Radius.circular(AppRadius.control)),
-      child: AlpineThumbFallback(width: _w, height: _h),
+      child: _ThumbFallback(width: _w, height: _h),
     );
     final item = widget.item;
     final thumb = item.thumb;
@@ -302,8 +296,7 @@ class _ThumbState extends State<_Thumb> {
         frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
           if (wasSynchronouslyLoaded) return child;
           if (frame == null) {
-            // 加载中先用山野插画兜底，避免空白灰块突兀
-            return Opacity(opacity: 0.85, child: fallback);
+            return fallback;
           }
           // 缩略图加载完成时轻柔浮现，避免生硬跳变
           return FadeInScale(
@@ -317,8 +310,24 @@ class _ThumbState extends State<_Thumb> {
   }
 }
 
-/// 轨迹概览数据：爬升 / 最高海拔 / 下载量（线型小图标 + 14 号数值，一行放得下）。
-/// 发布日期决定路线是否还可用，下载量反映热度，均保留在列表卡片上。
+class _ThumbFallback extends StatelessWidget {
+  const _ThumbFallback({required this.width, required this.height});
+
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      color: AppColors.surfaceAlt,
+      alignment: Alignment.center,
+      child: const Icon(AppIcons.route, size: 22, color: AppColors.mossSoft),
+    );
+  }
+}
+
 class TrackStatsRow extends StatelessWidget {
   const TrackStatsRow({
     super.key,
@@ -337,16 +346,15 @@ class TrackStatsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final stats = <Widget>[
       if (ascentMeters != null)
-        _MiniStat(icon: AppIcons.ascent, value: '${ascentMeters!.round()} m'),
-      if (maxEle != null)
-        _MiniStat(icon: AppIcons.elevation, value: '${maxEle!.round()} m'),
+        _MiniStat(label: '爬升', value: '${ascentMeters!.round()}m'),
+      if (maxEle != null) _MiniStat(label: '最高', value: '${maxEle!.round()}m'),
       if (downloads != null)
-        _MiniStat(icon: AppIcons.downloads, value: formatCount(downloads)),
+        _MiniStat(label: '下载', value: formatCount(downloads)),
       if (trailing != null) trailing!,
     ];
     if (stats.isEmpty) return const SizedBox.shrink();
     return Wrap(
-      spacing: 12,
+      spacing: 10,
       runSpacing: 2,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: stats,
@@ -355,20 +363,32 @@ class TrackStatsRow extends StatelessWidget {
 }
 
 class _MiniStat extends StatelessWidget {
-  const _MiniStat({required this.icon, required this.value});
+  const _MiniStat({required this.label, required this.value});
 
-  final IconData icon;
+  final String label;
   final String value;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 15, color: AppColors.moss),
-        const SizedBox(width: 4),
-        Text(value, style: AppText.meta.copyWith(color: AppColors.inkSub)),
-      ],
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: '$label ',
+            style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
+          ),
+          TextSpan(
+            text: value,
+            style: AppText.bodySmall.copyWith(
+              color: AppColors.inkSub,
+              fontWeight: FontWeight.w500,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      softWrap: false,
     );
   }
 }

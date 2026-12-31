@@ -47,11 +47,7 @@ class _MapDockDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 24,
-      height: 0.5,
-      color: AppColors.lineSoft,
-    );
+    return Container(width: 24, height: 0.5, color: AppColors.lineSoft);
   }
 }
 
@@ -127,24 +123,22 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
         padding: const EdgeInsets.symmetric(vertical: 9),
         child: Row(
           children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: AppColors.surfaceAlt,
-                borderRadius: BorderRadius.circular(10),
-              ),
+            SizedBox(
+              width: 22,
               child: Center(
                 child: loading
-                    ? const AlpineLoader(size: 16)
-                    : Icon(icon, size: 18, color: AppColors.ink),
+                    ? const AlpineLoader(size: 15)
+                    : Icon(icon, size: 19, color: AppColors.inkSub),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 title,
-                style: AppText.headline.copyWith(color: AppColors.ink),
+                style: AppText.label.copyWith(
+                  color: AppColors.ink,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
             ?trailing,
@@ -167,8 +161,8 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
           decoration: BoxDecoration(
             color: AppColors.surface,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: AppColors.lineSoft),
+            borderRadius: BorderRadius.circular(AppRadius.card),
+            border: Border.all(color: AppColors.lineSoft, width: 1),
             boxShadow: AppShadows.floating,
           ),
           child: SingleChildScrollView(
@@ -236,7 +230,7 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                           const Icon(
                             AppIcons.chevronRight,
                             size: 18,
-                            color: AppColors.moss,
+                            color: AppColors.inkTertiary,
                           ),
                         ],
                       ),
@@ -257,131 +251,131 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                 _row(
                   icon: AppIcons.rain,
                   title: '降水雷达',
-              loading: _radar && widget.radarLoading,
-              trailing: CupertinoSwitch(
-                value: _radar,
-                activeTrackColor: AppColors.forest,
-                onChanged: (_) {
-                  setState(() => _radar = !_radar);
-                  widget.onToggleRadar();
-                },
-              ),
-              onTap: () {
-                setState(() => _radar = !_radar);
-                widget.onToggleRadar();
-              },
-            ),
-            if (widget.profileAvailable)
-              _row(
-                icon: AppIcons.profile,
-                title: '海拔剖面',
-                trailing: CupertinoSwitch(
-                  value: _profile,
-                  activeTrackColor: AppColors.forest,
-                  onChanged: (_) {
-                    setState(() => _profile = !_profile);
-                    widget.onToggleProfile();
+                  loading: _radar && widget.radarLoading,
+                  trailing: CupertinoSwitch(
+                    value: _radar,
+                    activeTrackColor: AppColors.forest,
+                    onChanged: (_) {
+                      setState(() => _radar = !_radar);
+                      widget.onToggleRadar();
+                    },
+                  ),
+                  onTap: () {
+                    setState(() => _radar = !_radar);
+                    widget.onToggleRadar();
                   },
                 ),
-                onTap: () {
-                  setState(() => _profile = !_profile);
-                  widget.onToggleProfile();
-                },
-              ),
-            if (widget.kmAvailable)
-              _row(
-                icon: AppIcons.kilometer,
-                title: '公里数',
-                trailing: CupertinoSwitch(
-                  value: _km,
-                  activeTrackColor: AppColors.forest,
-                  onChanged: (_) {
-                    setState(() => _km = !_km);
-                    widget.onToggleKm();
-                  },
-                ),
-                onTap: () {
-                  setState(() => _km = !_km);
-                  widget.onToggleKm();
-                },
-              ),
-            _row(
-              icon: AppIcons.voice,
-              title: '语音播报',
-              trailing: CupertinoSwitch(
-                value: _voice,
-                activeTrackColor: AppColors.forest,
-                onChanged: (_) {
-                  setState(() => _voice = !_voice);
-                  widget.onToggleVoice();
-                },
-              ),
-              onTap: () {
-                setState(() => _voice = !_voice);
-                widget.onToggleVoice();
-              },
-            ),
-            _row(
-              icon: AppIcons.terrain3d,
-              title: '3D 地形',
-              trailing: const Icon(
-                AppIcons.chevronRight,
-                size: 18,
-                color: AppColors.moss,
-              ),
-              onTap: () {
-                Navigator.of(context).pop();
-                widget.onTerrain3d();
-              },
-            ),
-            _row(
-              icon: AppIcons.ruler,
-              title: '测距',
-              trailing: const Icon(
-                AppIcons.chevronRight,
-                size: 18,
-                color: AppColors.moss,
-              ),
-              onTap: () {
-                Navigator.of(context).pop();
-                widget.onMeasure();
-              },
-            ),
-            Container(
-              height: 0.5,
-              margin: const EdgeInsets.symmetric(vertical: 8),
-              color: AppColors.lineSoft,
-            ),
-            AppPressable(
-              onTap: () {
-                Navigator.of(context).pop();
-                widget.onReturnBack();
-              },
-              pressedScale: 0.98,
-              borderRadius: BorderRadius.circular(14),
-              semanticLabel: '原路返回',
-              child: Container(
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppColors.forest,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(AppIcons.undo, size: 18, color: Colors.white),
-                    SizedBox(width: 8),
-                    Text(
-                      '原路返回',
-                      style: AppText.label.copyWith(color: Colors.white),
+                if (widget.profileAvailable)
+                  _row(
+                    icon: AppIcons.profile,
+                    title: '海拔剖面',
+                    trailing: CupertinoSwitch(
+                      value: _profile,
+                      activeTrackColor: AppColors.forest,
+                      onChanged: (_) {
+                        setState(() => _profile = !_profile);
+                        widget.onToggleProfile();
+                      },
                     ),
-                  ],
+                    onTap: () {
+                      setState(() => _profile = !_profile);
+                      widget.onToggleProfile();
+                    },
+                  ),
+                if (widget.kmAvailable)
+                  _row(
+                    icon: AppIcons.kilometer,
+                    title: '公里数',
+                    trailing: CupertinoSwitch(
+                      value: _km,
+                      activeTrackColor: AppColors.forest,
+                      onChanged: (_) {
+                        setState(() => _km = !_km);
+                        widget.onToggleKm();
+                      },
+                    ),
+                    onTap: () {
+                      setState(() => _km = !_km);
+                      widget.onToggleKm();
+                    },
+                  ),
+                _row(
+                  icon: AppIcons.voice,
+                  title: '语音播报',
+                  trailing: CupertinoSwitch(
+                    value: _voice,
+                    activeTrackColor: AppColors.forest,
+                    onChanged: (_) {
+                      setState(() => _voice = !_voice);
+                      widget.onToggleVoice();
+                    },
+                  ),
+                  onTap: () {
+                    setState(() => _voice = !_voice);
+                    widget.onToggleVoice();
+                  },
                 ),
-              ),
+                _row(
+                  icon: AppIcons.terrain3d,
+                  title: '3D 地形',
+                  trailing: const Icon(
+                    AppIcons.chevronRight,
+                    size: 18,
+                    color: AppColors.moss,
+                  ),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    widget.onTerrain3d();
+                  },
+                ),
+                _row(
+                  icon: AppIcons.ruler,
+                  title: '测距',
+                  trailing: const Icon(
+                    AppIcons.chevronRight,
+                    size: 18,
+                    color: AppColors.moss,
+                  ),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    widget.onMeasure();
+                  },
+                ),
+                Container(
+                  height: 0.5,
+                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  color: AppColors.lineSoft,
+                ),
+                AppPressable(
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    widget.onReturnBack();
+                  },
+                  pressedScale: 0.98,
+                  borderRadius: BorderRadius.circular(14),
+                  semanticLabel: '原路返回',
+                  child: Container(
+                    height: 48,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppColors.forest,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(AppIcons.undo, size: 18, color: Colors.white),
+                        SizedBox(width: 8),
+                        Text(
+                          '原路返回',
+                          style: AppText.label.copyWith(color: Colors.white),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
           ),
         ),
       ),

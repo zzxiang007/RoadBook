@@ -163,13 +163,16 @@ class PhotoCache {
 
   static Future<Uint8List?> _download(String url, File? file) async {
     try {
-      final resp =
-          await _client.get(Uri.parse(url), headers: _headers).timeout(_timeout);
+      final resp = await _client
+          .get(Uri.parse(url), headers: _headers)
+          .timeout(_timeout);
       if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;
       final bytes = resp.bodyBytes;
       if (file != null) {
         final target = file;
-        _writeQueue = _writeQueue.then((_) => _write(target, bytes)).catchError((_) {});
+        _writeQueue = _writeQueue
+            .then((_) => _write(target, bytes))
+            .catchError((_) {});
       }
       return bytes;
     } catch (_) {
@@ -263,6 +266,16 @@ class PhotoCache {
       _approxBytes = totalBytes;
       _approxFiles = count;
     } catch (_) {}
+  }
+
+  /// 照片缓存目录的绝对路径（设置页磁盘盘点用）。
+  static Future<String?> statsDirPath() async {
+    try {
+      final base = await getApplicationSupportDirectory();
+      return '${base.path}${_sep()}photo_cache';
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 照片缓存数量与占用字节数（读取维护中的近似计数，不再逐文件扫目录）。

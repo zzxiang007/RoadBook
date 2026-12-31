@@ -16,8 +16,8 @@ class _Terrain3DPageState extends State<_Terrain3DPage> {
   bool _loading = true;
   String? _error;
   double _yaw = 0;
-  double _pitch = 0.62;
-  double _zoom = 1.0;
+  double _pitch = 0.82;
+  double _zoom = 1.1;
   double _scaleStartZoom = 1.0;
 
   @override
@@ -36,15 +36,12 @@ class _Terrain3DPageState extends State<_Terrain3DPage> {
       online = await NativeBridge.isNetworkAvailable();
     } catch (_) {}
     try {
-      final patch = await loadTerrainPatch(
-        widget.points,
-        allowNetwork: online,
-      );
+      final patch = await loadTerrainPatch(widget.points, allowNetwork: online);
       if (!mounted) return;
       if (patch == null) {
         setState(() {
           _loading = false;
-          _error = '该区域的地形数据暂时无法获取，请检查网络后重试；已缓存等高线的区域可离线预览。';
+          _error = '地形数据获取失败，请检查网络';
         });
         return;
       }
@@ -57,7 +54,7 @@ class _Terrain3DPageState extends State<_Terrain3DPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '地形数据解析失败，请稍后重试。';
+        _error = '地形数据解析失败';
       });
     }
   }
@@ -84,8 +81,8 @@ class _Terrain3DPageState extends State<_Terrain3DPage> {
     AppHaptics.selection();
     setState(() {
       _yaw = 0;
-      _pitch = 0.62;
-      _zoom = 1.0;
+      _pitch = 0.82;
+      _zoom = 1.1;
     });
   }
 
@@ -310,11 +307,10 @@ class _TerrainPainter extends CustomPainter {
     canvas.drawRect(
       rect,
       Paint()
-        ..shader = ui.Gradient.linear(
-          rect.topCenter,
-          rect.bottomCenter,
-          const [Color(0xFFF8F5EC), Color(0xFFE6EDE3)],
-        ),
+        ..shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, const [
+          Color(0xFFFAFBF8),
+          Color(0xFFEDF2ED),
+        ]),
     );
 
     final n = scene.vertexCount;
@@ -350,10 +346,10 @@ class _TerrainPainter extends CustomPainter {
       if (v > maxV) maxV = v;
     }
     final area = Rect.fromLTRB(
-      20,
-      topInset + 96,
-      size.width - 20,
-      size.height - bottomInset - 104,
+      14,
+      topInset + 62,
+      size.width - 14,
+      size.height - bottomInset - 76,
     );
     final spanU = math.max(maxU - minU, 1e-4);
     final spanV = math.max(maxV - minV, 1e-4);
@@ -394,7 +390,11 @@ class _TerrainPainter extends CustomPainter {
       colors: scene.colors,
       indices: sorted,
     );
-    canvas.drawVertices(vertices, BlendMode.srcOver, Paint()..isAntiAlias = false);
+    canvas.drawVertices(
+      vertices,
+      BlendMode.srcOver,
+      Paint()..isAntiAlias = false,
+    );
 
     // 3) 轨迹与标注点
     Offset? projectPoint(double x, double y, double z) {
@@ -466,7 +466,12 @@ class _TerrainPainter extends CustomPainter {
     }
   }
 
-  void _drawEndpointBadge(Canvas canvas, Offset center, String label, Color color) {
+  void _drawEndpointBadge(
+    Canvas canvas,
+    Offset center,
+    String label,
+    Color color,
+  ) {
     canvas.drawCircle(center, 11, Paint()..color = color);
     canvas.drawCircle(
       center,
@@ -517,7 +522,10 @@ class _TerrainPainter extends CustomPainter {
       Rect.fromLTWH(left, top, w, h),
       const Radius.circular(AppRadius.pill),
     );
-    canvas.drawRRect(rrect, Paint()..color = AppColors.surface.withValues(alpha: 0.94));
+    canvas.drawRRect(
+      rrect,
+      Paint()..color = AppColors.surface.withValues(alpha: 0.94),
+    );
     canvas.drawRRect(
       rrect,
       Paint()

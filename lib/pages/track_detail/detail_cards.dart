@@ -72,34 +72,31 @@ class _DetailActionSheet extends StatelessWidget {
                   icon: AppIcons.navigation,
                   iconAngle: math.pi / 4,
                   title: '导航到起点',
-                  subtitle: reversed ? '从反向后的起点开始导航' : '从起点开始导航',
                   onTap: onNavigate,
                 ),
                 const Divider(
                   height: 0.5,
                   thickness: 0.5,
-                  indent: 60,
-                  endIndent: 10,
+                  indent: 36,
+                  endIndent: 8,
                   color: AppColors.lineSoft,
                 ),
                 _DetailActionRow(
                   icon: AppIcons.reverse,
                   title: reversed ? '恢复正向轨迹' : '反向轨迹',
-                  subtitle: reversed ? '当前按反向显示，点按切回正向' : '起终点互换，从终点出发',
                   highlight: reversed,
                   onTap: onReverse,
                 ),
                 const Divider(
                   height: 0.5,
                   thickness: 0.5,
-                  indent: 60,
-                  endIndent: 10,
+                  indent: 36,
+                  endIndent: 8,
                   color: AppColors.lineSoft,
                 ),
                 _DetailActionRow(
                   icon: AppIcons.exportGpx,
                   title: '导出 GPX',
-                  subtitle: reversed ? '按反向顺序保存到手机' : '保存到手机下载目录',
                   onTap: onExport,
                 ),
               ],
@@ -115,7 +112,6 @@ class _DetailActionRow extends StatelessWidget {
   const _DetailActionRow({
     required this.icon,
     required this.title,
-    required this.subtitle,
     required this.onTap,
     this.iconAngle = 0,
     this.highlight = false,
@@ -123,7 +119,6 @@ class _DetailActionRow extends StatelessWidget {
 
   final IconData icon;
   final String title;
-  final String subtitle;
   final VoidCallback onTap;
   final double iconAngle;
   final bool highlight;
@@ -137,38 +132,23 @@ class _DetailActionRow extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppRadius.control),
       pressedScale: 0.98,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
         child: Row(
           children: [
-            Container(
-              width: 38,
-              height: 38,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: highlight ? AppColors.sunriseSoft : AppColors.surfaceAlt,
-                shape: BoxShape.circle,
-              ),
+            SizedBox(
+              width: 20,
               child: iconAngle == 0
                   ? glyph
                   : Transform.rotate(angle: iconAngle, child: glyph),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: AppText.headline.copyWith(
-                      color: highlight ? AppColors.sunriseInk : AppColors.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-                  ),
-                ],
+              child: Text(
+                title,
+                style: AppText.body.copyWith(
+                  color: highlight ? AppColors.sunriseInk : AppColors.ink,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
             const SizedBox(width: 6),
@@ -443,9 +423,23 @@ class _GalleryPageState extends State<_GalleryPage> {
 }
 
 class _WeatherCard extends StatelessWidget {
-  const _WeatherCard({required this.days});
+  const _WeatherCard({required this.days, this.fetchedAt});
 
   final List<DayWeather> days;
+  final DateTime? fetchedAt;
+
+  String _updatedLabel() {
+    final at = fetchedAt;
+    if (at == null) return '';
+    final now = DateTime.now();
+    final hm =
+        '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+    final sameDay =
+        at.year == now.year && at.month == now.month && at.day == now.day;
+    final date = sameDay ? '' : '${at.month}-${at.day} ';
+    final stale = now.difference(at) > const Duration(hours: 6);
+    return '${stale ? '缓存 ' : '更新 '}$date$hm';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -457,6 +451,7 @@ class _WeatherCard extends StatelessWidget {
         break;
       }
     }
+    final updated = _updatedLabel();
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
@@ -469,15 +464,17 @@ class _WeatherCard extends StatelessWidget {
                 Text('起点天气', style: AppText.headline),
                 const Spacer(),
                 Text(
-                  '今天起 7 天',
-                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                  updated,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.bodySmall.copyWith(
+                    color: AppColors.inkTertiary,
+                  ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 8),
-          const Divider(height: 0.5, thickness: 0.5, color: AppColors.line),
-          const SizedBox(height: 10),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -645,8 +642,6 @@ class _EndpointBadge extends StatelessWidget {
   }
 }
 
-/// 轨迹关键数据：距离为主视觉，旁边标环线；右侧下载量与记录日期；
-/// 下方爬升 / 最高海拔 / 用时 / 难度并列。
 class _KeyFactsCard extends StatelessWidget {
   const _KeyFactsCard({
     required this.detail,
@@ -733,44 +728,24 @@ class _KeyFactsCard extends StatelessWidget {
           : '${(meta?.maxEle ?? detail.maxEle)!.round()} m';
       return Container(
         decoration: BoxDecoration(
+          color: AppColors.surface,
           borderRadius: BorderRadius.circular(AppRadius.card),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        child: Row(
           children: [
-            const Positioned.fill(
-              child: CustomPaint(
-                painter: AlpineScenePainter(
-                  showTrail: true,
-                  trailOpacity: 0.24,
-                  trailWidth: 1.8,
-                  showContours: true,
-                  // 不放太阳避免文字压在亮色圆盘上
-                  showSun: false,
-                  ridges: 2,
-                  denseRidges: true,
-                ),
-              ),
+            Text(
+              '${displayKm.toStringAsFixed(distDecimals)} km',
+              style: AppText.metricMid.copyWith(color: AppColors.forest),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-              child: Row(
-                children: [
-                  Text(
-                    '${displayKm.toStringAsFixed(distDecimals)} km',
-                    style: AppText.metricMid.copyWith(color: AppColors.snow),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      '爬升 ${(meta?.climbMeters ?? detail.ascentMeters).round()} m · 最高 $maxEle · ${formatTrackDuration(detail)}'
-                      '${grade == null ? '' : ' · ${grade.label} ${grade.value}'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.label.copyWith(color: AppColors.mossSoft),
-                    ),
-                  ),
-                ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '爬升 ${(meta?.climbMeters ?? detail.ascentMeters).round()} m · 最高 $maxEle · ${formatTrackDuration(detail)}'
+                '${grade == null ? '' : ' · ${grade.label} ${grade.value}'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
               ),
             ),
           ],
@@ -780,7 +755,7 @@ class _KeyFactsCard extends StatelessWidget {
 
     final facts = <(String, Widget)>[
       (
-        '累计爬升',
+        '爬升',
         CountUpText(
           value: meta?.climbMeters ?? detail.ascentMeters,
           format: (v) => '${v.round()} m',
@@ -788,7 +763,7 @@ class _KeyFactsCard extends StatelessWidget {
         ),
       ),
       (
-        '最高海拔',
+        '最高',
         (meta?.maxEle ?? detail.maxEle) == null
             ? Text('--', style: _factValueStyle)
             : CountUpText(
@@ -805,138 +780,98 @@ class _KeyFactsCard extends StatelessWidget {
     final distDecimals = displayKm >= 10 ? 1 : 2;
     return Container(
       decoration: BoxDecoration(
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Positioned.fill(
-            child: CustomPaint(
-              painter: AlpineScenePainter(
-                showTrail: true,
-                trailOpacity: 0.24,
-                trailWidth: 1.8,
-                showContours: true,
-                showSun: false,
-                ridges: 2,
-                denseRidges: true,
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        CountUpText(
-                          value: displayKm,
-                          format: (v) => v.toStringAsFixed(distDecimals),
-                          style: AppText.metricHero.copyWith(
-                            color: AppColors.snow,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          'km',
-                          style: AppText.label.copyWith(
-                            color: AppColors.mossSoft,
-                            height: 1.2,
-                          ),
-                        ),
-                      ],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  CountUpText(
+                    value: displayKm,
+                    format: (v) => v.toStringAsFixed(distDecimals),
+                    style: AppText.metricHero.copyWith(color: AppColors.forest),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    'km',
+                    style: AppText.label.copyWith(
+                      color: AppColors.inkSub,
+                      height: 1.2,
                     ),
-                    if (isLoop) ...[
-                      const SizedBox(width: 8),
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 5),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.38),
-                              width: 0.8,
-                            ),
-                          ),
-                          child: Text(
-                            '环线',
-                            style: AppText.captionStrong.copyWith(
-                              color: AppColors.snow,
-                              height: 1.2,
-                            ),
-                          ),
-                        ),
+                  ),
+                ],
+              ),
+              if (isLoop) ...[
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 5),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceAlt,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      border: Border.all(color: AppColors.lineSoft, width: 1),
+                    ),
+                    child: Text(
+                      '环线',
+                      style: AppText.captionStrong.copyWith(
+                        color: AppColors.inkSub,
+                        height: 1.2,
                       ),
-                    ],
-                    if (downloads != null || recordDate.isNotEmpty) ...[
-                      const Spacer(),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (downloads != null)
-                            Text(
-                              '${formatCount(downloads!)} 人下载',
-                              style: AppText.bodySmall.copyWith(
-                                color: AppColors.mossSoft,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          if (downloads != null && recordDate.isNotEmpty)
-                            const SizedBox(height: 2),
-                          if (recordDate.isNotEmpty)
-                            Text(
-                              '记录于 $recordDate',
-                              style: AppText.bodySmall.copyWith(
-                                color: AppColors.mossSoft.withValues(
-                                  alpha: 0.85,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 15),
-                Divider(
-                  height: 0.5,
-                  thickness: 0.5,
-                  color: Colors.white.withValues(alpha: 0.16),
-                ),
-                const SizedBox(height: 14),
-                Row(
+              ],
+              if (downloads != null || recordDate.isNotEmpty) ...[
+                const Spacer(),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (var i = 0; i < facts.length; i++) ...[
-                      if (i > 0)
-                        Container(
-                          width: 0.5,
-                          height: 32,
-                          color: Colors.white.withValues(alpha: 0.16),
-                        ),
-                      Expanded(
-                        child: _FactCell(
-                          label: facts[i].$1,
-                          value: facts[i].$2,
+                    if (downloads != null)
+                      Text(
+                        '${formatCount(downloads!)} 人下载',
+                        style: AppText.bodySmall.copyWith(
+                          color: AppColors.inkSub,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
-                    ],
+                    if (downloads != null && recordDate.isNotEmpty)
+                      const SizedBox(height: 2),
+                    if (recordDate.isNotEmpty)
+                      Text(
+                        '记录于 $recordDate',
+                        style: AppText.bodySmall.copyWith(
+                          color: AppColors.inkTertiary,
+                        ),
+                      ),
                   ],
                 ),
               ],
-            ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              for (var i = 0; i < facts.length; i++) ...[
+                if (i > 0) const SizedBox(width: 4),
+                Expanded(
+                  child: _FactCell(label: facts[i].$1, value: facts[i].$2),
+                ),
+              ],
+            ],
           ),
         ],
       ),
@@ -945,7 +880,7 @@ class _KeyFactsCard extends StatelessWidget {
 }
 
 TextStyle get _factValueStyle =>
-    AppText.metricMid.copyWith(color: AppColors.snow);
+    AppText.metricMid.copyWith(color: AppColors.ink);
 
 class _FactCell extends StatelessWidget {
   const _FactCell({required this.label, required this.value});
@@ -963,7 +898,7 @@ class _FactCell extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: AppText.bodySmall.copyWith(color: AppColors.mossSoft),
+          style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
         ),
       ],
     );
@@ -1122,7 +1057,6 @@ Color _markerKindColor(MarkerKind kind) => switch (kind) {
   MarkerKind.other => AppColors.inkSub,
 };
 
-/// 地图标注点徽标：浅底圆形 + 分类着色线型图标。
 class _MarkerKindBadge extends StatelessWidget {
   const _MarkerKindBadge({required this.kind});
 
@@ -1130,6 +1064,21 @@ class _MarkerKindBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (kind == MarkerKind.other) {
+      return Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: AppColors.inkTertiary.withValues(alpha: 0.85),
+            width: 2,
+          ),
+          boxShadow: AppShadows.tiny,
+        ),
+      );
+    }
     final color = _markerKindColor(kind);
     return Container(
       width: 24,
@@ -1394,11 +1343,9 @@ class _MarkerPhoto extends StatelessWidget {
   }
 }
 
-/// 日落倒推：选择出发时刻，给出最晚出发时间、到终点时间与日落余量。
 class _SunsetPlanCard extends StatefulWidget {
   const _SunsetPlanCard({required this.points});
 
-  /// 当前方向（正向 / 反向）的点序；终点坐标用于取日落。
   final List<TrackPoint> points;
 
   @override
@@ -1458,22 +1405,6 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
 
   static String _hm(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
 
-  String _marginText(Duration diff) {
-    if (diff.isNegative) {
-      final late = diff.abs();
-      return late.inMinutes < 1
-          ? '晚于日落不足 1 分钟'
-          : '晚于日落 ${formatDuration(Duration(minutes: late.inMinutes))}';
-    }
-    if (diff < const Duration(minutes: _safetyMarginMinutes)) {
-      final left = diff.inMinutes;
-      return left < 1
-          ? '到达即日落'
-          : '距日落仅 ${formatDuration(Duration(minutes: left))}';
-    }
-    return '日落前 ${formatDuration(Duration(minutes: diff.inMinutes))}';
-  }
-
   Future<void> _pickTime() async {
     var temp = _departMinutes;
     final picked = await showCupertinoModalPopup<int>(
@@ -1521,89 +1452,72 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
         margin != null &&
         margin < const Duration(minutes: _safetyMarginMinutes);
     final tomorrow = _selectedDate.difference(today).inDays >= 1;
-    final departLabel = '${tomorrow ? '明天 ' : ''}${_hm(departure)} 出发';
-    final arrivalText = margin == null
-        ? '${_hm(arrival)} 到达'
-        : '${_hm(arrival)} 到达 · ${_marginText(margin)}';
+    final latestValue = sunset == null
+        ? '--'
+        : noWindow
+        ? '走不完'
+        : _hm(latest!);
+    final latestWarn = latestPast || noWindow;
+    final latestLabel = latestPast ? '最晚已过' : '最晚出发';
 
-    return SectionCard(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+    return GlassCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    '日落倒推',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.headline,
-                  ),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '日落倒推',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.headline,
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  sunset == null ? '该日暂无日落' : '日落 ${_hm(sunset)}',
-                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          if (sunset != null) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 6,
-                runSpacing: 2,
-                children: [
-                  Text(
-                    noWindow
-                        ? '日落前无法走完'
-                        : '${tomorrow ? '明天' : ''}最晚 ${_hm(latest!)} 出发',
-                    style: AppText.metric.copyWith(
-                      color: noWindow || latestPast
-                          ? AppColors.offRoute
-                          : AppColors.ink,
-                    ),
-                  ),
-                  if (latestPast)
-                    Text(
-                      '今天已过',
-                      style: AppText.bodySmall.copyWith(
-                        color: AppColors.offRoute,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                ],
               ),
-            ),
-            const SizedBox(height: 10),
-          ],
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                _PlanPickerPill(
-                  label: departLabel,
-                  semanticLabel: '选择出发时刻',
-                  onTap: _pickTime,
-                ),
-                Text(
-                  arrivalText,
-                  style: AppText.bodySmall.copyWith(
-                    color: unsafe ? AppColors.offRoute : AppColors.inkSub,
-                    fontWeight: unsafe ? FontWeight.w500 : FontWeight.w400,
+              const SizedBox(width: 8),
+              Text(
+                sunset == null ? '暂无日落' : '日落 ${_hm(sunset)}',
+                style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _PlanTimeCell(
+                  label: tomorrow ? '明天出发' : '出发',
+                  value: _hm(departure),
+                  color: AppColors.forest,
+                  trailing: const Icon(
+                    AppIcons.expandMore,
+                    size: 16,
+                    color: AppColors.forest,
                   ),
+                  onTap: _pickTime,
+                  semanticLabel: '选择出发时刻，当前 ${_hm(departure)}',
                 ),
-              ],
-            ),
+              ),
+              Expanded(
+                child: _PlanTimeCell(
+                  label: '到达',
+                  value: _hm(arrival),
+                  color: unsafe ? AppColors.offRoute : AppColors.ink,
+                ),
+              ),
+              Expanded(
+                child: _PlanTimeCell(
+                  label: latestLabel,
+                  value: latestValue,
+                  color: latestWarn
+                      ? AppColors.offRoute
+                      : (sunset == null
+                            ? AppColors.inkTertiary
+                            : AppColors.ink),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1611,50 +1525,62 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
   }
 }
 
-class _PlanPickerPill extends StatelessWidget {
-  const _PlanPickerPill({
+class _PlanTimeCell extends StatelessWidget {
+  const _PlanTimeCell({
     required this.label,
-    required this.semanticLabel,
-    required this.onTap,
+    required this.value,
+    required this.color,
+    this.trailing,
+    this.onTap,
+    this.semanticLabel,
   });
 
   final String label;
-  final String semanticLabel;
-  final VoidCallback onTap;
+  final String value;
+  final Color color;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
+          ),
+          const SizedBox(height: 5),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text(
+                value,
+                maxLines: 1,
+                style: AppText.metricMid.copyWith(
+                  fontSize: 20,
+                  color: color,
+                  height: 1.15,
+                ),
+              ),
+              if (trailing != null) ...[const SizedBox(width: 1), trailing!],
+            ],
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return content;
     return AppPressable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadius.pill),
+      borderRadius: BorderRadius.circular(AppRadius.control),
       pressedScale: 0.96,
       semanticLabel: semanticLabel,
-      child: Container(
-        height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-          border: Border.all(color: AppColors.lineSoft, width: 1),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.label.copyWith(
-                color: AppColors.inkSub,
-                height: 1.2,
-              ),
-            ),
-            const SizedBox(width: 2),
-            const Icon(AppIcons.expandMore, size: 16, color: AppColors.inkSub),
-          ],
-        ),
-      ),
+      child: content,
     );
   }
 }

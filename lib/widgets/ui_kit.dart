@@ -201,7 +201,6 @@ class GlassIconButton extends StatelessWidget {
   }
 }
 
-/// iOS 分组卡片容器。
 class SectionCard extends StatelessWidget {
   const SectionCard({
     super.key,
@@ -222,14 +221,50 @@ class SectionCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: AppColors.lineSoft, width: 0.5),
       ),
       child: child,
     );
   }
 }
 
-/// 分组标题（16 / 700，深林色）。
+class GlassCard extends StatelessWidget {
+  const GlassCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.radius = AppRadius.card,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: padding,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xF2FFFFFF), Color(0xCCEDF4F1)],
+        ),
+        border: Border.all(color: const Color(0xE6FFFFFF), width: 1),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1017352A),
+            blurRadius: 20,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
 class SectionHeader extends StatelessWidget {
   const SectionHeader({super.key, required this.title, this.trailing});
 
@@ -242,12 +277,13 @@ class SectionHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
       child: Row(
         children: [
-          const AlpineRidgeGlyph(size: 15),
-          const SizedBox(width: 6),
           Expanded(
             child: Text(
               title,
-              style: AppText.headline.copyWith(color: AppColors.forestDeep, letterSpacing: 0.2),
+              style: AppText.bodySmall.copyWith(
+                color: AppColors.inkTertiary,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
           if (trailing != null) trailing!,
@@ -259,7 +295,12 @@ class SectionHeader extends StatelessWidget {
 
 /// iOS 导航栏返回按钮（chevron.left，44×44 点击区）。
 class IosBackButton extends StatelessWidget {
-  const IosBackButton({super.key, this.onTap, this.color = AppColors.forest, this.glass = false});
+  const IosBackButton({
+    super.key,
+    this.onTap,
+    this.color = AppColors.forest,
+    this.glass = false,
+  });
 
   final VoidCallback? onTap;
   final Color color;
@@ -267,7 +308,8 @@ class IosBackButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final handle = onTap ??
+    final handle =
+        onTap ??
         () {
           if (Navigator.of(context).canPop()) Navigator.of(context).pop();
         };

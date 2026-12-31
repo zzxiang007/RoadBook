@@ -21,7 +21,6 @@ import '../services/update_service.dart';
 import '../theme.dart';
 import '../utils/error_sanitizer.dart';
 import '../utils/track_filter.dart';
-import '../widgets/alpine_decor.dart';
 import '../widgets/alpine_motion.dart';
 import '../widgets/api_error_view.dart';
 import '../widgets/outdoor_icons.dart';
@@ -57,8 +56,6 @@ class _HomePageState extends State<HomePage> {
   final ScrollController _scroll = ScrollController();
   final ValueNotifier<bool> _showBackToTop = ValueNotifier<bool>(false);
   // 头图完全收起后暂停 26s 循环动效，避免列表浏览时持续 60fps 重绘
-  final ValueNotifier<bool> _headerAlive = ValueNotifier<bool>(true);
-
   // 分页
   int _page = 1;
   bool _hasMore = false;
@@ -113,7 +110,6 @@ class _HomePageState extends State<HomePage> {
     _focus.removeListener(_onSearchFocusChanged);
     _scroll.dispose();
     _showBackToTop.dispose();
-    _headerAlive.dispose();
     _loadMoreTick.dispose();
     _ctrl.dispose();
     _focus.dispose();
@@ -438,8 +434,6 @@ class _HomePageState extends State<HomePage> {
       final pixels = _scroll.position.pixels;
       final showTop = pixels > 480;
       if (_showBackToTop.value != showTop) _showBackToTop.value = showTop;
-      final headerAlive = pixels < 56;
-      if (_headerAlive.value != headerAlive) _headerAlive.value = headerAlive;
     }
     if (!_hasMore || _loadingMore || _loading || _loadMoreError != null) return;
     // 提前约 600px 预取下一页，滚到底时新卡片已就位，避免在底部等加载
@@ -772,12 +766,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildCountBadge(TrackListFilter filter, int visibleCount, int total) {
-    final capped = !filter.isDefault && _cappedByLimit;
-    final label = !filter.isDefault
-        ? (capped
-            ? '筛选后 $visibleCount 条 · 仅前 $_maxSearchItems 条'
-            : '筛选后 $visibleCount 条')
-        : (_hasMore ? '已加载 $total 条' : '共 $total 条');
+    if (filter.isDefault) return const SizedBox.shrink();
+    final capped = _cappedByLimit;
+    final label = capped
+        ? '筛选后 $visibleCount 条 · 仅前 $_maxSearchItems 条'
+        : '筛选后 $visibleCount 条';
     return Text(
       label,
       style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
@@ -802,9 +795,9 @@ class _HomePageState extends State<HomePage> {
   Widget _buildFilterBar() {
     final f = _filter;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: SizedBox(
-        height: 40,
+        height: 36,
         child: ListView(
           scrollDirection: Axis.horizontal,
           physics: const BouncingScrollPhysics(),
@@ -816,7 +809,7 @@ class _HomePageState extends State<HomePage> {
               active: f.distance != TrackDistanceFilter.all,
               onTap: _pickDistanceFilter,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 18),
             _FilterChip(
               label: f.duration == TrackDurationFilter.all
                   ? '用时'
@@ -824,7 +817,7 @@ class _HomePageState extends State<HomePage> {
               active: f.duration != TrackDurationFilter.all,
               onTap: _pickDurationFilter,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 18),
             _FilterChip(
               label: f.intensity == TrackIntensityFilter.all
                   ? '强度'
@@ -832,19 +825,15 @@ class _HomePageState extends State<HomePage> {
               active: f.intensity != TrackIntensityFilter.all,
               onTap: _pickIntensityFilter,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 18),
             _FilterChip(
               label: f.sort.chipLabel,
               active: f.hasSort,
               onTap: _pickSort,
             ),
             if (!f.isDefault) ...[
-              const SizedBox(width: 8),
-              _FilterChip(
-                label: '清空',
-                action: true,
-                onTap: _resetFilter,
-              ),
+              const SizedBox(width: 18),
+              _FilterChip(label: '清空', action: true, onTap: _resetFilter),
             ],
           ],
         ),
@@ -930,54 +919,31 @@ class _HomePageState extends State<HomePage> {
             ),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
-              // 山野头图：深林渐变 + 山脊 + 日出，白字大标题
               SliverAppBar(
                 pinned: true,
-                stretch: true,
-                expandedHeight: 112,
-                backgroundColor: AppColors.forestDeep,
+                backgroundColor: AppColors.paper,
                 surfaceTintColor: Colors.transparent,
                 elevation: 0,
                 scrolledUnderElevation: 0,
+                toolbarHeight: 56,
                 centerTitle: false,
+                titleSpacing: 16,
                 automaticallyImplyLeading: false,
-                // 深林头图上用浅色状态栏图标，保证状态栏清晰可读
                 systemOverlayStyle: const SystemUiOverlayStyle(
                   statusBarColor: Colors.transparent,
-                  statusBarIconBrightness: Brightness.light,
-                  statusBarBrightness: Brightness.dark,
+                  statusBarIconBrightness: Brightness.dark,
+                  statusBarBrightness: Brightness.light,
                   systemNavigationBarColor: AppColors.paper,
                   systemNavigationBarIconBrightness: Brightness.dark,
                 ),
-                leading: const SizedBox.shrink(),
-                actions: [
-                  _buildCacheButton(),
-                  const SizedBox(width: 4),
-                ],
-                flexibleSpace: FlexibleSpaceBar(
-                  collapseMode: CollapseMode.parallax,
-                  centerTitle: false,
-                  expandedTitleScale: 1.30,
-                  titlePadding: const EdgeInsetsDirectional.only(
-                    start: 20,
-                    bottom: 12,
-                    end: 96,
-                  ),
-                  title: Text(
-                    '找轨迹',
-                    style: AppText.title.copyWith(
-                      letterSpacing: 1.2,
-                      color: AppColors.snow,
-                      height: 1.1,
-                    ),
-                  ),
-                  background: ValueListenableBuilder<bool>(
-                    valueListenable: _headerAlive,
-                    child: const AlpineHeaderArt(),
-                    builder: (_, alive, child) =>
-                        TickerMode(enabled: alive, child: child!),
+                title: Text(
+                  '找轨迹',
+                  style: AppText.title.copyWith(
+                    color: AppColors.forest,
+                    letterSpacing: 0.4,
                   ),
                 ),
+                actions: [_buildCacheButton(), const SizedBox(width: 8)],
               ),
               CupertinoSliverRefreshControl(
                 onRefresh: () => _runSearch(keyword: _lastKeyword),
@@ -1039,24 +1005,21 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildHeader() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 搜索框（含搜索按钮）：默认搜索当前城市的热门轨迹
           FadeSlideIn(
             delay: const Duration(milliseconds: 165),
             child: _buildSearchBar(),
           ),
-          const SizedBox(height: 12),
-          // 路网是产品差异化入口：单独给一级视觉权重；导入/收藏保留轻量文字入口
+          const SizedBox(height: 6),
           Row(
             children: [
               _QuickAction(
                 icon: AppIcons.route,
                 label: '路网',
                 semanticLabel: '路网：加载附近轨迹',
-                featured: true,
                 onTap: _openNearbyMap,
               ),
               const Spacer(),
@@ -1066,7 +1029,6 @@ class _HomePageState extends State<HomePage> {
                 semanticLabel: '导入 GPX / KML',
                 onTap: _importLocalTrack,
               ),
-              const SizedBox(width: 2),
               _QuickAction(
                 icon: AppIcons.favorite,
                 label: '收藏',
@@ -1088,28 +1050,23 @@ class _HomePageState extends State<HomePage> {
         padding: EdgeInsets.zero,
         minimumSize: const Size(40, 44),
         onPressed: _openCachePage,
-        child: const Icon(AppIcons.settings, size: 21, color: AppColors.snow),
+        child: Icon(AppIcons.settings, size: 21, color: AppColors.inkSub),
       ),
     );
   }
 
   Widget _buildSearchBar() {
-    // 纸张白胶囊搜索框 + 右侧独立搜索按钮；聚焦时边框染上林绿并浮起
     return AnimatedContainer(
-      height: 46,
+      height: 44,
       duration: AppMotion.fast,
       curve: AppMotion.easeOut,
-      padding: const EdgeInsets.only(left: 2, right: 5),
+      padding: const EdgeInsets.only(left: 2, right: 4),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: AppColors.surfaceAlt,
         borderRadius: BorderRadius.circular(AppRadius.control),
-        border: Border.all(
-          color: _searchFocused
-              ? AppColors.forest.withValues(alpha: 0.45)
-              : AppColors.lineSoft,
-          width: 1,
-        ),
-        boxShadow: _searchFocused ? AppShadows.floating : null,
+        border: _searchFocused
+            ? Border.all(color: AppColors.forest.withValues(alpha: 0.35))
+            : null,
       ),
       child: Row(
         children: [
@@ -1117,7 +1074,7 @@ class _HomePageState extends State<HomePage> {
             child: _HomeSearchField(
               controller: _ctrl,
               focusNode: _focus,
-              hint: _cityConfirmed ? '搜索$_city热门轨迹，或输入关键词' : '搜索热门轨迹，或输入关键词',
+              hint: _cityConfirmed ? '搜索$_city轨迹或关键词' : '搜索轨迹或关键词',
               onSubmitted: (_) => _runSearch(),
               onClear: () {
                 _ctrl.clear();
@@ -1127,23 +1084,16 @@ class _HomePageState extends State<HomePage> {
           ),
           AppPressable(
             onTap: _runSearch,
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(AppRadius.control),
             pressedScale: 0.95,
             semanticLabel: '搜索',
             child: Container(
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AppColors.forest,
-                borderRadius: BorderRadius.circular(AppRadius.control),
-              ),
               child: Text(
                 '搜索',
-                style: AppText.label.copyWith(
-                  letterSpacing: 0.3,
-                  color: AppColors.snow,
-                ),
+                style: AppText.label.copyWith(color: AppColors.forest),
               ),
             ),
           ),
@@ -1161,7 +1111,7 @@ class _HomePageState extends State<HomePage> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: AlpineLoadingHint(
-                text: _searched ? '正在翻山越岭找轨迹…' : '正在定位所在城市…',
+                text: _searched ? '正在加载轨迹…' : '正在定位所在城市…',
               ),
             ),
           ),
@@ -1197,15 +1147,10 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(16, 22, 16, 12),
             child: Row(
               children: [
-                const AlpineRidgeGlyph(size: 18),
-                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     '搜索结果',
-                    style: AppText.title.copyWith(
-                      letterSpacing: 0.2,
-                      color: AppColors.ink,
-                    ),
+                    style: AppText.nav.copyWith(color: AppColors.ink),
                   ),
                 ),
                 if (!isHot)
@@ -1217,9 +1162,7 @@ class _HomePageState extends State<HomePage> {
                       padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                       child: Text(
                         '返回热门',
-                        style: AppText.label.copyWith(
-                          color: AppColors.forest,
-                        ),
+                        style: AppText.label.copyWith(color: AppColors.forest),
                       ),
                     ),
                   ),
@@ -1236,8 +1179,8 @@ class _HomePageState extends State<HomePage> {
           hasScrollBody: false,
           child: IosStateView(
             icon: AppIcons.explore,
-            title: '这片山野还没找到轨迹',
-            message: '换个山名、地名或关键词再试试\n也可以去路网按位置查找轨迹',
+            title: '没有找到相关轨迹',
+            message: '换个关键词，或去路网按位置查找',
             actions: [
               AppStateButton(
                 label: '清空并返回热门',
@@ -1265,7 +1208,7 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
             child: AppStateNotice(
               icon: AppIcons.wifiOff,
-              title: '山里没信号，先看离线轨迹',
+              title: '离线模式 · 显示已缓存轨迹',
               tone: AppStateTone.info,
               actionLabel: '重试',
               onAction: _retryAfterOffline,
@@ -1277,20 +1220,15 @@ class _HomePageState extends State<HomePage> {
           key: ValueKey('note-$note'),
           offset: 8,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: Row(
               children: [
-                const AlpineRidgeGlyph(size: 18),
-                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     note,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.title.copyWith(
-                      letterSpacing: 0.2,
-                      color: AppColors.ink,
-                    ),
+                    style: AppText.nav.copyWith(color: AppColors.ink),
                   ),
                 ),
                 if (!isHot) ...[
@@ -1302,9 +1240,7 @@ class _HomePageState extends State<HomePage> {
                       padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                       child: Text(
                         '返回热门',
-                        style: AppText.label.copyWith(
-                          color: AppColors.forest,
-                        ),
+                        style: AppText.label.copyWith(color: AppColors.forest),
                       ),
                     ),
                   ),
@@ -1329,9 +1265,7 @@ class _HomePageState extends State<HomePage> {
             scrollable: false,
             icon: AppIcons.search,
             title: '没有符合筛选条件的轨迹',
-            message: _hasMore
-                ? '放宽条件，或加载更多结果再看看'
-                : '放宽距离、用时或强度条件再试试',
+            message: _hasMore ? '放宽条件，或加载更多结果' : '放宽筛选条件再试试',
             actions: [
               AppStateButton(
                 label: '清空筛选',
@@ -1346,7 +1280,7 @@ class _HomePageState extends State<HomePage> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: SliverList.separated(
             itemCount: visible.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
             itemBuilder: (_, i) {
               final item = visible[i];
               final card = RepaintBoundary(
@@ -1423,7 +1357,7 @@ class _HomePageState extends State<HomePage> {
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
           child: AppStateNotice(
             icon: AppIcons.wifiOff,
-            title: '山里没信号，先看离线轨迹',
+            title: '离线模式 · 显示已缓存轨迹',
             tone: AppStateTone.info,
             actionLabel: '重试',
             onAction: _retryAfterOffline,
@@ -1438,17 +1372,12 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
             child: Row(
               children: [
-                const AlpineRidgeGlyph(size: 18),
-                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     '离线可用 · ${items.length} 条',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppText.title.copyWith(
-                      letterSpacing: 0.2,
-                      color: AppColors.ink,
-                    ),
+                    style: AppText.nav.copyWith(color: AppColors.ink),
                   ),
                 ),
               ],
@@ -1460,7 +1389,7 @@ class _HomePageState extends State<HomePage> {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         sliver: SliverList.separated(
           itemCount: items.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          separatorBuilder: (_, __) => const SizedBox(height: 8),
           itemBuilder: (_, i) {
             final item = items[i];
             return FadeSlideIn(
@@ -1479,7 +1408,6 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// 首页搜索输入框：使用统一线型图标。
 class _HomeSearchField extends StatelessWidget {
   const _HomeSearchField({
     required this.controller,
@@ -1502,7 +1430,7 @@ class _HomeSearchField extends StatelessWidget {
       focusNode: focusNode,
       textInputAction: TextInputAction.search,
       onSubmitted: onSubmitted,
-      style: AppText.body.copyWith(color: AppColors.ink, letterSpacing: -0.2),
+      style: AppText.meta.copyWith(color: AppColors.ink, letterSpacing: -0.1),
       cursorColor: AppColors.forest,
       cursorWidth: 1.6,
       decoration: InputDecoration(
@@ -1510,42 +1438,41 @@ class _HomeSearchField extends StatelessWidget {
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
         focusedBorder: InputBorder.none,
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        contentPadding: const EdgeInsets.symmetric(vertical: 10),
         hintText: hint,
-        hintStyle: AppText.bodySmall.copyWith(
+        hintStyle: AppText.meta.copyWith(
           color: AppColors.inkTertiary,
           letterSpacing: -0.1,
         ),
         prefixIconConstraints: const BoxConstraints(
-          minWidth: 38,
-          minHeight: 38,
+          minWidth: 34,
+          minHeight: 34,
         ),
         prefixIcon: const Padding(
-          padding: EdgeInsets.only(left: 10, right: 6),
-          child: Icon(AppIcons.search, size: 19, color: AppColors.forest),
+          padding: EdgeInsets.only(left: 8, right: 5),
+          child: Icon(AppIcons.search, size: 18, color: AppColors.inkTertiary),
         ),
         suffixIconConstraints: const BoxConstraints(
-          minWidth: 40,
-          minHeight: 40,
+          minWidth: 36,
+          minHeight: 36,
         ),
         suffixIcon: ValueListenableBuilder<TextEditingValue>(
           valueListenable: controller,
           builder: (_, value, __) {
             if (value.text.isEmpty) return const SizedBox.shrink();
-            // 固定宽高，避免 Center 在 InputDecoration 里横向撑满把输入文字挤没
             return SizedBox(
-              width: 40,
-              height: 40,
+              width: 36,
+              height: 36,
               child: Center(
                 child: AppPressable(
                   onTap: onClear,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
                   semanticLabel: '清空搜索',
                   child: const Padding(
-                    padding: EdgeInsets.all(10),
+                    padding: EdgeInsets.all(9),
                     child: Icon(
                       AppIcons.close,
-                      size: 17,
+                      size: 16,
                       color: AppColors.inkTertiary,
                     ),
                   ),
@@ -1559,55 +1486,38 @@ class _HomeSearchField extends StatelessWidget {
   }
 }
 
-
-/// 首页入口：默认是无底无边的轻量文字；[featured] 用于路网这类核心差异化入口。
 class _QuickAction extends StatelessWidget {
   const _QuickAction({
     required this.icon,
     required this.label,
     required this.semanticLabel,
     required this.onTap,
-    this.featured = false,
   });
 
   final IconData icon;
   final String label;
   final String semanticLabel;
   final VoidCallback onTap;
-  final bool featured;
 
   @override
   Widget build(BuildContext context) {
-    final fg = featured ? AppColors.forest : AppColors.inkSub;
     return AppPressable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(featured ? AppRadius.pill : AppRadius.control),
+      borderRadius: BorderRadius.circular(AppRadius.control),
       pressedScale: 0.96,
       semanticLabel: semanticLabel,
       child: Container(
         height: 40,
-        padding: EdgeInsets.symmetric(horizontal: featured ? 14 : 10),
-        decoration: featured
-            ? BoxDecoration(
-                color: AppColors.forest.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(AppRadius.pill),
-                border: Border.all(
-                  color: AppColors.forest.withValues(alpha: 0.28),
-                  width: 0.8,
-                ),
-              )
-            : null,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: featured ? 18 : 16, color: fg),
-            SizedBox(width: featured ? 6 : 5),
+            Icon(icon, size: 17, color: AppColors.inkSub),
+            const SizedBox(width: 5),
             Text(
               label,
               maxLines: 1,
-              style: (featured ? AppText.labelStrong : AppText.label).copyWith(
-                color: fg,
-              ),
+              style: AppText.label.copyWith(color: AppColors.inkSub),
             ),
           ],
         ),
@@ -1616,8 +1526,6 @@ class _QuickAction extends StatelessWidget {
   }
 }
 
-
-/// 首页筛选 / 排序胶囊按钮；[action] 用于「清空」这类操作入口，弱化为无边框浅底文字按钮。
 class _FilterChip extends StatelessWidget {
   const _FilterChip({
     required this.label,
@@ -1633,38 +1541,32 @@ class _FilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = active
-        ? AppColors.snow
-        : (action ? AppColors.forest : AppColors.inkSub);
+    final fg = active || action ? AppColors.forest : AppColors.inkSub;
     return AppPressable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadius.pill),
-      pressedScale: 0.95,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      pressedScale: 0.96,
       semanticLabel: label,
       child: Container(
-        height: 40,
-        padding: EdgeInsets.symmetric(horizontal: action ? 10 : 12),
-        decoration: BoxDecoration(
-          color: active
-              ? AppColors.forest
-              : (action
-                    ? AppColors.forest.withValues(alpha: 0.08)
-                    : AppColors.surface),
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-          border: Border.all(
-            color: active
-                ? AppColors.forest
-                : (action ? Colors.transparent : AppColors.lineSoft),
-            width: 1,
-          ),
-        ),
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 2),
         alignment: Alignment.center,
-        child: Text(
-          label,
-          style: AppText.label.copyWith(
-            color: fg,
-            height: 1.2,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: AppText.label.copyWith(
+                color: fg,
+                fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+                height: 1.2,
+              ),
+            ),
+            if (!action) ...[
+              const SizedBox(width: 1),
+              Icon(AppIcons.expandMore, size: 15, color: fg),
+            ],
+          ],
         ),
       ),
     );

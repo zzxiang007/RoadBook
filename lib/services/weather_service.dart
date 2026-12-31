@@ -28,9 +28,12 @@ class DayWeather {
     if (d == null) return date;
     const names = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
     final today = DateTime.now();
-    if (d.year == today.year && d.month == today.month && d.day == today.day) return '今天';
+    if (d.year == today.year && d.month == today.month && d.day == today.day)
+      return '今天';
     final tomorrow = today.add(const Duration(days: 1));
-    if (d.year == tomorrow.year && d.month == tomorrow.month && d.day == tomorrow.day) {
+    if (d.year == tomorrow.year &&
+        d.month == tomorrow.month &&
+        d.day == tomorrow.day) {
       return '明天';
     }
     return names[d.weekday - 1];
@@ -98,12 +101,12 @@ class HourWeather {
   String get hourLabel => '${time.hour.toString().padLeft(2, '0')}时';
 
   Map<String, dynamic> toJson() => {
-        't': time.millisecondsSinceEpoch,
-        'c': code,
-        'temp': temp,
-        'p': precipProb,
-        'w': wind,
-      };
+    't': time.millisecondsSinceEpoch,
+    'c': code,
+    'temp': temp,
+    'p': precipProb,
+    'w': wind,
+  };
 
   static HourWeather? fromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -214,11 +217,11 @@ class GeoPlace {
   }
 
   Map<String, dynamic> toJson() => {
-        'name': name,
-        'lat': lat,
-        'lng': lng,
-        if (admin1 != null) 'admin1': admin1,
-      };
+    'name': name,
+    'lat': lat,
+    'lng': lng,
+    if (admin1 != null) 'admin1': admin1,
+  };
 
   static GeoPlace? fromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -251,7 +254,8 @@ class WeatherService {
   static final Map<String, ({GeoPlace place, DateTime at})> _memGeo = {};
 
   // 按日期查询的天气缓存：历史日期永久有效（数据不会再变）。
-  static final Map<String, ({DayWeather day, DateTime at, bool permanent})> _memDay = {};
+  static final Map<String, ({DayWeather day, DateTime at, bool permanent})>
+  _memDay = {};
 
   static String _dateKey(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -260,14 +264,14 @@ class WeatherService {
       '$_cachePrefix${lat.toStringAsFixed(2)}_${lng.toStringAsFixed(2)}';
 
   static Map<String, dynamic> _dayToJson(DayWeather d) => {
-        'date': d.date,
-        'code': d.code,
-        'maxTemp': d.maxTemp,
-        'minTemp': d.minTemp,
-        'precipProb': d.precipProb,
-        'windMax': d.windMax,
-        if (d.precipMm != null) 'precipMm': d.precipMm,
-      };
+    'date': d.date,
+    'code': d.code,
+    'maxTemp': d.maxTemp,
+    'minTemp': d.minTemp,
+    'precipProb': d.precipProb,
+    'windMax': d.windMax,
+    if (d.precipMm != null) 'precipMm': d.precipMm,
+  };
 
   static DayWeather? _dayFromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -303,7 +307,9 @@ class WeatherService {
       return WeatherSnapshot(
         days: days,
         hours: hours,
-        at: DateTime.fromMillisecondsSinceEpoch((raw['at'] as num?)?.toInt() ?? 0),
+        at: DateTime.fromMillisecondsSinceEpoch(
+          (raw['at'] as num?)?.toInt() ?? 0,
+        ),
       );
     } catch (_) {
       return null;
@@ -311,10 +317,10 @@ class WeatherService {
   }
 
   static Map<String, dynamic> _snapshotToJson(WeatherSnapshot s) => {
-        'at': s.at.millisecondsSinceEpoch,
-        'days': [for (final d in s.days) _dayToJson(d)],
-        'hours': [for (final h in s.hours) h.toJson()],
-      };
+    'at': s.at.millisecondsSinceEpoch,
+    'days': [for (final d in s.days) _dayToJson(d)],
+    'hours': [for (final h in s.hours) h.toJson()],
+  };
 
   Future<WeatherSnapshot?> _readCache(double lat, double lng) async {
     final key = _keyFor(lat, lng);
@@ -335,8 +341,43 @@ class WeatherService {
   /// 读取已缓存天气（不论新旧、不联网）：离线时先出内容。
   Future<WeatherSnapshot?> peek(double lat, double lng) => _readCache(lat, lng);
 
+  /// 天气与地点缓存占用的字符数据量（设置页缓存盘点用）。
+  static Future<int> cacheBytes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      var bytes = 0;
+      for (final k in prefs.getKeys()) {
+        if (!k.startsWith(_cachePrefix) && !k.startsWith(_geoPrefix)) continue;
+        final v = prefs.get(k);
+        if (v is String) bytes += v.length;
+      }
+      return bytes;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// 清空天气与地点缓存（内存与持久化）。
+  static Future<void> clearCache() async {
+    _mem.clear();
+    _memGeo.clear();
+    _memDay.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final k in prefs.getKeys().toList()) {
+        if (k.startsWith(_cachePrefix) || k.startsWith(_geoPrefix)) {
+          await prefs.remove(k);
+        }
+      }
+    } catch (_) {}
+  }
+
   /// 拉取/刷新天气：6 小时内缓存直接返回；过期则联网刷新，失败用旧缓存兜底。
-  Future<WeatherSnapshot?> refresh(double lat, double lng, {bool force = false}) async {
+  Future<WeatherSnapshot?> refresh(
+    double lat,
+    double lng, {
+    bool force = false,
+  }) async {
     final key = _keyFor(lat, lng);
     final cached = await _readCache(lat, lng);
     if (!force &&
@@ -366,26 +407,32 @@ class WeatherService {
         final codes = (daily['weather_code'] as List?) ?? const [];
         final tmax = (daily['temperature_2m_max'] as List?) ?? const [];
         final tmin = (daily['temperature_2m_min'] as List?) ?? const [];
-        final pops = (daily['precipitation_probability_max'] as List?) ?? const [];
+        final pops =
+            (daily['precipitation_probability_max'] as List?) ?? const [];
         final winds = (daily['wind_speed_10m_max'] as List?) ?? const [];
 
         final days = <DayWeather>[];
         for (var i = 0; i < times.length; i++) {
-          days.add(DayWeather(
-            date: times[i].toString(),
-            code: i < codes.length ? (codes[i] as num).toInt() : 0,
-            maxTemp: i < tmax.length ? (tmax[i] as num).toDouble() : 0,
-            minTemp: i < tmin.length ? (tmin[i] as num).toDouble() : 0,
-            precipProb: i < pops.length ? ((pops[i] as num?) ?? 0).toInt() : 0,
-            windMax: i < winds.length ? (winds[i] as num).toDouble() : 0,
-          ));
+          days.add(
+            DayWeather(
+              date: times[i].toString(),
+              code: i < codes.length ? (codes[i] as num).toInt() : 0,
+              maxTemp: i < tmax.length ? (tmax[i] as num).toDouble() : 0,
+              minTemp: i < tmin.length ? (tmin[i] as num).toDouble() : 0,
+              precipProb: i < pops.length
+                  ? ((pops[i] as num?) ?? 0).toInt()
+                  : 0,
+              windMax: i < winds.length ? (winds[i] as num).toDouble() : 0,
+            ),
+          );
         }
 
         final hourly = (body['hourly'] as Map?) ?? const {};
         final hTimes = (hourly['time'] as List?) ?? const [];
         final hCodes = (hourly['weather_code'] as List?) ?? const [];
         final hTemps = (hourly['temperature_2m'] as List?) ?? const [];
-        final hPops = (hourly['precipitation_probability'] as List?) ?? const [];
+        final hPops =
+            (hourly['precipitation_probability'] as List?) ?? const [];
         final hWinds = (hourly['wind_speed_10m'] as List?) ?? const [];
         final now = DateTime.now();
         final keepFrom = now.subtract(const Duration(hours: 1));
@@ -394,17 +441,29 @@ class WeatherService {
         for (var i = 0; i < hTimes.length; i++) {
           final t = DateTime.tryParse(hTimes[i].toString());
           if (t == null || t.isBefore(keepFrom) || t.isAfter(keepTo)) continue;
-          hours.add(HourWeather(
-            time: t,
-            code: i < hCodes.length ? ((hCodes[i] as num?) ?? 0).toInt() : 0,
-            temp: i < hTemps.length ? ((hTemps[i] as num?) ?? 0).toDouble() : 0,
-            precipProb: i < hPops.length ? ((hPops[i] as num?) ?? 0).toInt() : 0,
-            wind: i < hWinds.length ? ((hWinds[i] as num?) ?? 0).toDouble() : 0,
-          ));
+          hours.add(
+            HourWeather(
+              time: t,
+              code: i < hCodes.length ? ((hCodes[i] as num?) ?? 0).toInt() : 0,
+              temp: i < hTemps.length
+                  ? ((hTemps[i] as num?) ?? 0).toDouble()
+                  : 0,
+              precipProb: i < hPops.length
+                  ? ((hPops[i] as num?) ?? 0).toInt()
+                  : 0,
+              wind: i < hWinds.length
+                  ? ((hWinds[i] as num?) ?? 0).toDouble()
+                  : 0,
+            ),
+          );
         }
 
         if (days.isNotEmpty || hours.isNotEmpty) {
-          final snap = WeatherSnapshot(days: days, hours: hours, at: DateTime.now());
+          final snap = WeatherSnapshot(
+            days: days,
+            hours: hours,
+            at: DateTime.now(),
+          );
           _mem[key] = snap;
           try {
             final prefs = await SharedPreferences.getInstance();
@@ -452,7 +511,8 @@ class WeatherService {
       });
       final resp = await http.get(uri).timeout(const Duration(seconds: 5));
       if (resp.statusCode == 200) {
-        final body = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+        final body =
+            jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
         final results = (body['results'] as List?) ?? const [];
         if (results.isNotEmpty && results.first is Map) {
           final r = results.first as Map;
@@ -468,7 +528,10 @@ class WeatherService {
             final prefs = await SharedPreferences.getInstance();
             await prefs.setString(
               key,
-              jsonEncode({'at': now.millisecondsSinceEpoch, 'place': place.toJson()}),
+              jsonEncode({
+                'at': now.millisecondsSinceEpoch,
+                'place': place.toJson(),
+              }),
             );
           } catch (_) {}
           return place;
@@ -484,13 +547,18 @@ class WeatherService {
   /// 取指定日期（轨迹记录日）在起点位置的**实际天气**（历史归档实况）。
   /// 只展示那一天已经发生的真实天气，不做预报；结果永久缓存（历史数据不会再变）。
   /// 日期不是过去（今天/未来）或联网失败时返回 null，页面隐藏天气块，不显示假数据。
-  Future<DayWeather?> dayWeather(double lat, double lng, DateTime target) async {
+  Future<DayWeather?> dayWeather(
+    double lat,
+    double lng,
+    DateTime target,
+  ) async {
     final day = DateTime(target.year, target.month, target.day);
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     if (!day.isBefore(today)) return null;
     final dateStr = _dateKey(day);
-    final key = 'rb.wxday.${lat.toStringAsFixed(2)}_${lng.toStringAsFixed(2)}_$dateStr';
+    final key =
+        'rb.wxday.${lat.toStringAsFixed(2)}_${lng.toStringAsFixed(2)}_$dateStr';
 
     final mem = _memDay[key];
     if (mem != null) return mem.day;
@@ -519,7 +587,8 @@ class WeatherService {
     final uri = Uri.https('archive-api.open-meteo.com', '/v1/archive', {
       'latitude': lat.toStringAsFixed(4),
       'longitude': lng.toStringAsFixed(4),
-      'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max',
+      'daily':
+          'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max',
       'timezone': 'Asia/Shanghai',
       'start_date': dateStr,
       'end_date': dateStr,
