@@ -152,7 +152,11 @@ class _DetailActionRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 6),
-            const Icon(AppIcons.chevronRight, size: 18, color: AppColors.moss),
+            const Icon(
+              AppIcons.chevronRight,
+              size: 18,
+              color: AppColors.inkTertiary,
+            ),
           ],
         ),
       ),
@@ -422,11 +426,16 @@ class _GalleryPageState extends State<_GalleryPage> {
   }
 }
 
-class _WeatherCard extends StatelessWidget {
-  const _WeatherCard({required this.days, this.fetchedAt});
+class _DepartureWeatherBlock extends StatelessWidget {
+  const _DepartureWeatherBlock({
+    required this.days,
+    this.fetchedAt,
+    this.showLabel = true,
+  });
 
   final List<DayWeather> days;
   final DateTime? fetchedAt;
+  final bool showLabel;
 
   String _updatedLabel() {
     final at = fetchedAt;
@@ -444,6 +453,7 @@ class _WeatherCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final show = days.take(7).toList();
+    if (show.isEmpty) return const SizedBox.shrink();
     DayWeather? windy;
     for (final d in show) {
       if (d.windMax >= 8) {
@@ -452,62 +462,55 @@ class _WeatherCard extends StatelessWidget {
       }
     }
     final updated = _updatedLabel();
-    return SectionCard(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Row(
-              children: [
-                Text('起点天气', style: AppText.headline),
-                const Spacer(),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showLabel || updated.isNotEmpty) ...[
+          Row(
+            children: [
+              if (showLabel) ...[
                 Text(
-                  updated,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  '起点天气',
                   style: AppText.bodySmall.copyWith(
-                    color: AppColors.inkTertiary,
+                    color: AppColors.inkSub,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var i = 0; i < show.length; i++) ...[
-                if (i > 0)
-                  Container(
-                    width: 0.5,
-                    height: 100,
-                    color: AppColors.line.withValues(alpha: 0.6),
-                  ),
-                Expanded(child: _WeatherDay(d: show[i])),
-              ],
+                const Spacer(),
+              ] else
+                const Spacer(),
+              Text(
+                updated,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
+              ),
             ],
           ),
-          if (windy != null) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Icon(AppIcons.wind, size: 15, color: AppColors.inkSub),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    '${windy.weekday} 风力较大 · ${windy.windMax.round()} m/s',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
-                  ),
-                ),
-              ],
-            ),
-          ],
+          const SizedBox(height: 8),
         ],
-      ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final d in show) Expanded(child: _WeatherDay(d: d))],
+        ),
+        if (windy != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Icon(AppIcons.wind, size: 15, color: AppColors.inkSub),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  '${windy.weekday} 风力较大 · ${windy.windMax.round()} m/s',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }
@@ -1343,16 +1346,22 @@ class _MarkerPhoto extends StatelessWidget {
   }
 }
 
-class _SunsetPlanCard extends StatefulWidget {
-  const _SunsetPlanCard({required this.points});
+class _DeparturePlanCard extends StatefulWidget {
+  const _DeparturePlanCard({
+    required this.points,
+    required this.days,
+    this.fetchedAt,
+  });
 
   final List<TrackPoint> points;
+  final List<DayWeather> days;
+  final DateTime? fetchedAt;
 
   @override
-  State<_SunsetPlanCard> createState() => _SunsetPlanCardState();
+  State<_DeparturePlanCard> createState() => _DeparturePlanCardState();
 }
 
-class _SunsetPlanCardState extends State<_SunsetPlanCard> {
+class _DeparturePlanCardState extends State<_DeparturePlanCard> {
   static const int _safetyMarginMinutes = 30;
 
   late DateTime _selectedDate;
@@ -1428,15 +1437,9 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    _ensureComputed(today);
+  Widget? _buildPlanRow(DateTime now, DateTime today) {
     final milestones = _milestones ?? const <HikeMilestone>[];
-    if (widget.points.length < 2 || milestones.isEmpty) {
-      return const SizedBox.shrink();
-    }
+    if (widget.points.length < 2 || milestones.isEmpty) return null;
     final departure = _selectedDate.add(Duration(minutes: _departMinutes));
     final total = milestones.last;
     final arrival = departure.add(Duration(minutes: total.elapsedMinutes));
@@ -1459,7 +1462,51 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
         : _hm(latest!);
     final latestWarn = latestPast || noWindow;
     final latestLabel = latestPast ? '最晚已过' : '最晚出发';
+    return Row(
+      children: [
+        Expanded(
+          child: _PlanTimeCell(
+            label: tomorrow ? '明天出发' : '出发',
+            value: _hm(departure),
+            color: AppColors.forest,
+            trailing: const Icon(
+              AppIcons.expandMore,
+              size: 16,
+              color: AppColors.forest,
+            ),
+            onTap: _pickTime,
+            semanticLabel: '选择出发时刻，当前 ${_hm(departure)}',
+          ),
+        ),
+        Expanded(
+          child: _PlanTimeCell(
+            label: '到达',
+            value: _hm(arrival),
+            color: unsafe ? AppColors.offRoute : AppColors.ink,
+          ),
+        ),
+        Expanded(
+          child: _PlanTimeCell(
+            label: latestLabel,
+            value: latestValue,
+            color: latestWarn
+                ? AppColors.offRoute
+                : (sunset == null ? AppColors.inkTertiary : AppColors.ink),
+          ),
+        ),
+      ],
+    );
+  }
 
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    _ensureComputed(today);
+    final planRow = _buildPlanRow(now, today);
+    final hasWeather = widget.days.isNotEmpty;
+    if (planRow == null && !hasWeather) return const SizedBox.shrink();
+    final sunset = planRow == null ? null : _sun?.sunset;
     return GlassCard(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
@@ -1467,58 +1514,41 @@ class _SunsetPlanCardState extends State<_SunsetPlanCard> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  '日落倒推',
+                  planRow == null ? '起点天气' : '出发计划',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.headline,
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                sunset == null ? '暂无日落' : '日落 ${_hm(sunset)}',
-                style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _PlanTimeCell(
-                  label: tomorrow ? '明天出发' : '出发',
-                  value: _hm(departure),
-                  color: AppColors.forest,
-                  trailing: const Icon(
-                    AppIcons.expandMore,
-                    size: 16,
-                    color: AppColors.forest,
+              if (planRow != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  sunset == null ? '暂无日落' : '日落 ${_hm(sunset)}',
+                  style: AppText.bodySmall.copyWith(
+                    color: AppColors.inkTertiary,
                   ),
-                  onTap: _pickTime,
-                  semanticLabel: '选择出发时刻，当前 ${_hm(departure)}',
                 ),
-              ),
-              Expanded(
-                child: _PlanTimeCell(
-                  label: '到达',
-                  value: _hm(arrival),
-                  color: unsafe ? AppColors.offRoute : AppColors.ink,
-                ),
-              ),
-              Expanded(
-                child: _PlanTimeCell(
-                  label: latestLabel,
-                  value: latestValue,
-                  color: latestWarn
-                      ? AppColors.offRoute
-                      : (sunset == null
-                            ? AppColors.inkTertiary
-                            : AppColors.ink),
-                ),
-              ),
+              ],
             ],
           ),
+          if (planRow != null) ...[const SizedBox(height: 14), planRow],
+          if (hasWeather) ...[
+            SizedBox(height: planRow == null ? 10 : 14),
+            if (planRow != null) ...[
+              Container(
+                height: 0.5,
+                color: AppColors.forest.withValues(alpha: 0.10),
+              ),
+              const SizedBox(height: 12),
+            ],
+            _DepartureWeatherBlock(
+              days: widget.days,
+              fetchedAt: widget.fetchedAt,
+              showLabel: planRow != null,
+            ),
+          ],
         ],
       ),
     );

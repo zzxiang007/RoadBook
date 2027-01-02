@@ -79,9 +79,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
     }
     if (picked.length != 2) return;
     Navigator.of(context).push(
-      CupertinoPageRoute<void>(
-        builder: (_) => TrackComparePage(items: picked),
-      ),
+      CupertinoPageRoute<void>(builder: (_) => TrackComparePage(items: picked)),
     );
   }
 
@@ -156,7 +154,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
         parent: AlwaysScrollableScrollPhysics(),
       ),
       itemCount: items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, i) {
         final item = items[i];
         final picked = _picked.contains(item.href);
@@ -211,7 +209,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
             padding: const EdgeInsets.only(right: 20),
             decoration: BoxDecoration(
               color: AppColors.danger,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(AppRadius.card),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,

@@ -1990,7 +1990,7 @@ class _FullMapPageState extends State<_FullMapPage>
                                 horizontal: 14,
                                 vertical: 10,
                               ),
-                              blur: 12,
+                              blur: 0,
                               child: Row(
                                 children: [
                                   Expanded(
@@ -2000,6 +2000,7 @@ class _FullMapPageState extends State<_FullMapPage>
                                       overflow: TextOverflow.ellipsis,
                                       style: AppText.nav.copyWith(
                                         color: AppColors.ink,
+                                        fontWeight: FontWeight.w700,
                                         letterSpacing: -0.1,
                                       ),
                                     ),
@@ -2079,7 +2080,7 @@ class _FullMapPageState extends State<_FullMapPage>
                                 inTrack: _inTrack,
                                 onRejoin: _rejoinTrack,
                                 onRetry: () => unawaited(_refreshLocation()),
-                                blur: _gestureMoving.value ? 0 : 12,
+                                blur: 0,
                                 turnHints: _turnHints,
                               ),
                             ],
@@ -2122,7 +2123,7 @@ class _FullMapPageState extends State<_FullMapPage>
                                       advice: _weather?.advice(hours: 6) ?? '',
                                       onTogglePlay: _toggleRadarPlay,
                                       onSlide: _onRadarSlide,
-                                      blur: moving ? 0 : 10,
+                                      blur: 0,
                                     );
                                   },
                                 ),
@@ -2149,7 +2150,7 @@ class _FullMapPageState extends State<_FullMapPage>
                                       userDist: userDist,
                                       selDist: _profileSelDist,
                                       onSelect: _setProfileSel,
-                                      blur: moving ? 0 : 10,
+                                      blur: 0,
                                     );
                                   },
                                 ),
@@ -2173,7 +2174,7 @@ class _FullMapPageState extends State<_FullMapPage>
                               valueListenable: _live,
                               builder: (_, fix, _) => GlassSurface(
                                 borderRadius: BorderRadius.circular(22),
-                                blur: moving ? 0 : 10,
+                                blur: 0,
                                 padding: EdgeInsets.zero,
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,

@@ -83,7 +83,9 @@ class _TrackDirectionPainter extends CustomPainter {
     final mpp = metersPerPixel(camera.center.latitude, camera.zoom);
     if (!mpp.isFinite || mpp <= 0) return;
     final spacingM = _spacingPx * mpp;
-    final start = fromDist == null ? spacingM * 0.5 : fromDist! + spacingM * 0.35;
+    final start = fromDist == null
+        ? spacingM * 0.5
+        : fromDist! + spacingM * 0.35;
     if (start >= total) return;
     final delta = math.min(18.0, spacingM * 0.25);
     final bounds = camera.visibleBounds;
@@ -114,14 +116,16 @@ class _TrackDirectionPainter extends CustomPainter {
         final c = camera.latLngToScreenOffset(LatLng(lat, lng));
         final a = camera.latLngToScreenOffset(LatLng(p0.lat, p0.lng));
         final b = camera.latLngToScreenOffset(LatLng(p1.lat, p1.lng));
-        final onScreen = c.dx >= 10 &&
+        final onScreen =
+            c.dx >= 10 &&
             c.dx <= size.width - 10 &&
             c.dy >= topInset &&
             c.dy <= size.height - bottomInset;
         final dx = b.dx - a.dx;
         final dy = b.dy - a.dy;
         final hitMarker = avoid.any(
-          (o) => (o.dx - c.dx) * (o.dx - c.dx) + (o.dy - c.dy) * (o.dy - c.dy) <
+          (o) =>
+              (o.dx - c.dx) * (o.dx - c.dx) + (o.dy - c.dy) * (o.dy - c.dy) <
               20 * 20,
         );
         if (onScreen && !hitMarker && (dx.abs() + dy.abs()) > 0.01) {
@@ -166,7 +170,7 @@ class _BacktrackBanner extends StatelessWidget {
     return GlassSurface(
       borderRadius: BorderRadius.circular(18),
       padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
-      blur: 10,
+      blur: 0,
       child: Row(
         children: [
           const Icon(AppIcons.undo, size: 15, color: _kPickTextColor),
@@ -236,7 +240,11 @@ class _ContourLabelPlacement {
 final Map<String, TextPainter> _contourLabelTextCache = {};
 
 /// 缓存的数字 TextPainter（同一数字反复绘制，不重复排版；描边版用于普通等高线）。
-TextPainter _contourLabelPainter(String text, {required bool isIndex, bool stroke = false}) {
+TextPainter _contourLabelPainter(
+  String text, {
+  required bool isIndex,
+  bool stroke = false,
+}) {
   final key = '$text|${isIndex ? 'i' : 'n'}|${stroke ? 's' : 'f'}';
   final cached = _contourLabelTextCache[key];
   if (cached != null) return cached;
@@ -247,8 +255,10 @@ TextPainter _contourLabelPainter(String text, {required bool isIndex, bool strok
     ..color = AppColors.snow.withValues(alpha: 0.92);
   final style = stroke
       ? AppText.captionStrong.copyWith(height: 1.05, foreground: strokePaint)
-      : (isIndex ? AppText.captionStrong : AppText.caption)
-          .copyWith(height: 1.05, color: AppColors.contourInk);
+      : (isIndex ? AppText.captionStrong : AppText.caption).copyWith(
+          height: 1.05,
+          color: AppColors.contourInk,
+        );
   final tp = TextPainter(
     text: TextSpan(text: text, style: style),
     textDirection: TextDirection.ltr,
@@ -282,7 +292,9 @@ class _ContourLabelLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final camera = MapCamera.of(context);
     final size = camera.nonRotatedSize;
-    final avoidOffsets = [for (final p in avoid) camera.latLngToScreenOffset(p)];
+    final avoidOffsets = [
+      for (final p in avoid) camera.latLngToScreenOffset(p),
+    ];
     final boxes = <Rect>[];
     final placements = <_ContourLabelPlacement>[];
     for (final l in labels) {
@@ -314,13 +326,15 @@ class _ContourLabelLayer extends StatelessWidget {
       );
       if (boxes.any((b) => b.overlaps(box))) continue;
       boxes.add(box);
-      placements.add(_ContourLabelPlacement(
-        center: c,
-        angle: l.angle,
-        isIndex: l.isIndex,
-        text: l.text,
-        painter: tp,
-      ));
+      placements.add(
+        _ContourLabelPlacement(
+          center: c,
+          angle: l.angle,
+          isIndex: l.isIndex,
+          text: l.text,
+          painter: tp,
+        ),
+      );
     }
     return Positioned.fill(
       child: IgnorePointer(
@@ -341,7 +355,11 @@ class _ContourLabelPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     for (final p in placements) {
       final tp = p.painter;
-      final outline = _contourLabelPainter(p.text, isIndex: p.isIndex, stroke: true);
+      final outline = _contourLabelPainter(
+        p.text,
+        isIndex: p.isIndex,
+        stroke: true,
+      );
       canvas.save();
       canvas.translate(p.center.dx, p.center.dy);
       if (p.angle != 0) canvas.rotate(p.angle);
@@ -393,7 +411,9 @@ class _LiveLocationBadge extends StatelessWidget {
             width: 30,
             height: 30,
             decoration: BoxDecoration(
-              color: stale ? Colors.white.withValues(alpha: 0.82) : Colors.white,
+              color: stale
+                  ? Colors.white.withValues(alpha: 0.82)
+                  : Colors.white,
               shape: BoxShape.circle,
               boxShadow: AppShadows.pill,
             ),
@@ -475,8 +495,20 @@ class _TrackPointerPainter extends CustomPainter {
     final tipY = size.height - 1.5;
     final path = ui.Path()
       ..moveTo(cx, tipY)
-      ..cubicTo(cx - r * 0.50, tipY - 7.2, cx - r, headY + r * 0.78, cx - r, headY)
-      ..arcTo(Rect.fromCircle(center: Offset(cx, headY), radius: r), math.pi, math.pi, false)
+      ..cubicTo(
+        cx - r * 0.50,
+        tipY - 7.2,
+        cx - r,
+        headY + r * 0.78,
+        cx - r,
+        headY,
+      )
+      ..arcTo(
+        Rect.fromCircle(center: Offset(cx, headY), radius: r),
+        math.pi,
+        math.pi,
+        false,
+      )
       ..cubicTo(cx + r, headY + r * 0.78, cx + r * 0.50, tipY - 7.2, cx, tipY)
       ..close();
     canvas.drawShadow(path, AppShadows.canvasCasing, 2.0, false);
@@ -489,7 +521,11 @@ class _TrackPointerPainter extends CustomPainter {
         ..strokeWidth = 2.2
         ..strokeJoin = StrokeJoin.round,
     );
-    canvas.drawCircle(Offset(cx, headY), r * 0.33, Paint()..color = Colors.white);
+    canvas.drawCircle(
+      Offset(cx, headY),
+      r * 0.33,
+      Paint()..color = Colors.white,
+    );
   }
 
   @override

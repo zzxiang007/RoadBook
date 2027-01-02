@@ -22,7 +22,7 @@ import '../widgets/ui_kit.dart';
 /// 收藏里两条轨迹的并列对比：地图叠线 + 海拔剖面同框 + 关键数据对照。
 class TrackComparePage extends StatefulWidget {
   const TrackComparePage({super.key, required this.items})
-      : assert(items.length == 2);
+    : assert(items.length == 2);
 
   final List<TrackSummary> items;
 
@@ -88,10 +88,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.paper,
-      appBar: AppBar(
-        leading: const IosBackButton(),
-        title: const Text('路线对比'),
-      ),
+      appBar: AppBar(leading: const IosBackButton(), title: const Text('路线对比')),
       body: _buildBody(),
     );
   }
@@ -106,9 +103,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
       return IosStateView(
         icon: AppIcons.error,
         title: _error ?? '轨迹加载失败',
-        actions: [
-          AppStateButton(label: '重试', primary: true, onPressed: _load),
-        ],
+        actions: [AppStateButton(label: '重试', primary: true, onPressed: _load)],
       );
     }
     final nameA = _shortName(widget.items[0].displayTitle, fallback: a.title);
@@ -126,12 +121,9 @@ class _TrackComparePageState extends State<TrackComparePage> {
     );
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        16,
-        8,
-        16,
-        28,
-      ) + EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+      padding:
+          const EdgeInsets.fromLTRB(16, 8, 16, 28) +
+          EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
       physics: const BouncingScrollPhysics(
         parent: AlwaysScrollableScrollPhysics(),
       ),
@@ -174,12 +166,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
 
   // ---------------------------------------------------------------- 地图叠加
 
-  Widget _mapCard(
-    TrackDetail a,
-    TrackDetail b,
-    String nameA,
-    String nameB,
-  ) {
+  Widget _mapCard(TrackDetail a, TrackDetail b, String nameA, String nameB) {
     if (compareNeedsSplitMap(a, b)) {
       return _splitMapCard(a, b, nameA, nameB);
     }
@@ -195,7 +182,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
     return SectionCard(
       padding: const EdgeInsets.all(6),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadius.card - 6),
         child: SizedBox(
           height: 250,
           child: Stack(
@@ -221,7 +208,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
                       if (latLngsA.length >= 2)
                         Polyline(
                           points: latLngsA,
-                          strokeWidth: 3.4,
+                          strokeWidth: 2.6,
                           color: AppColors.forest,
                           strokeCap: StrokeCap.round,
                           strokeJoin: StrokeJoin.round,
@@ -229,7 +216,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
                       if (latLngsB.length >= 2)
                         Polyline(
                           points: latLngsB,
-                          strokeWidth: 3.4,
+                          strokeWidth: 2.6,
                           color: AppColors.gradeAdvanced,
                           strokeCap: StrokeCap.round,
                           strokeJoin: StrokeJoin.round,
@@ -287,9 +274,7 @@ class _TrackComparePageState extends State<TrackComparePage> {
               const Spacer(),
               Text(
                 '相距较远，分开显示',
-                style: AppText.bodySmall.copyWith(
-                  color: AppColors.inkTertiary,
-                ),
+                style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
               ),
             ],
           ),
@@ -440,13 +425,9 @@ class _TrackComparePageState extends State<TrackComparePage> {
           Row(
             children: [
               const SizedBox(width: 62),
-              Expanded(
-                child: _colTitle(AppColors.forest, 'A  $nameA'),
-              ),
+              Expanded(child: _colTitle(AppColors.forest, 'A  $nameA')),
               const SizedBox(width: 8),
-              Expanded(
-                child: _colTitle(AppColors.gradeAdvanced, 'B  $nameB'),
-              ),
+              Expanded(child: _colTitle(AppColors.gradeAdvanced, 'B  $nameB')),
             ],
           ),
           const SizedBox(height: 8),
@@ -530,26 +511,14 @@ class _TrackComparePageState extends State<TrackComparePage> {
     return out;
   }
 
-  Widget _profileCard(
-    List<_ProfileSample> a,
-    List<_ProfileSample> b,
-  ) {
+  Widget _profileCard(List<_ProfileSample> a, List<_ProfileSample> b) {
     final hasData = a.length >= 2 && b.length >= 2;
     return SectionCard(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Text('海拔剖面对比', style: AppText.headline),
-              const Spacer(),
-              Text(
-                '横轴为各自全程，纵轴共用海拔',
-                style: AppText.bodySmall.copyWith(color: AppColors.inkTertiary),
-              ),
-            ],
-          ),
+          Row(children: [Text('海拔剖面对比', style: AppText.headline)]),
           const SizedBox(height: 10),
           if (!hasData)
             Padding(
@@ -655,8 +624,7 @@ class _CompareProfilePainter extends CustomPainter {
     final range = math.max(maxEle - minEle, 1.0);
 
     double xOf(double d) => _left + (d / maxDist).clamp(0.0, 1.0) * w;
-    double yOf(double e) =>
-        _top + h - (e - minEle) / range * h * 0.92 - 2;
+    double yOf(double e) => _top + h - (e - minEle) / range * h * 0.92 - 2;
 
     final gridPaint = Paint()
       ..color = AppColors.line.withValues(alpha: 0.62)
@@ -667,7 +635,12 @@ class _CompareProfilePainter extends CustomPainter {
     for (var i = 0; i <= 2; i++) {
       final y = _top + h / 2 * i;
       if (i > 0) {
-        _dashed(canvas, Offset(_left, y), Offset(size.width - _right, y), gridPaint);
+        _dashed(
+          canvas,
+          Offset(_left, y),
+          Offset(size.width - _right, y),
+          gridPaint,
+        );
       }
       final ele = maxEle - range * i / 2;
       final tp = _tp('${ele.round()} m', AppText.metricLabel);

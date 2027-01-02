@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
-import 'alpine_decor.dart';
 import 'outdoor_icons.dart';
 import 'outdoor_states.dart';
 
@@ -369,10 +368,9 @@ class IosStateView extends StatelessWidget {
               Container(
                 width: 52,
                 height: 52,
-                decoration: BoxDecoration(
+                decoration: const BoxDecoration(
                   color: AppColors.surfaceAlt,
                   shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.lineSoft, width: 0.8),
                 ),
                 child: Icon(icon, size: 25, color: iconColor),
               ),
@@ -418,7 +416,15 @@ class IosStateView extends StatelessWidget {
             if (loading)
               const AlpineLoader(size: 64)
             else if (icon != null)
-              AlpineEmblem(icon: icon, iconColor: iconColor),
+              Container(
+                width: 64,
+                height: 64,
+                decoration: const BoxDecoration(
+                  color: AppColors.surfaceAlt,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: 30, color: iconColor),
+              ),
             const SizedBox(height: 18),
             Text(
               title,

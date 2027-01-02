@@ -118,7 +118,7 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
     return AppPressable(
       onTap: onTap,
       pressedScale: 0.99,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(AppRadius.control),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 9),
         child: Row(
@@ -162,7 +162,6 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
           decoration: BoxDecoration(
             color: AppColors.surface,
             borderRadius: BorderRadius.circular(AppRadius.card),
-            border: Border.all(color: AppColors.lineSoft, width: 1),
             boxShadow: AppShadows.floating,
           ),
           child: SingleChildScrollView(
@@ -321,7 +320,7 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                   trailing: const Icon(
                     AppIcons.chevronRight,
                     size: 18,
-                    color: AppColors.moss,
+                    color: AppColors.inkTertiary,
                   ),
                   onTap: () {
                     Navigator.of(context).pop();
@@ -334,7 +333,7 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                   trailing: const Icon(
                     AppIcons.chevronRight,
                     size: 18,
-                    color: AppColors.moss,
+                    color: AppColors.inkTertiary,
                   ),
                   onTap: () {
                     Navigator.of(context).pop();
@@ -352,23 +351,30 @@ class _MapToolsSheetState extends State<_MapToolsSheet> {
                     widget.onReturnBack();
                   },
                   pressedScale: 0.98,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(AppRadius.control),
                   semanticLabel: '原路返回',
                   child: Container(
-                    height: 48,
+                    height: 46,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: AppColors.forest,
-                      borderRadius: BorderRadius.circular(14),
+                      color: AppColors.forest.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(AppRadius.control),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(AppIcons.undo, size: 18, color: Colors.white),
-                        SizedBox(width: 8),
+                        const Icon(
+                          AppIcons.undo,
+                          size: 18,
+                          color: AppColors.forest,
+                        ),
+                        const SizedBox(width: 8),
                         Text(
                           '原路返回',
-                          style: AppText.label.copyWith(color: Colors.white),
+                          style: AppText.label.copyWith(
+                            color: AppColors.forest,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ],
                     ),
@@ -697,7 +703,10 @@ class _MapInfoPanel extends StatelessWidget {
               detailText,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: AppText.bodySmall.copyWith(color: statusDetailColor),
+              style: AppText.meta.copyWith(
+                color: statusDetailColor,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ],
           if (showDetails) ...[
@@ -751,9 +760,9 @@ class _MapInfoPanel extends StatelessWidget {
                                 : '日落 ${two(sunset.hour)}:${two(sunset.minute)} · 预计到达已过日落',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppText.bodySmall.copyWith(
+                            style: AppText.label.copyWith(
                               color: _offColor,
-                              fontWeight: FontWeight.w500,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
@@ -772,7 +781,10 @@ class _MapInfoPanel extends StatelessWidget {
                         const SizedBox(width: 4),
                         Text(
                           '前方 ${_fmtDist(turn.distanceMeters)} 后${turn.left ? '左转' : '右转'}',
-                          style: AppText.label.copyWith(color: AppColors.ink),
+                          style: AppText.label.copyWith(
+                            color: AppColors.ink,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ],
                     ),
@@ -822,7 +834,13 @@ class _StatusChip extends StatelessWidget {
           else
             Icon(icon, size: 13, color: color),
           const SizedBox(width: 4),
-          Text(text, style: AppText.label.copyWith(color: color)),
+          Text(
+            text,
+            style: AppText.label.copyWith(
+              color: color,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         ],
       ),
     );
@@ -846,7 +864,7 @@ class _Metric extends StatelessWidget {
           value,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: AppText.metricMid.copyWith(color: AppColors.ink),
+          style: AppText.metric.copyWith(color: AppColors.ink),
         ),
         const SizedBox(height: 2),
         Text(
@@ -855,6 +873,7 @@ class _Metric extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: AppText.bodySmall.copyWith(
             color: AppColors.inkSub,
+            fontWeight: FontWeight.w500,
             height: 1.3,
           ),
         ),
@@ -870,7 +889,7 @@ class _MetricDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: 0.5,
-      height: 26,
+      height: 30,
       margin: const EdgeInsets.only(right: 10),
       color: AppColors.line,
     );
@@ -1224,8 +1243,9 @@ class _MapElevationPanelState extends State<_MapElevationPanel> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.right,
-              style: AppText.captionStrong.copyWith(
+              style: AppText.bodySmall.copyWith(
                 color: AppColors.inkSub,
+                fontWeight: FontWeight.w500,
                 fontFeatures: [FontFeature.tabularFigures()],
               ),
             ),

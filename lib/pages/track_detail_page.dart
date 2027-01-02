@@ -1566,19 +1566,13 @@ class _DetailViewState extends State<_DetailView> with WidgetsBindingObserver {
               delay: const Duration(milliseconds: 125),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _SunsetPlanCard(points: flat),
-              ),
-            ),
-            if (_weather.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              FadeSlideIn(
-                delay: const Duration(milliseconds: 185),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _WeatherCard(days: _weather, fetchedAt: _weatherAt),
+                child: _DeparturePlanCard(
+                  points: flat,
+                  days: _weather,
+                  fetchedAt: _weatherAt,
                 ),
               ),
-            ],
+            ),
             if (meta != null) ...[
               const SizedBox(height: 24),
               FadeSlideIn(

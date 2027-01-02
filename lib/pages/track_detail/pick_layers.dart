@@ -127,20 +127,6 @@ class _PickPointSheetState extends State<_PickPointSheet> {
           const SizedBox(height: 14),
           Row(
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: AppColors.forest.withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  AppIcons.location,
-                  size: 18,
-                  color: AppColors.forest,
-                ),
-              ),
-              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   '地图取点',
@@ -312,21 +298,20 @@ class _PickSheetButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = primary ? Colors.white : AppColors.ink;
+    final fg = primary ? AppColors.forest : AppColors.ink;
     return AppPressable(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.control),
       pressedScale: 0.97,
       semanticLabel: label,
       child: Container(
-        height: 48,
+        height: 46,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: primary ? AppColors.forest : AppColors.surfaceAlt,
+          color: primary
+              ? AppColors.forest.withValues(alpha: 0.10)
+              : AppColors.surfaceAlt,
           borderRadius: BorderRadius.circular(AppRadius.control),
-          border: Border.all(
-            color: primary ? AppColors.forest : AppColors.lineSoft,
-          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -371,7 +356,7 @@ class _MeasureBar extends StatelessWidget {
     return GlassSurface(
       borderRadius: BorderRadius.circular(18),
       padding: const EdgeInsets.fromLTRB(12, 5, 5, 5),
-      blur: 12,
+      blur: 0,
       child: Row(
         children: [
           const Icon(AppIcons.ruler, size: 17, color: AppColors.forest),
@@ -707,7 +692,7 @@ class _DetailLayerSheetState extends State<_DetailLayerSheet> {
             trailing: const Icon(
               AppIcons.chevronRight,
               size: 18,
-              color: AppColors.moss,
+              color: AppColors.inkTertiary,
             ),
             onTap: () {
               Navigator.of(context).pop();
@@ -720,7 +705,7 @@ class _DetailLayerSheetState extends State<_DetailLayerSheet> {
             trailing: const Icon(
               AppIcons.chevronRight,
               size: 18,
-              color: AppColors.moss,
+              color: AppColors.inkTertiary,
             ),
             onTap: () {
               Navigator.of(context).pop();
@@ -753,7 +738,7 @@ class _MarkerKindFilterSheet extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(AppRadius.card),
           boxShadow: AppShadows.floating,
         ),
         child: Column(

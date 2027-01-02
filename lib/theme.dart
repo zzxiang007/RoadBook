@@ -130,28 +130,6 @@ class AppElevationPaint {
     ..strokeCap = StrokeCap.round;
 }
 
-class AppArt {
-  static const Color mist = Color(0xFFDCEBE1);
-  static const Color mistDeep = Color(0xFFBEDBCE);
-  static const Color ridgeFar = Color(0xFF93BFA8);
-  static const Color ridgeNear = Color(0xFF5F927A);
-  static const Color ridgeShade = Color(0x6B3A9A7F);
-  static const Color ridgeMid = Color(0xD10A5544);
-  static const Color ridgeDark = Color(0xF2062F26);
-  static const Color sunCore = Color(0xFFFFE3BC);
-  static const Color sunGlow = Color(0xFFF59B52);
-  static const Color sunHalo = Color(0xFFFFB877);
-  static const Color dust = Color(0xFFFFD9A8);
-}
-
-class AppGradients {
-  static const LinearGradient forest = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFF093B2E), Color(0xFF0D6350), Color(0xFF168067)],
-  );
-}
-
 class AppShadows {
   static const List<BoxShadow> floating = [
     BoxShadow(color: Color(0x1217352A), blurRadius: 16, offset: Offset(0, 4)),

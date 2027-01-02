@@ -119,7 +119,7 @@ class _CachePageState extends State<CachePage> {
       for (final p in packs) {
         if (OfflineManager.isBusy(p.href)) {
           pending++;
-        } else if (!p.complete) {
+        } else if (!OfflineManager.isComplete(p.href)) {
           incomplete++;
         }
       }

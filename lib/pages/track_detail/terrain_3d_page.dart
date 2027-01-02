@@ -214,24 +214,13 @@ class _Terrain3DPageState extends State<_Terrain3DPage> {
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '拖动旋转 · 双指缩放',
-                                    style: AppText.label.copyWith(
-                                      color: AppColors.ink,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '海拔 ${scene.minEle.round()} ~ ${scene.maxEle.round()} m',
-                                    style: AppText.bodySmall.copyWith(
-                                      color: AppColors.inkSub,
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                '海拔 ${scene.minEle.round()} ~ ${scene.maxEle.round()} m',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppText.label.copyWith(
+                                  color: AppColors.ink,
+                                ),
                               ),
                             ),
                           ],
@@ -433,7 +422,7 @@ class _TerrainPainter extends CustomPainter {
           path,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 3.4
+            ..strokeWidth = 2.8
             ..strokeJoin = StrokeJoin.round
             ..strokeCap = StrokeCap.round
             ..color = AppColors.sunrise,

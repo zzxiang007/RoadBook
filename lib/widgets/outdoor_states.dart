@@ -3,17 +3,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
-import 'alpine_decor.dart';
-import 'outdoor_icons.dart';
 
-/// 山野风加载指示：深林徽章里日出呼吸 + 山脊 + 沿小径向上移动的白点。
-/// 只重绘画布，不重建组件。
+/// 轻量环形加载指示：只画一段旋转弧线，不绘制插画背景。
 class AlpineLoader extends StatefulWidget {
   const AlpineLoader({super.key, this.size = 56, this.onDark = false});
 
   final double size;
 
-  /// 放在深色底（如主按钮）上时去掉徽章底色，只用浅色山脊。
+  /// 深色底上使用白色弧线。
   final bool onDark;
 
   @override
@@ -29,8 +26,7 @@ class _AlpineLoaderState extends State<AlpineLoader>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2000),
-      value: 0.35,
+      duration: const Duration(milliseconds: 900),
       animationBehavior: AnimationBehavior.preserve,
     )..repeat();
   }
@@ -48,15 +44,15 @@ class _AlpineLoaderState extends State<AlpineLoader>
         width: widget.size,
         height: widget.size,
         child: CustomPaint(
-          painter: _AlpineLoaderPainter(_ctrl, onDark: widget.onDark),
+          painter: _LoaderPainter(_ctrl, onDark: widget.onDark),
         ),
       ),
     );
   }
 }
 
-class _AlpineLoaderPainter extends CustomPainter {
-  _AlpineLoaderPainter(this.t, {required this.onDark}) : super(repaint: t);
+class _LoaderPainter extends CustomPainter {
+  _LoaderPainter(this.t, {required this.onDark}) : super(repaint: t);
 
   final Animation<double> t;
   final bool onDark;
@@ -65,133 +61,40 @@ class _AlpineLoaderPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    final time = t.value;
-    final radius = w * 0.30;
-    final rect = Offset.zero & size;
+    final stroke = math.max(1.5, (w < 18 ? w * 0.16 : w * 0.11));
+    final radius = math.max(1.0, math.min(w, h) / 2 - stroke / 2);
+    final center = Offset(w / 2, h / 2);
+    final color = onDark ? AppColors.snow : AppColors.forest;
 
-    if (!onDark) {
-      canvas.save();
-      canvas.clipRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
-      canvas.drawRect(
-        rect,
-        Paint()..color = AppColors.forest,
-      );
-    }
-
-    // 日出：轻微呼吸
-    final pulse = 0.5 + 0.5 * math.sin(time * 2 * math.pi);
-    final sun = Offset(w * 0.74, h * 0.30);
-    final sunR = w * 0.085 * (0.9 + 0.14 * pulse);
     canvas.drawCircle(
-      sun,
-      w * 0.24,
+      center,
+      radius,
       Paint()
-        ..shader = RadialGradient(
-          colors: [
-            AppArt.sunHalo.withValues(alpha: onDark ? 0.20 : 0.30),
-            AppColors.sunrise.withValues(alpha: 0),
-          ],
-        ).createShader(Rect.fromCircle(center: sun, radius: w * 0.24)),
-    );
-    canvas.drawCircle(sun, sunR, Paint()..color = AppArt.sunGlow);
-    if (onDark) {
-      canvas.drawCircle(sun, sunR, Paint()..color = AppArt.sunCore);
-    }
-
-    // 远山：柔和山脊
-    final bob = math.sin(time * 2 * math.pi) * h * 0.018;
-    final far = buildSoftRidgePath(
-      [
-        Offset(0.0, 0.78 + bob / h),
-        Offset(0.20, 0.54 + bob / h),
-        Offset(0.38, 0.68 + bob / h),
-        Offset(0.58, 0.48 + bob / h),
-        Offset(0.78, 0.68 + bob / h),
-        Offset(1.0, 0.58 + bob / h),
-      ],
-      size,
-      roundness: 0.44,
-    )
-      ..lineTo(w, h)
-      ..lineTo(0, h)
-      ..close();
-    canvas.drawPath(
-      far,
-      Paint()
-        ..color = onDark
-            ? Colors.white.withValues(alpha: 0.32)
-            : Colors.white.withValues(alpha: 0.24),
-    );
-
-    // 近山：柔和山脊
-    final near = buildSoftRidgePath(
-      [
-        Offset(0.0, 0.94 - bob * 0.5 / h),
-        Offset(0.24, 0.74 - bob * 0.5 / h),
-        Offset(0.44, 0.88 - bob * 0.5 / h),
-        Offset(0.68, 0.68 - bob * 0.5 / h),
-        Offset(1.0, 0.90 - bob * 0.5 / h),
-      ],
-      size,
-      roundness: 0.44,
-    )
-      ..lineTo(w, h)
-      ..lineTo(0, h)
-      ..close();
-    canvas.drawPath(
-      near,
-      Paint()
-        ..color = onDark
-            ? Colors.white.withValues(alpha: 0.92)
-            : AppColors.forestDeep.withValues(alpha: 0.86),
-    );
-
-    // 白色小径 + 向上攀爬的光点
-    final trail = Path()
-      ..moveTo(w * 0.34, h * 0.98)
-      ..quadraticBezierTo(w * 0.56, h * 0.86, w * 0.48, h * 0.70)
-      ..quadraticBezierTo(w * 0.42, h * 0.58, w * 0.60, h * 0.44);
-    canvas.drawPath(
-      trail,
-      Paint()
-        ..color = AppColors.snow.withValues(alpha: onDark ? 0.85 : 0.72)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(1.2, w * 0.035)
-        ..strokeCap = StrokeCap.round,
+        ..strokeWidth = stroke
+        ..color = color.withValues(alpha: onDark ? 0.24 : 0.14),
     );
-    // 二次贝塞尔上取点：两段拼接，t 从 0 到 1 循环
-    final p = time;
-    double bx(double a, double c, double d, double u) =>
-        (1 - u) * (1 - u) * a + 2 * (1 - u) * u * c + u * u * d;
-    final double x;
-    final double y;
-    if (p < 0.5) {
-      final u = p * 2;
-      x = bx(w * 0.34, w * 0.56, w * 0.48, u);
-      y = bx(h * 0.98, h * 0.86, h * 0.70, u);
-    } else {
-      final u = (p - 0.5) * 2;
-      x = bx(w * 0.48, w * 0.42, w * 0.60, u);
-      y = bx(h * 0.70, h * 0.58, h * 0.44, u);
-    }
-    final fade = math.sin(p * math.pi).clamp(0.0, 1.0);
-    if (fade > 0.02) {
-      canvas.drawCircle(
-        Offset(x, y),
-        math.max(1.4, w * 0.055),
-        Paint()..color = AppColors.snow.withValues(alpha: 0.55 + 0.45 * fade),
-      );
-    }
-
-    if (!onDark) canvas.restore();
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final start = -math.pi / 2 + t.value * math.pi * 2;
+    canvas.drawArc(
+      rect,
+      start,
+      math.pi * 1.15,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round
+        ..color = color,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant _AlpineLoaderPainter oldDelegate) =>
+  bool shouldRepaint(covariant _LoaderPainter oldDelegate) =>
       oldDelegate.onDark != onDark;
 }
 
-/// 首页/列表加载提示：小山野加载徽章 + 一句克制的山野文案。
+/// 列表加载提示：环形指示 + 一句短文案。
 class AlpineLoadingHint extends StatelessWidget {
   const AlpineLoadingHint({super.key, required this.text});
 
@@ -202,14 +105,14 @@ class AlpineLoadingHint extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const AlpineLoader(size: 22),
+        const AlpineLoader(size: 20),
         const SizedBox(width: 8),
         Flexible(
           child: Text(
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AppText.bodySmall.copyWith(color: AppColors.inkSub, letterSpacing: 0.1),
+            style: AppText.bodySmall.copyWith(color: AppColors.inkSub),
           ),
         ),
       ],
@@ -261,7 +164,7 @@ class _TrackListSkeletonState extends State<TrackListSkeleton>
             child: Column(
               children: [
                 for (var i = 0; i < widget.count; i++) ...[
-                  if (i > 0) const SizedBox(height: 10),
+                  if (i > 0) const SizedBox(height: 8),
                   const _SkeletonCard(),
                 ],
               ],
@@ -282,23 +185,16 @@ class _SkeletonCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.card),
-        border: Border.all(color: AppColors.lineSoft, width: 0.5),
       ),
       padding: const EdgeInsets.all(10),
       child: Row(
         children: [
-          // 缩略图占位：暖纸底 + 山野插画
           Container(
             width: 92,
             height: 80,
             decoration: BoxDecoration(
               color: AppColors.surfaceAlt,
               borderRadius: BorderRadius.circular(AppRadius.control),
-            ),
-            child: Icon(
-              AppIcons.landscape,
-              size: 30,
-              color: AppColors.mossSoft.withValues(alpha: 0.9),
             ),
           ),
           const SizedBox(width: 13),
@@ -313,8 +209,8 @@ class _SkeletonCard extends StatelessWidget {
                 const SizedBox(height: 12),
                 const _Bone(width: 86, height: 14),
                 const SizedBox(height: 10),
-                Row(
-                  children: const [
+                const Row(
+                  children: [
                     _Bone(width: 44, height: 10),
                     SizedBox(width: 12),
                     _Bone(width: 44, height: 10),

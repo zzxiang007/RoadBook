@@ -228,17 +228,15 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
 
   void _startLocationWatch() {
     if (_posSub != null) return;
-    _posSub = _location
-        .watch()
-        .listen(
-          (loc) {
-            if (mounted) {
-              _applyMyLocation(wgs84ToGcj02(loc.lat, loc.lng), fromAuto: true);
-            }
-          },
-          onError: (_) {},
-          cancelOnError: false,
-        );
+    _posSub = _location.watch().listen(
+      (loc) {
+        if (mounted) {
+          _applyMyLocation(wgs84ToGcj02(loc.lat, loc.lng), fromAuto: true);
+        }
+      },
+      onError: (_) {},
+      cancelOnError: false,
+    );
   }
 
   /// 弱信号兜底：持续定位迟迟不出点时补一次单点（不弹权限框）。
@@ -1064,7 +1062,9 @@ class _NearbyMapPageState extends State<NearbyMapPage> {
         return;
       }
       final existing = _nearbyItems.map((e) => e.id).toSet();
-      final fresh = outcome.items.where((e) => !existing.contains(e.id)).toList();
+      final fresh = outcome.items
+          .where((e) => !existing.contains(e.id))
+          .toList();
       setState(() {
         _loadingMore = false;
         _loadMoreError = null;
@@ -1763,20 +1763,27 @@ class _LocalMapButton extends StatelessWidget {
     final color = active ? AppColors.forest : AppColors.ink;
     return AppPressable(
       onTap: loading ? null : onTap,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(22),
       semanticLabel: label,
       child: GlassSurface(
         borderRadius: BorderRadius.circular(22),
         padding: const EdgeInsets.all(11),
-        tint: active ? AppColors.forest : AppColors.glassTint,
-        borderColor: active ? AppColors.forestDeep : AppColors.glassBorder,
+        tint: active
+            ? Color.alphaBlend(
+                AppColors.forest.withValues(alpha: 0.10),
+                AppColors.surface,
+              )
+            : AppColors.glassTint,
+        borderColor: active
+            ? AppColors.forest.withValues(alpha: 0.22)
+            : AppColors.glassBorder,
         child: SizedBox(
           width: 22,
           height: 22,
           child: Center(
             child: loading
-                ? AlpineLoader(size: 18, onDark: active)
-                : Icon(icon, size: 22, color: active ? AppColors.snow : color),
+                ? const AlpineLoader(size: 18)
+                : Icon(icon, size: 22, color: color),
           ),
         ),
       ),
@@ -1940,7 +1947,6 @@ class _ListSheet extends StatelessWidget {
                     _LayerChip(
                       icon: AppIcons.explore,
                       label: '附近',
-                      color: AppColors.forest,
                       active: activeTab == _LayerTab.nearby,
                       onTap: () => onSwitchTab(_LayerTab.nearby),
                       onClose: onCloseNearby,
@@ -1951,7 +1957,6 @@ class _ListSheet extends StatelessWidget {
                     _LayerChip(
                       icon: AppIcons.favorite,
                       label: '我的收藏',
-                      color: AppColors.sunrise,
                       active: activeTab == _LayerTab.favorites,
                       onTap: () => onSwitchTab(_LayerTab.favorites),
                     ),
@@ -2041,7 +2046,6 @@ class _LayerChip extends StatelessWidget {
   const _LayerChip({
     required this.icon,
     required this.label,
-    required this.color,
     required this.active,
     required this.onTap,
     this.onClose,
@@ -2049,32 +2053,27 @@ class _LayerChip extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final Color color;
   final bool active;
   final VoidCallback onTap;
   final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
-    // 日出橙直接配白字对比不足，统一压深一档，激活与未激活都能看清
-    final base = color == AppColors.sunrise ? AppColors.sunriseInk : color;
-    final fg = active ? Colors.white : base;
+    final fg = active ? AppColors.forest : AppColors.inkSub;
     return AppPressable(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppRadius.pill),
       pressedScale: 0.94,
       semanticLabel: label,
       child: AnimatedContainer(
         duration: AppMotion.fast,
         curve: AppMotion.easeOut,
-        padding: EdgeInsets.fromLTRB(9, 5, onClose == null ? 9 : 5, 5),
+        padding: EdgeInsets.fromLTRB(10, 6, onClose == null ? 10 : 4, 6),
         decoration: BoxDecoration(
-          color: active ? base : base.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: active ? base : base.withValues(alpha: 0.32),
-            width: 1,
-          ),
+          color: active
+              ? AppColors.forest.withValues(alpha: 0.10)
+              : AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -2083,16 +2082,20 @@ class _LayerChip extends StatelessWidget {
             const SizedBox(width: 4),
             Text(
               label,
-              style: AppText.label.copyWith(color: fg, height: 1.1),
+              style: AppText.label.copyWith(
+                color: fg,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                height: 1.1,
+              ),
             ),
             if (onClose != null) ...[
               const SizedBox(width: 2),
               AppPressable(
                 onTap: onClose,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
                 semanticLabel: '取消附近图层',
                 child: Padding(
-                  padding: const EdgeInsets.all(2),
+                  padding: const EdgeInsets.all(4),
                   child: Icon(AppIcons.close, size: 14, color: fg),
                 ),
               ),
@@ -2124,12 +2127,13 @@ class _NearbyRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final meta = item.summary?.meta;
-    final date = (item.publishDate ??
-            item.summary?.publishDate ??
-            meta?.publishDate ??
-            meta?.recordDate ??
-            '')
-        .trim();
+    final date =
+        (item.publishDate ??
+                item.summary?.publishDate ??
+                meta?.publishDate ??
+                meta?.recordDate ??
+                '')
+            .trim();
     final climb = item.ascentMeters ?? meta?.climbMeters;
     final maxEle = item.maxEle ?? item.summary?.maxEle ?? meta?.maxEle;
     final grade = TrackGradeBadge.resolve(
@@ -2237,7 +2241,9 @@ class _NearbyRow extends StatelessWidget {
                         ),
                     ],
                   ),
-                  if (climb != null || maxEle != null || pathStatus != null) ...[
+                  if (climb != null ||
+                      maxEle != null ||
+                      pathStatus != null) ...[
                     const SizedBox(height: 7),
                     TrackStatsRow(
                       ascentMeters: climb,
@@ -2262,13 +2268,15 @@ class _NearbyRow extends StatelessWidget {
                     width: 30,
                     height: 30,
                     decoration: BoxDecoration(
-                      color: selected ? AppColors.forest : AppColors.surfaceAlt,
+                      color: selected
+                          ? AppColors.forest.withValues(alpha: 0.10)
+                          : AppColors.surfaceAlt,
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
                       AppIcons.forward,
                       size: 16,
-                      color: selected ? Colors.white : AppColors.inkSub,
+                      color: selected ? AppColors.forest : AppColors.inkSub,
                     ),
                   ),
                 ),
